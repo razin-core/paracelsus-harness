@@ -1,0 +1,359 @@
+"""CLI entrypoint (`paracelsus run | eval | doctor`) for Paracelsus."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Annotated, Literal, cast
+
+import httpx
+import typer
+
+from paracelsus_harness import REGULATORY_DISCLAIMER, __version__
+from paracelsus_harness.adapters.openai_compat import OpenAICompatibleAdapter
+from paracelsus_harness.calculators.registry import list_calculator_slugs
+from paracelsus_harness.engine import ParacelsusEngine, append_trace_jsonl
+from paracelsus_harness.eval.dataset import load_dev_cases, load_holdout_cases
+from paracelsus_harness.eval.grader import grade_prediction
+from paracelsus_harness.eval.metrics import CaseEvalRecord, compute_eval_metrics
+from paracelsus_harness.models import (
+    EngineOutput,
+    MissingCriterionPolicy,
+    TemporalMode,
+)
+
+app = typer.Typer(
+    name="paracelsus",
+    help=f"Paracelsus v{__version__} — {REGULATORY_DISCLAIMER}",
+    no_args_is_help=True,
+)
+
+_DEFAULT_MANIFEST = Path("specs/dataset_manifest.json")
+_DEFAULT_DATA_DIR = Path("data/medcalc_bench_verified")
+
+
+def _detect_total_ram_gb() -> float | None:
+    try:
+        pages = os.sysconf("SC_PHYS_PAGES")
+        page_size = os.sysconf("SC_PAGE_SIZE")
+        if pages > 0 and page_size > 0:
+            return (pages * page_size) / (1024.0**3)
+    except (AttributeError, ValueError, OSError):
+        pass
+    return None
+
+
+@app.command("run")
+def run_cmd(
+    calculator: Annotated[
+        str, typer.Option("--calculator", "-c", help="Calculator slug or MedCalc ID.")
+    ],
+    note: Annotated[str | None, typer.Option("--note", help="Inline Patient Note text.")] = None,
+    note_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--note-file", exists=True, dir_okay=False, help="Path to Patient Note text file."
+        ),
+    ] = None,
+    base_url: Annotated[
+        str,
+        typer.Option("--base-url", help="OpenAI-compatible llama-server base URL."),
+    ] = "http://127.0.0.1:8080",
+    model: Annotated[
+        str, typer.Option("--model", "-m", help="Model identifier.")
+    ] = "unsloth/medgemma-2-E4B-it-GGUF",
+    temporal_mode: Annotated[
+        str,
+        typer.Option(
+            "--temporal-mode",
+            help="Temporal mode: admission_baseline or latest_current.",
+        ),
+    ] = "admission_baseline",
+    missing_policy: Annotated[
+        str,
+        typer.Option(
+            "--missing-policy",
+            help="Missing criterion policy (default: strict_clinical).",
+        ),
+    ] = "strict_clinical",
+    max_repair_turns: Annotated[
+        int, typer.Option("--max-repair-turns", min=0, max=5, help="Max Targeted Repair turns.")
+    ] = 2,
+    case_id: Annotated[
+        str, typer.Option("--case-id", help="Identifier for provenance trace.")
+    ] = "cli_case",
+    output_jsonl: Annotated[
+        Path | None,
+        typer.Option("--output-jsonl", help="Optional path to append EngineOutput JSONL."),
+    ] = None,
+) -> None:
+    """Run deterministic extraction, 3-gate verification, and calculation on a single note."""
+    typer.echo(REGULATORY_DISCLAIMER, err=True)
+
+    if (note is None) == (note_file is None):
+        typer.echo("Error: provide exactly one of --note or --note-file.", err=True)
+        raise typer.Exit(code=2)
+    if temporal_mode not in {"admission_baseline", "latest_current"}:
+        typer.echo(f"Error: invalid --temporal-mode: {temporal_mode!r}", err=True)
+        raise typer.Exit(code=2)
+    if missing_policy not in {"strict_clinical", "benchmark_zero_fill"}:
+        typer.echo(f"Error: invalid --missing-policy: {missing_policy!r}", err=True)
+        raise typer.Exit(code=2)
+
+    patient_note = note if note is not None else note_file.read_text(encoding="utf-8")  # type: ignore[union-attr]
+
+    with OpenAICompatibleAdapter(base_url=base_url, model=model) as adapter:
+        engine = ParacelsusEngine(
+            adapter=adapter,
+            model_id=model,
+            max_repair_turns=max_repair_turns,
+        )
+        result = engine.run_case(
+            case_id=case_id,
+            calculator_id=calculator,
+            patient_note=patient_note,
+            temporal_mode=cast(TemporalMode, temporal_mode),
+            missing_criterion_policy=cast(MissingCriterionPolicy, missing_policy),
+            mode="run",
+        )
+
+    if output_jsonl is not None:
+        append_trace_jsonl(result, output_jsonl)
+
+    typer.echo(result.model_dump_json(indent=2))
+
+
+@app.command("eval")
+def eval_cmd(
+    split: Annotated[
+        str, typer.Option("--split", help="Dataset split: dev (36) or holdout (240).")
+    ] = "dev",
+    missing_policy: Annotated[
+        str | None,
+        typer.Option(
+            "--missing-policy",
+            help=(
+                "Explicit missing criterion policy required for eval "
+                "(e.g. --missing-policy benchmark_zero_fill or strict_clinical)."
+            ),
+        ),
+    ] = None,
+    report: Annotated[
+        Path | None,
+        typer.Option(
+            "--report",
+            exists=True,
+            dir_okay=False,
+            help="Summarize an existing EngineOutput JSONL trace file into EvalMetrics.",
+        ),
+    ] = None,
+    ablation_mode: Annotated[
+        str,
+        typer.Option("--ablation-mode", help="Ablation mode label for --report (M0|M1|M2|M3)."),
+    ] = "M3",
+    base_url: Annotated[
+        str, typer.Option("--base-url", help="OpenAI-compatible endpoint URL.")
+    ] = "http://127.0.0.1:8080",
+    model: Annotated[
+        str, typer.Option("--model", "-m", help="Model identifier.")
+    ] = "unsloth/medgemma-2-E4B-it-GGUF",
+    data_dir: Annotated[
+        Path, typer.Option("--data-dir", help="MedCalc CSV directory.")
+    ] = _DEFAULT_DATA_DIR,
+    manifest: Annotated[
+        Path, typer.Option("--manifest", help="Split manifest JSON.")
+    ] = _DEFAULT_MANIFEST,
+    output_jsonl: Annotated[
+        Path, typer.Option("--output-jsonl", help="Output JSONL path.")
+    ] = Path("runs/eval_trace.jsonl"),
+    max_repair_turns: Annotated[int, typer.Option("--max-repair-turns", min=0, max=5)] = 2,
+) -> None:
+    """Run benchmark evaluation or summarize a saved JSONL trace (--report)."""
+    typer.echo(REGULATORY_DISCLAIMER, err=True)
+
+    if report is not None:
+        if ablation_mode not in {"M0", "M1", "M2", "M3"}:
+            typer.echo(f"Error: invalid --ablation-mode: {ablation_mode!r}", err=True)
+            raise typer.Exit(code=2)
+        _run_report(
+            report_path=report,
+            split=split,
+            ablation_mode=cast(Literal["M0", "M1", "M2", "M3"], ablation_mode),
+            data_dir=data_dir,
+            manifest=manifest,
+        )
+        return
+
+    if missing_policy not in {"benchmark_zero_fill", "strict_clinical"}:
+        typer.echo(
+            "Error: `paracelsus eval` requires an explicit --missing-policy "
+            "(use `--missing-policy benchmark_zero_fill` for MedCalc-Bench parity "
+            "or `--missing-policy strict_clinical`).",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+
+    if split == "dev":
+        cases = load_dev_cases(
+            train_csv=data_dir / "train_data.csv", manifest_path=manifest, include_note=True
+        )
+    elif split == "holdout":
+        cases = load_holdout_cases(
+            test_csv=data_dir / "test_data.csv", manifest_path=manifest, include_note=True
+        )
+    else:
+        typer.echo(f"Error: invalid --split {split!r}; expected 'dev' or 'holdout'.", err=True)
+        raise typer.Exit(code=2)
+
+    with OpenAICompatibleAdapter(base_url=base_url, model=model) as adapter:
+        engine = ParacelsusEngine(
+            adapter=adapter,
+            model_id=model,
+            max_repair_turns=max_repair_turns,
+        )
+        for case in cases:
+            assert case.patient_note is not None
+            result = engine.run_case(
+                case_id=str(case.row_number),
+                calculator_id=case.calculator_id,
+                patient_note=case.patient_note,
+                question=case.question,
+                temporal_mode="admission_baseline",
+                missing_criterion_policy=cast(MissingCriterionPolicy, missing_policy),
+                mode="eval",
+            )
+            append_trace_jsonl(result, output_jsonl)
+
+    typer.echo(f"Completed {len(cases)} cases -> {output_jsonl}")
+
+
+def _run_report(
+    *,
+    report_path: Path,
+    split: str,
+    ablation_mode: Literal["M0", "M1", "M2", "M3"],
+    data_dir: Path,
+    manifest: Path,
+) -> None:
+    if split == "dev":
+        cases = load_dev_cases(
+            train_csv=data_dir / "train_data.csv", manifest_path=manifest, include_note=False
+        )
+    else:
+        cases = load_holdout_cases(
+            test_csv=data_dir / "test_data.csv", manifest_path=manifest, include_note=False
+        )
+    case_by_id = {str(c.row_number): c for c in cases}
+
+    records: list[CaseEvalRecord] = []
+    model_id = "unknown"
+    llama_server_version: str | None = None
+    gguf_sha256: str | None = None
+
+    for raw_line in report_path.read_text(encoding="utf-8").splitlines():
+        if not raw_line.strip():
+            continue
+        out = EngineOutput.model_validate_json(raw_line)
+        model_id = out.provenance.model_id
+        if out.provenance.llama_server_version:
+            llama_server_version = out.provenance.llama_server_version
+        if out.provenance.gguf_sha256:
+            gguf_sha256 = out.provenance.gguf_sha256
+
+        case = case_by_id.get(out.case_id)
+        if case is None:
+            continue
+
+        pred = out.z_model_calculated_answer if ablation_mode == "M1" else out.calculated_answer
+        answered = pred is not None if ablation_mode == "M1" else out.outcome == "ANSWERED"
+        is_correct = grade_prediction(
+            pred,
+            ground_truth=case.ground_truth,
+            lower_limit=case.lower_limit,
+            upper_limit=case.upper_limit,
+        )
+
+        turn0 = out.turns[0] if out.turns else None
+        was_candidate = bool(
+            turn0 is not None and not turn0.guard_result.passed and len(out.turns) > 1
+        )
+        recovered = bool(was_candidate and answered and is_correct)
+        regressed = bool(was_candidate and answered and not is_correct)
+
+        total_lat = sum(t.metrics.total_latency_ms for t in out.turns)
+        prefill = turn0.metrics.prefill_ms if turn0 else 0.0
+        tok_s = turn0.metrics.decode_tok_s if turn0 else 0.0
+        valid_json = bool(out.turns[-1].valid_json) if out.turns else False
+
+        records.append(
+            CaseEvalRecord(
+                case_id=out.case_id,
+                answered=answered,
+                is_correct=is_correct,
+                valid_json=valid_json,
+                total_latency_ms=total_lat,
+                prefill_ms=prefill,
+                decode_tok_s=tok_s,
+                was_repair_candidate=was_candidate,
+                repair_recovered_correct=recovered,
+                repair_regressed=regressed,
+            )
+        )
+
+    metrics = compute_eval_metrics(
+        model_id=model_id,
+        ablation_mode=ablation_mode,
+        records=records,
+        llama_server_version=llama_server_version,
+        gguf_sha256=gguf_sha256,
+    )
+    typer.echo(metrics.model_dump_json(indent=2))
+
+
+@app.command("doctor")
+def doctor_cmd(
+    base_url: Annotated[
+        str | None, typer.Option("--base-url", help="Optional llama-server base URL to probe.")
+    ] = None,
+) -> None:
+    """Diagnose local hardware profile, spec files, and optional inference endpoint."""
+    ram_gb = _detect_total_ram_gb()
+    if ram_gb is None:
+        profile = "unknown"
+        ram_warning: str | None = "Could not detect system RAM."
+    elif ram_gb >= 28.0:
+        profile = "workstation"
+        ram_warning = None
+    elif ram_gb >= 11.5:
+        profile = "laptop"
+        ram_warning = None
+    else:
+        profile = "low_ram_laptop"
+        ram_warning = (
+            "Detected <12 GB RAM: use smaller quantizations (IQ4_XS / Q3_K_M) for local E4B."
+        )
+
+    endpoint_status: str = "not_checked"
+    if base_url is not None:
+        try:
+            resp = httpx.get(f"{base_url.rstrip('/')}/health", timeout=3.0, follow_redirects=False)
+            endpoint_status = f"http_{resp.status_code}"
+        except httpx.HTTPError as exc:
+            endpoint_status = f"unreachable ({type(exc).__name__})"
+
+    specs_dir = Path(__file__).resolve().parent.parent / "specs"
+    required_specs = ["units.json", "physiology_bounds.json", "conformance_tests.json"]
+    specs_present = {name: (specs_dir / name).exists() for name in required_specs}
+
+    report = {
+        "paracelsus_version": __version__,
+        "regulatory_disclaimer": REGULATORY_DISCLAIMER,
+        "calculators_registered": len(list_calculator_slugs()),
+        "ram_gb": round(ram_gb, 2) if ram_gb is not None else None,
+        "recommended_profile": profile,
+        "ram_warning": ram_warning,
+        "specs_present": specs_present,
+        "endpoint_status": endpoint_status,
+    }
+    typer.echo(json.dumps(report, indent=2))

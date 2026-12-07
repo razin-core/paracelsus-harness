@@ -1,0 +1,96 @@
+"""Tests for grader, M0 parser, Wilson 95% CI, and EvalMetrics aggregation (T005)."""
+
+from __future__ import annotations
+
+import pytest
+
+from paracelsus_harness.eval.grader import grade_prediction, parse_m0_answer
+from paracelsus_harness.eval.metrics import CaseEvalRecord, compute_eval_metrics, wilson_ci95
+
+
+def test_grader_accepts_wells_pe_decimals_and_wells_dvt_integers() -> None:
+    # ID=8 Wells PE has Output Type='integer' in CSV but fractional LL==UL
+    assert grade_prediction(1.5, ground_truth=1.5, lower_limit=1.5, upper_limit=1.5) is True
+    assert grade_prediction(4.5, ground_truth=4.5, lower_limit=4.5, upper_limit=4.5) is True
+    assert grade_prediction(4.0, ground_truth=4.5, lower_limit=4.5, upper_limit=4.5) is False
+
+    # ID=16 Wells DVT has Output Type='decimal' in CSV but integer LL==UL
+    assert grade_prediction(2, ground_truth=2.0, lower_limit=2.0, upper_limit=2.0) is True
+    assert grade_prediction(-2, ground_truth=-2.0, lower_limit=-2.0, upper_limit=-2.0) is True
+
+
+def test_grader_formula_corridor_and_none() -> None:
+    assert grade_prediction(10.0, ground_truth=10.2, lower_limit=9.69, upper_limit=10.71) is True
+    assert grade_prediction(9.69, ground_truth=10.2, lower_limit=9.69, upper_limit=10.71) is True
+    assert grade_prediction(9.5, ground_truth=10.2, lower_limit=9.69, upper_limit=10.71) is False
+    assert grade_prediction(None, ground_truth=10.2, lower_limit=9.69, upper_limit=10.71) is False
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Step 1: BMI = 24.5.\nAnswer: 24.5", 24.5),
+        ("Reasoning...\nAnswer: **-2**", -2.0),
+        ("Final score is 4.5 points", 4.5),
+        ("No numeric result here at all", None),
+        ("", None),
+    ],
+)
+def test_m0_answer_parser(text: str, expected: float | None) -> None:
+    assert parse_m0_answer(text) == expected
+
+
+def test_wilson_ci95_bounds() -> None:
+    lo, hi = wilson_ci95(120, 240)
+    assert 0.43 < lo < 0.45
+    assert 0.55 < hi < 0.57
+    assert wilson_ci95(0, 0) == (0.0, 0.0)
+
+
+def test_compute_eval_metrics_repair_net_effect_and_provenance() -> None:
+    records = [
+        CaseEvalRecord("c1", True, True, True, 100.0, 20.0, 50.0, 4096.0),
+        CaseEvalRecord(
+            "c2",
+            True,
+            True,
+            True,
+            200.0,
+            25.0,
+            45.0,
+            4200.0,
+            was_repair_candidate=True,
+            repair_recovered_correct=True,
+        ),
+        CaseEvalRecord(
+            "c3",
+            True,
+            False,
+            True,
+            300.0,
+            30.0,
+            40.0,
+            4100.0,
+            was_repair_candidate=True,
+            repair_regressed=True,
+        ),
+        CaseEvalRecord("c4", False, False, True, 150.0, 15.0, 48.0, 4000.0),
+    ]
+    metrics = compute_eval_metrics(
+        model_id="unsloth/medgemma-2-E4B-it-GGUF",
+        ablation_mode="M3",
+        records=records,
+        llama_server_version="b5000",
+        gguf_sha256="abc123",
+    )
+    assert metrics.n_total == 4
+    assert metrics.n_answered == 3
+    assert metrics.n_abstain == 1
+    assert metrics.n_correct == 2
+    assert metrics.n_false_answers == 1
+    assert metrics.repair_candidates == 2
+    assert metrics.repair_recovered_correct == 1
+    assert metrics.repair_regression_count == 1
+    assert metrics.repair_net_effect == 0
+    assert metrics.llama_server_version == "b5000"
+    assert metrics.gguf_sha256 == "abc123"

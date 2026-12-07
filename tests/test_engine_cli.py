@@ -1,0 +1,155 @@
+"""Integration tests for ParacelsusEngine, Targeted Repair, JSONL traces, and CLI (T015)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from typer.testing import CliRunner
+
+from paracelsus_harness.adapters.replay import ReplayAdapter
+from paracelsus_harness.cli import app
+from paracelsus_harness.engine import ParacelsusEngine, append_trace_jsonl
+from paracelsus_harness.models import EngineOutput
+
+runner = CliRunner()
+
+
+def _bmi_payload(weight_val: float | None, weight_unit: str | None, weight_quote: str | None,
+                 height_val: float | None, height_unit: str | None, height_quote: str | None,
+                 *, z_answer: float | None = None, include_z: bool = False) -> str:
+    body: dict[str, object] = {
+        "extraction_notes": "Admission anthropometry.",
+        "parameters": {
+            "weight": {
+                "status": "present" if weight_quote is not None else "not_mentioned",
+                "raw_quote": weight_quote,
+                "value": weight_val,
+                "unit": weight_unit,
+            },
+            "height": {
+                "status": "present" if height_quote is not None else "not_mentioned",
+                "raw_quote": height_quote,
+                "value": height_val,
+                "unit": height_unit,
+            },
+        },
+    }
+    if include_z:
+        body["z_model_calculated_answer"] = z_answer
+    return json.dumps(body)
+
+
+def test_engine_turn0_pass_and_default_strict_clinical(tmp_path: Path) -> None:
+    note = "Patient weighs 80 kg and height is 180 cm."
+    adapter = ReplayAdapter(
+        responses=[_bmi_payload(80.0, "kg", "80 kg", 180.0, "cm", "180 cm")]
+    )
+    engine = ParacelsusEngine(adapter, model_id="replay-test", gguf_sha256="deadbeef")
+    out = engine.run_case(case_id="case_1", calculator_id="bmi", patient_note=note)
+
+    assert out.outcome == "ANSWERED"
+    assert out.missing_criterion_policy == "strict_clinical"
+    assert out.result_completeness == "complete"
+    assert out.calculated_answer is not None
+    assert round(float(out.calculated_answer), 2) == 24.69
+    assert out.provenance.research_only is True
+    assert out.provenance.gguf_sha256 == "deadbeef"
+    assert len(out.turns) == 1
+
+    trace_path = tmp_path / "trace.jsonl"
+    append_trace_jsonl(out, trace_path)
+    reloaded = EngineOutput.model_validate_json(trace_path.read_text(encoding="utf-8").strip())
+    assert reloaded.case_id == "case_1"
+    assert reloaded.provenance.research_only is True
+
+
+def test_engine_targeted_repair_recovers_on_turn1() -> None:
+    note = "Patient weighs 80 kg and height is 1.80 m."
+    # unit_not_in_quote + hard bound on Turn 0
+    bad_turn0 = _bmi_payload(80.0, "kg", "80 kg", 1.80, "cm", "1.80 m")
+    good_turn1 = _bmi_payload(80.0, "kg", "80 kg", 1.80, "m", "1.80 m")
+    adapter = ReplayAdapter(responses=[bad_turn0, good_turn1])
+    engine = ParacelsusEngine(adapter, model_id="replay-test", max_repair_turns=2)
+
+    out = engine.run_case(case_id="case_repair", calculator_id="bmi", patient_note=note)
+    assert out.outcome == "ANSWERED"
+    assert len(out.turns) == 2
+    assert out.turns[0].repair_feedback_sent is not None
+    assert "height" in out.turns[0].repair_feedback_sent
+    assert out.calculated_answer is not None
+    assert round(float(out.calculated_answer), 2) == 24.69
+
+
+def test_engine_early_exit_on_confirmed_missing_required() -> None:
+    note = "Patient weighs 80 kg. Height was not recorded."
+    missing = _bmi_payload(80.0, "kg", "80 kg", None, None, None)
+    adapter = ReplayAdapter(responses=[missing, missing, missing])
+    engine = ParacelsusEngine(adapter, model_id="replay-test", max_repair_turns=2)
+
+    out = engine.run_case(case_id="case_missing", calculator_id="bmi", patient_note=note)
+    assert out.outcome == "ABSTAIN"
+    assert out.result_completeness == "incomplete"
+    # Turn 0 asks to double-check, Turn 1 confirms not_mentioned -> early exit (no Turn 2)
+    assert len(out.turns) == 2
+
+
+def test_engine_result_completeness_zero_filled_vs_incomplete() -> None:
+    note = "70-year-old male admitted for AFib evaluation."
+    payload = json.dumps(
+        {
+            "extraction_notes": "Only age and sex documented.",
+            "parameters": {
+                "age": {
+                    "status": "present",
+                    "raw_quote": "70-year-old",
+                    "value": 70.0,
+                    "unit": "year-old",
+                },
+                "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+                "chf": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "hypertension": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "stroke_tia_te": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "vascular_disease": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "diabetes": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            },
+        }
+    )
+
+    out_bench = ParacelsusEngine(ReplayAdapter(responses=[payload]), model_id="m").run_case(
+        case_id="c_bench",
+        calculator_id="cha2ds2_vasc",
+        patient_note=note,
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert out_bench.outcome == "ANSWERED"
+    assert out_bench.result_completeness == "zero_filled"
+    assert out_bench.calculated_answer == 1
+    assert "chf" in out_bench.unmentioned_fields
+
+    out_strict = ParacelsusEngine(ReplayAdapter(responses=[payload]), model_id="m").run_case(
+        case_id="c_strict",
+        calculator_id="cha2ds2_vasc",
+        patient_note=note,
+        missing_criterion_policy="strict_clinical",
+    )
+    assert out_strict.outcome == "ANSWERED"
+    assert out_strict.result_completeness == "incomplete"
+    assert out_strict.calculated_answer == 1
+
+
+def test_cli_eval_requires_explicit_missing_policy() -> None:
+    res = runner.invoke(app, ["eval", "--split", "dev"])
+    assert res.exit_code == 2
+    assert "--missing-policy" in res.output
+
+
+def test_cli_doctor_reports_profile_and_specs() -> None:
+    res = runner.invoke(app, ["doctor"])
+    assert res.exit_code == 0
+    payload = json.loads(res.stdout)
+    assert payload["calculators_registered"] == 12
+    assert payload["specs_present"]["units.json"] is True
+    assert payload["specs_present"]["physiology_bounds.json"] is True
+    assert payload["specs_present"]["conformance_tests.json"] is True
+    assert "NON-DIAGNOSTIC" in payload["regulatory_disclaimer"]

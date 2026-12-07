@@ -1,0 +1,227 @@
+{
+  "version": "0.1.0",
+  "analytes": {
+    "age": {
+      "unit": "years",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [0.0, 125.0],
+          "critical_low": {"threshold": 0.083, "flag_code": "neonate"},
+          "critical_high": {"threshold": 105.0, "flag_code": "extreme_longevity"}
+        }
+      }
+    },
+    "weight": {
+      "unit": "kg",
+      "profiles": {
+        "adult": {
+          "hard_impossible_bounds": [20.0, 450.0],
+          "critical_low": {"threshold": 35.0, "flag_code": "severe_cachexia"},
+          "critical_high": {"threshold": 200.0, "flag_code": "morbid_obesity_iii"}
+        },
+        "pediatric": {
+          "hard_impossible_bounds": [0.4, 450.0],
+          "critical_low": {"threshold": 2.5, "flag_code": "low_birth_weight"},
+          "critical_high": {"threshold": 200.0, "flag_code": "morbid_obesity_iii"}
+        },
+        "all_ages": {
+          "hard_impossible_bounds": [0.4, 450.0],
+          "critical_low": {"threshold": 2.5, "flag_code": "low_birth_weight"},
+          "critical_high": {"threshold": 200.0, "flag_code": "morbid_obesity_iii"},
+          "pediatric_suspected_below": 25.0
+        }
+      }
+    },
+    "height": {
+      "unit": "cm",
+      "profiles": {
+        "adult": {
+          "hard_impossible_bounds": [90.0, 260.0],
+          "critical_low": {"threshold": 130.0, "flag_code": "extreme_stature"},
+          "critical_high": {"threshold": 220.0, "flag_code": "extreme_stature"}
+        },
+        "pediatric": {
+          "hard_impossible_bounds": [25.0, 260.0],
+          "critical_low": {"threshold": 45.0, "flag_code": "preterm_length"},
+          "critical_high": {"threshold": 220.0, "flag_code": "extreme_stature"}
+        },
+        "all_ages": {
+          "hard_impossible_bounds": [25.0, 260.0],
+          "critical_low": {"threshold": 45.0, "flag_code": "preterm_length"},
+          "critical_high": {"threshold": 220.0, "flag_code": "extreme_stature"},
+          "pediatric_suspected_below": 120.0
+        }
+      }
+    },
+    "creatinine": {
+      "unit": "mg/dL",
+      "profiles": {
+        "adult": {
+          "hard_impossible_bounds": [0.1, 30.0],
+          "critical_low": {"threshold": 0.3, "flag_code": "low_creatinine_sarcopenia"},
+          "critical_high": {"threshold": 4.0, "flag_code": "severe_azotemia_esrd"}
+        },
+        "pediatric": {
+          "hard_impossible_bounds": [0.05, 30.0],
+          "critical_low": {"threshold": 0.15, "flag_code": "low_creatinine_pediatric"},
+          "critical_high": {"threshold": 4.0, "flag_code": "severe_azotemia_esrd"}
+        },
+        "all_ages": {
+          "hard_impossible_bounds": [0.05, 30.0],
+          "critical_low": {"threshold": 0.15, "flag_code": "low_creatinine"},
+          "critical_high": {"threshold": 4.0, "flag_code": "severe_azotemia_esrd"}
+        }
+      }
+    },
+    "calcium": {
+      "unit": "mg/dL",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [4.0, 30.0],
+          "critical_low": {"threshold": 6.5, "flag_code": "critical_hypocalcemia"},
+          "critical_high": {"threshold": 14.0, "flag_code": "hypercalcemic_crisis"}
+        }
+      }
+    },
+    "albumin": {
+      "unit": "g/dL",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [0.3, 7.5],
+          "critical_low": {"threshold": 2.0, "flag_code": "severe_hypoalbuminemia"},
+          "critical_high": {"threshold": 5.8, "flag_code": "severe_dehydration"}
+        }
+      }
+    },
+    "bilirubin": {
+      "unit": "mg/dL",
+      "profiles": {
+        "adult": {
+          "hard_impossible_bounds": [0.05, 65.0],
+          "critical_low": null,
+          "critical_high": {"threshold": 12.0, "flag_code": "severe_hyperbilirubinemia"}
+        },
+        "all_ages": {
+          "hard_impossible_bounds": [0.05, 65.0],
+          "critical_low": null,
+          "critical_high": {"threshold": 12.0, "flag_code": "severe_hyperbilirubinemia"}
+        },
+        "pediatric": {
+          "hard_impossible_bounds": [0.05, 45.0],
+          "critical_low": null,
+          "critical_high": {"threshold": 15.0, "flag_code": "kernicterus_risk"}
+        }
+      }
+    },
+    "inr": {
+      "unit": "dimensionless",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [0.4, 25.0],
+          "critical_low": null,
+          "critical_high": {"threshold": 4.5, "flag_code": "critical_coagulopathy"}
+        }
+      }
+    },
+    "sodium": {
+      "unit": "mEq/L",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [90.0, 200.0],
+          "critical_low": {"threshold": 120.0, "flag_code": "critical_hyponatremia"},
+          "critical_high": {"threshold": 160.0, "flag_code": "critical_hypernatremia"}
+        }
+      }
+    },
+    "chloride": {
+      "unit": "mEq/L",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [50.0, 165.0],
+          "critical_low": {"threshold": 80.0, "flag_code": "severe_hypochloremia"},
+          "critical_high": {"threshold": 125.0, "flag_code": "severe_hyperchloremia"}
+        }
+      }
+    },
+    "bicarbonate": {
+      "unit": "mEq/L",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [1.5, 65.0],
+          "critical_low": {"threshold": 10.0, "flag_code": "critical_metabolic_acidosis"},
+          "critical_high": {"threshold": 40.0, "flag_code": "critical_alkalosis"}
+        }
+      }
+    },
+    "bun": {
+      "unit": "mg/dL",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [0.5, 250.0],
+          "critical_low": null,
+          "critical_high": {"threshold": 60.0, "flag_code": "severe_uremia"}
+        }
+      }
+    },
+    "heart_rate": {
+      "unit": "bpm",
+      "profiles": {
+        "adult": {
+          "hard_impossible_bounds": [15.0, 300.0],
+          "critical_low": {"threshold": 40.0, "flag_code": "severe_bradycardia"},
+          "critical_high": {"threshold": 150.0, "flag_code": "tachyarrhythmia"}
+        },
+        "pediatric": {
+          "hard_impossible_bounds": [30.0, 320.0],
+          "critical_low": {"threshold": 60.0, "flag_code": "pediatric_bradycardia"},
+          "critical_high": {"threshold": 200.0, "flag_code": "pediatric_svt"}
+        },
+        "all_ages": {
+          "hard_impossible_bounds": [15.0, 320.0],
+          "critical_low": {"threshold": 40.0, "flag_code": "severe_bradycardia"},
+          "critical_high": {"threshold": 150.0, "flag_code": "tachyarrhythmia"}
+        }
+      }
+    },
+    "respiratory_rate": {
+      "unit": "breaths/min",
+      "profiles": {
+        "adult": {
+          "hard_impossible_bounds": [3.0, 85.0],
+          "critical_low": {"threshold": 8.0, "flag_code": "bradypnea"},
+          "critical_high": {"threshold": 35.0, "flag_code": "severe_tachypnea"}
+        },
+        "pediatric": {
+          "hard_impossible_bounds": [5.0, 110.0],
+          "critical_low": {"threshold": 12.0, "flag_code": "pediatric_bradypnea"},
+          "critical_high": {"threshold": 60.0, "flag_code": "pediatric_respiratory_distress"}
+        },
+        "all_ages": {
+          "hard_impossible_bounds": [3.0, 110.0],
+          "critical_low": {"threshold": 8.0, "flag_code": "bradypnea"},
+          "critical_high": {"threshold": 35.0, "flag_code": "severe_tachypnea"}
+        }
+      }
+    },
+    "sbp": {
+      "unit": "mmHg",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [30.0, 320.0],
+          "critical_low": {"threshold": 85.0, "flag_code": "hypotension_shock"},
+          "critical_high": {"threshold": 200.0, "flag_code": "hypertensive_crisis"}
+        }
+      }
+    },
+    "dbp": {
+      "unit": "mmHg",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [10.0, 220.0],
+          "critical_low": {"threshold": 45.0, "flag_code": "diastolic_hypotension"},
+          "critical_high": {"threshold": 120.0, "flag_code": "severe_diastolic_htn"}
+        }
+      }
+    }
+  }
+}

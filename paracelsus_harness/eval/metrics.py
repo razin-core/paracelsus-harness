@@ -1,0 +1,134 @@
+"""Evaluation metrics aggregation, 95% Wilson CI, and repair net effect."""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+from typing import Literal
+
+from paracelsus_harness.models import EvalMetrics
+
+WILSON_Z_95 = 1.959963984540054
+
+
+def wilson_ci95(successes: int, total: int, z: float = WILSON_Z_95) -> tuple[float, float]:
+    """Compute 95% Wilson score confidence interval for a binomial proportion."""
+    if total <= 0:
+        return (0.0, 0.0)
+    if successes < 0 or successes > total:
+        raise ValueError(f"Invalid binomial counts: successes={successes}, total={total}")
+    p = successes / total
+    z2 = z * z
+    denom = 1.0 + z2 / total
+    center = (p + z2 / (2.0 * total)) / denom
+    margin = (z / denom) * math.sqrt((p * (1.0 - p) / total) + (z2 / (4.0 * total * total)))
+    return (max(0.0, center - margin), min(1.0, center + margin))
+
+
+def percentile(values: list[float], pct: float) -> float:
+    """Linear-interpolated percentile in [0, 100]."""
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    if len(ordered) == 1:
+        return ordered[0]
+    rank = (pct / 100.0) * (len(ordered) - 1)
+    lo = math.floor(rank)
+    hi = math.ceil(rank)
+    if lo == hi:
+        return ordered[lo]
+    frac = rank - lo
+    return ordered[lo] + frac * (ordered[hi] - ordered[lo])
+
+
+@dataclass(frozen=True, slots=True)
+class CaseEvalRecord:
+    """Single-case graded outcome for metric aggregation."""
+
+    case_id: str
+    answered: bool
+    is_correct: bool
+    valid_json: bool
+    total_latency_ms: float
+    prefill_ms: float
+    decode_tok_s: float
+    peak_ram_mb: float | None = None
+    m0_unparsed: bool = False
+    was_repair_candidate: bool = False
+    repair_recovered_correct: bool = False
+    repair_regressed: bool = False
+
+
+def compute_eval_metrics(
+    *,
+    model_id: str,
+    ablation_mode: Literal["M0", "M1", "M2", "M3"],
+    records: list[CaseEvalRecord],
+    llama_server_version: str | None = None,
+    gguf_sha256: str | None = None,
+) -> EvalMetrics:
+    """Aggregate case-level records into EvalMetrics with Wilson CIs and repair net effect."""
+    n_total = len(records)
+    n_answered = sum(1 for r in records if r.answered)
+    n_abstain = n_total - n_answered
+    n_correct = sum(1 for r in records if r.answered and r.is_correct)
+    n_false_answers = sum(1 for r in records if r.answered and not r.is_correct)
+
+    overall_accuracy = (n_correct / n_total) if n_total else 0.0
+    coverage = (n_answered / n_total) if n_total else 0.0
+    accuracy_on_answered = (n_correct / n_answered) if n_answered else 0.0
+    false_answer_rate = (n_false_answers / n_total) if n_total else 0.0
+
+    repair_candidates = sum(1 for r in records if r.was_repair_candidate)
+    repair_recovered = sum(1 for r in records if r.repair_recovered_correct)
+    repair_regressions = sum(1 for r in records if r.repair_regressed)
+    repair_net_effect = repair_recovered - repair_regressions
+    repair_recovery_rate = (
+        repair_recovered / max(1, repair_candidates) if repair_candidates else 0.0
+    )
+    repair_regression_rate = (
+        repair_regressions / max(1, repair_candidates) if repair_candidates else 0.0
+    )
+
+    m0_unparsed_pct = (
+        (100.0 * sum(1 for r in records if r.m0_unparsed) / n_total) if n_total else 0.0
+    )
+    valid_json_pct = (
+        (100.0 * sum(1 for r in records if r.valid_json) / n_total) if n_total else 0.0
+    )
+
+    latencies = [r.total_latency_ms for r in records]
+    prefills = [r.prefill_ms for r in records]
+    tok_s = [r.decode_tok_s for r in records]
+    ram_values = [r.peak_ram_mb for r in records if r.peak_ram_mb is not None]
+
+    return EvalMetrics(
+        model_id=model_id,
+        ablation_mode=ablation_mode,
+        llama_server_version=llama_server_version,
+        gguf_sha256=gguf_sha256,
+        n_total=n_total,
+        n_answered=n_answered,
+        n_abstain=n_abstain,
+        n_correct=n_correct,
+        n_false_answers=n_false_answers,
+        overall_accuracy=overall_accuracy,
+        overall_accuracy_ci95=wilson_ci95(n_correct, n_total),
+        coverage=coverage,
+        accuracy_on_answered=accuracy_on_answered,
+        false_answer_rate=false_answer_rate,
+        false_answer_rate_ci95=wilson_ci95(n_false_answers, n_total),
+        repair_candidates=repair_candidates,
+        repair_recovered_correct=repair_recovered,
+        repair_regression_count=repair_regressions,
+        repair_net_effect=repair_net_effect,
+        repair_recovery_rate=repair_recovery_rate,
+        repair_regression_rate=repair_regression_rate,
+        m0_unparsed_pct=m0_unparsed_pct,
+        valid_json_pct=valid_json_pct,
+        latency_p50_ms=percentile(latencies, 50.0),
+        latency_p95_ms=percentile(latencies, 95.0),
+        mean_prefill_ms=(sum(prefills) / len(prefills)) if prefills else 0.0,
+        mean_decode_tok_s=(sum(tok_s) / len(tok_s)) if tok_s else 0.0,
+        peak_ram_mb=max(ram_values) if ram_values else None,
+    )

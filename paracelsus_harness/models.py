@@ -1,0 +1,250 @@
+"""Pydantic v2 data contracts for Paracelsus (paracelsus-harness)."""
+
+from __future__ import annotations
+
+from typing import Any, Generic, Literal, TypeVar
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from paracelsus_harness import REGULATORY_DISCLAIMER
+
+T = TypeVar("T")
+
+TemporalMode = Literal["admission_baseline", "latest_current"]
+MissingCriterionPolicy = Literal["benchmark_zero_fill", "strict_clinical"]
+CriterionStatus = Literal["present", "absent", "not_mentioned", "conflicting"]
+AgeGroup = Literal["adult", "pediatric", "all_ages"]
+FieldKind = Literal["numeric_measurement", "clinical_criterion", "clinical_judgment"]
+ResultCompleteness = Literal["complete", "zero_filled", "incomplete"]
+
+GateName = Literal["grounding_guard", "unit_guard", "physiology_guard"]
+ViolationCode = Literal[
+    "invalid_json",
+    "missing_required",
+    "conflicting_evidence",
+    "quote_not_found",
+    "value_not_in_quote",
+    "unit_not_in_quote",
+    "temporal_mismatch",
+    "negated_criterion_marked_true",
+    "family_history_disallowed",
+    "non_patient_target_value",
+    "unknown_or_incompatible_unit",
+    "hard_impossible_bound",
+    "population_mismatch_strict",
+    "incomplete_criteria_strict",
+]
+GateStatus = Literal["PASS", "PASS_WITH_FLAGS", "REJECT_REPAIRABLE", "ABSTAIN_MISSING"]
+
+
+class NumericMeasurementField(BaseModel):
+    """Type 1 (numeric_measurement): labs, vitals, age, and anthropometry."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["present", "not_mentioned", "conflicting"]
+    raw_quote: str | None = Field(
+        default=None,
+        description=(
+            "Verbatim substring from Patient Note containing the number and unit "
+            "(null only when status='not_mentioned')."
+        ),
+    )
+    value: float | None = Field(
+        default=None,
+        description=(
+            "Numeric value from raw_quote without conversion; null when "
+            "not_mentioned/conflicting or compound height unit='ft_in'."
+        ),
+    )
+    unit: str | None = Field(
+        default=None,
+        description=(
+            "Unit from raw_quote ('ft_in' with value=null for compound height like 5'10\"; "
+            "null/'dimensionless' only for INR)."
+        ),
+    )
+
+
+class ClinicalCriterionField(BaseModel, Generic[T]):
+    """Type 2 (clinical_criterion): objective binary comorbidities/symptoms or categorical sex."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: CriterionStatus
+    raw_quote: str | None = Field(
+        default=None,
+        description=(
+            "Verbatim substring for present/absent/conflicting; must be null when 'not_mentioned'."
+        ),
+    )
+    value: T | None = Field(
+        default=None,
+        description=(
+            "Boolean value (True/False) or strict literal ('Male'/'Female' for sex); "
+            "null when not_mentioned/conflicting."
+        ),
+    )
+
+
+class ClinicalJudgmentField(BaseModel, Generic[T]):
+    """Type 3 (clinical_judgment): graded or subjective clinical criteria."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: CriterionStatus
+    raw_quotes: list[str] = Field(
+        default_factory=list,
+        description=(
+            "List of verbatim supporting phrases from Patient Note "
+            "([] when status='not_mentioned'; never include character offsets)."
+        ),
+    )
+    rationale: str = Field(
+        max_length=200,
+        description="Brief justification for the selected grade based on raw_quotes.",
+    )
+    value: T | None = Field(
+        default=None,
+        description="Selected enum literal or bool; null when not_mentioned/conflicting.",
+    )
+
+
+class VerifiedEvidenceSpan(BaseModel):
+    """Offsets are computed deterministically by Gate 1 in Python (never by LLM)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    field_name: str
+    raw_quote: str
+    start_offset: int
+    end_offset: int
+
+
+class GuardViolation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    gate: GateName
+    field_name: str
+    code: ViolationCode
+    message: str
+    extracted_value: float | str | bool | None = None
+    extracted_unit: str | None = None
+    raw_quote: str | None = None
+
+
+class ClinicalFlag(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    field_name: str
+    analyte_id: str
+    flag_code: str
+    canonical_value: float | str | None = None
+    canonical_unit: str | None = None
+    severity: Literal["warning", "critical_clinical"]
+
+
+class GuardResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    status: GateStatus
+    passed: bool
+    normalized_params: dict[str, float | int | bool | str] = Field(default_factory=dict)
+    verified_spans: list[VerifiedEvidenceSpan] = Field(default_factory=list)
+    unmentioned_fields: list[str] = Field(default_factory=list)
+    violations: list[GuardViolation] = Field(default_factory=list)
+    clinical_flags: list[ClinicalFlag] = Field(default_factory=list)
+
+
+class TurnMetrics(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    prompt_tokens: int
+    completion_tokens: int
+    cached_tokens: int = 0
+    prefill_ms: float
+    decode_ms: float
+    total_latency_ms: float
+    decode_tok_s: float
+    peak_ram_mb: float | None = None
+
+
+class TurnTrace(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    turn_index: int
+    prompt_sha256_prefix: str = Field(
+        description="SHA-256 of system prefix + schema for cache_prompt audit."
+    )
+    raw_response_text: str
+    valid_json: bool
+    parsed_payload: dict[str, Any] | None = None
+    guard_result: GuardResult
+    repair_feedback_sent: str | None = None
+    metrics: TurnMetrics
+
+
+class ProvenanceMeta(BaseModel):
+    """Mandatory provenance block in every JSONL trace row."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model_id: str
+    prompt_version: str
+    calculator_version: str
+    guard_version: str
+    input_hash: str = Field(description="SHA-256 of calculator_id + Patient Note.")
+    llama_server_version: str | None = None
+    gguf_sha256: str | None = None
+    research_only: Literal[True] = True
+
+
+class EngineOutput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    regulatory_disclaimer: str = REGULATORY_DISCLAIMER
+    provenance: ProvenanceMeta
+    case_id: str
+    calculator_id: str
+    temporal_mode: TemporalMode
+    missing_criterion_policy: MissingCriterionPolicy = "strict_clinical"
+    result_completeness: ResultCompleteness = "complete"
+    outcome: Literal["ANSWERED", "ABSTAIN"]
+    calculated_answer: float | int | None = None
+    z_model_calculated_answer: float | None = None
+    unmentioned_fields: list[str] = Field(default_factory=list)
+    clinical_flags: list[ClinicalFlag] = Field(default_factory=list)
+    turns: list[TurnTrace]
+
+
+class EvalMetrics(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    model_id: str
+    ablation_mode: Literal["M0", "M1", "M2", "M3"]
+    llama_server_version: str | None = None
+    gguf_sha256: str | None = None
+    n_total: int
+    n_answered: int
+    n_abstain: int
+    n_correct: int
+    n_false_answers: int
+    overall_accuracy: float
+    overall_accuracy_ci95: tuple[float, float]
+    coverage: float
+    accuracy_on_answered: float
+    false_answer_rate: float
+    false_answer_rate_ci95: tuple[float, float]
+    repair_candidates: int = 0
+    repair_recovered_correct: int = 0
+    repair_regression_count: int = 0
+    repair_net_effect: int = 0
+    repair_recovery_rate: float = 0.0
+    repair_regression_rate: float = 0.0
+    m0_unparsed_pct: float = 0.0
+    valid_json_pct: float
+    latency_p50_ms: float
+    latency_p95_ms: float
+    mean_prefill_ms: float
+    mean_decode_tok_s: float
+    peak_ram_mb: float | None = None

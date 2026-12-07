@@ -1,0 +1,281 @@
+{
+  "version": "0.1.0",
+  "analytes": {
+    "creatinine": {
+      "canonical_unit": "mg/dL",
+      "conversions": {
+        "mg/dL": {
+          "aliases": ["mg/dl", "mg/dL", "mg%"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "umol/L": {
+          "aliases": ["µmol/L", "μmol/L", "umol/L", "umol/l", "mcmol/L", "mcmol/l"],
+          "scale": 0.011312,
+          "offset": 0.0
+        }
+      }
+    },
+    "calcium": {
+      "canonical_unit": "mg/dL",
+      "conversions": {
+        "mg/dL": {
+          "aliases": ["mg/dl", "mg/dL"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "mmol/L": {
+          "aliases": ["mmol/l", "mmol/L"],
+          "scale": 4.008,
+          "offset": 0.0
+        },
+        "mEq/L": {
+          "aliases": ["meq/l", "mEq/L"],
+          "scale": 2.004,
+          "offset": 0.0
+        }
+      }
+    },
+    "albumin": {
+      "canonical_unit": "g/dL",
+      "conversions": {
+        "g/dL": {
+          "aliases": ["g/dl", "g/dL"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "g/L": {
+          "aliases": ["g/l", "g/L"],
+          "scale": 0.1,
+          "offset": 0.0
+        }
+      }
+    },
+    "bun": {
+      "canonical_unit": "mg/dL",
+      "conversions": {
+        "mg/dL": {
+          "aliases": ["mg/dl", "mg/dL"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "mmol/L": {
+          "aliases": ["mmol/l", "mmol/L"],
+          "scale": 2.802,
+          "offset": 0.0
+        },
+        "mg/dL_urea": {
+          "aliases": ["mg/dl urea", "mg/dL urea", "mg/dL_urea", "mg/dl_urea"],
+          "scale": 0.466667,
+          "offset": 0.0
+        }
+      }
+    },
+    "bilirubin": {
+      "canonical_unit": "mg/dL",
+      "conversions": {
+        "mg/dL": {
+          "aliases": ["mg/dl", "mg/dL"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "umol/L": {
+          "aliases": ["µmol/L", "μmol/L", "umol/L", "umol/l", "mcmol/L", "mcmol/l"],
+          "scale": 0.0584795,
+          "offset": 0.0
+        }
+      }
+    },
+    "inr": {
+      "canonical_unit": "dimensionless",
+      "conversions": {
+        "dimensionless": {
+          "aliases": ["", "dimensionless", "ratio", "1", "none"],
+          "scale": 1.0,
+          "offset": 0.0
+        }
+      }
+    },
+    "sodium": {
+      "canonical_unit": "mEq/L",
+      "conversions": {
+        "mEq/L": {
+          "aliases": ["meq/l", "mEq/L"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "mmol/L": {
+          "aliases": ["mmol/l", "mmol/L"],
+          "scale": 1.0,
+          "offset": 0.0
+        }
+      }
+    },
+    "chloride": {
+      "canonical_unit": "mEq/L",
+      "conversions": {
+        "mEq/L": {
+          "aliases": ["meq/l", "mEq/L"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "mmol/L": {
+          "aliases": ["mmol/l", "mmol/L"],
+          "scale": 1.0,
+          "offset": 0.0
+        }
+      }
+    },
+    "bicarbonate": {
+      "canonical_unit": "mEq/L",
+      "conversions": {
+        "mEq/L": {
+          "aliases": ["meq/l", "mEq/L"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "mmol/L": {
+          "aliases": ["mmol/l", "mmol/L"],
+          "scale": 1.0,
+          "offset": 0.0
+        }
+      }
+    },
+    "height": {
+      "canonical_unit": "cm",
+      "conversions": {
+        "cm": {
+          "aliases": ["cm", "centimeters", "centimetres", "centimeter", "centimetre"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "m": {
+          "aliases": ["m", "meters", "metres", "meter", "metre"],
+          "scale": 100.0,
+          "offset": 0.0
+        },
+        "in": {
+          "aliases": ["in", "inch", "inches", "\""],
+          "scale": 2.54,
+          "offset": 0.0
+        },
+        "ft": {
+          "aliases": ["ft", "feet", "foot", "'"],
+          "scale": 30.48,
+          "offset": 0.0
+        },
+        "ft_in": {
+          "aliases": ["ft_in", "'/\"", "ft/in"],
+          "scale": null,
+          "offset": 0.0,
+          "parser": "parse_compound_height_to_cm"
+        }
+      }
+    },
+    "weight": {
+      "canonical_unit": "kg",
+      "conversions": {
+        "kg": {
+          "aliases": ["kg", "kgs", "kilograms", "kilogram"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "lb": {
+          "aliases": ["lb", "lbs", "pound", "pounds"],
+          "scale": 0.45359237,
+          "offset": 0.0
+        },
+        "g": {
+          "aliases": ["g", "grams", "gram"],
+          "scale": 0.001,
+          "offset": 0.0
+        }
+      }
+    },
+    "age": {
+      "canonical_unit": "years",
+      "conversions": {
+        "years": {
+          "aliases": ["years", "year", "yo", "y/o", "y.o.", "yr", "yrs", "year-old", "years old"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "months": {
+          "aliases": ["months", "month", "mo", "mos"],
+          "scale": 0.08333333,
+          "offset": 0.0
+        }
+      }
+    },
+    "heart_rate": {
+      "canonical_unit": "bpm",
+      "conversions": {
+        "bpm": {
+          "aliases": ["beats per minute", "bpm", "/min", "beats/min"],
+          "scale": 1.0,
+          "offset": 0.0
+        }
+      }
+    },
+    "respiratory_rate": {
+      "canonical_unit": "breaths/min",
+      "conversions": {
+        "breaths/min": {
+          "aliases": ["breaths per minute", "breaths/min", "/min", "rpm"],
+          "scale": 1.0,
+          "offset": 0.0
+        }
+      }
+    },
+    "sbp": {
+      "canonical_unit": "mmHg",
+      "conversions": {
+        "mmHg": {
+          "aliases": ["mm hg", "mmHg", "mm Hg", "mmhg", "torr"],
+          "scale": 1.0,
+          "offset": 0.0
+        }
+      }
+    },
+    "dbp": {
+      "canonical_unit": "mmHg",
+      "conversions": {
+        "mmHg": {
+          "aliases": ["mm hg", "mmHg", "mm Hg", "mmhg", "torr"],
+          "scale": 1.0,
+          "offset": 0.0
+        }
+      }
+    },
+    "temperature": {
+      "canonical_unit": "degC",
+      "conversions": {
+        "degC": {
+          "aliases": ["°C", "C", "degC", "celsius"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "degF": {
+          "aliases": ["°F", "F", "degF", "fahrenheit"],
+          "scale": 0.55555556,
+          "offset": -17.77777778
+        }
+      }
+    },
+    "hba1c": {
+      "canonical_unit": "percent_ngsp",
+      "conversions": {
+        "percent_ngsp": {
+          "aliases": ["%", "percent", "percent_ngsp"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "mmol/mol": {
+          "aliases": ["mmol/mol", "mmol/mol IFCC"],
+          "scale": 0.09148,
+          "offset": 2.152
+        }
+      }
+    }
+  }
+}

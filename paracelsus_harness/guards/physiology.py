@@ -1,0 +1,196 @@
+"""Gate 3 — Two-Tier Physiology Guard."""
+
+from __future__ import annotations
+
+import functools
+import json
+from pathlib import Path
+from typing import Any
+
+from paracelsus_harness.calculators.registry import CalculatorSpec
+from paracelsus_harness.guards.units import compute_guard_status
+from paracelsus_harness.models import (
+    AgeGroup,
+    ClinicalFlag,
+    GuardResult,
+    GuardViolation,
+    MissingCriterionPolicy,
+)
+
+_BOUNDS_PATH = Path(__file__).resolve().parents[2] / "specs" / "physiology_bounds.json"
+
+
+@functools.lru_cache(maxsize=1)
+def load_physiology_bounds() -> dict[str, Any]:
+    """Load and cache physiological bounds from specs/physiology_bounds.json."""
+    with _BOUNDS_PATH.open("r", encoding="utf-8") as handle:
+        data: dict[str, Any] = json.load(handle)
+    return data
+
+
+def _select_age_profile(
+    spec: CalculatorSpec,
+    normalized_params: dict[str, float | int | bool | str],
+) -> tuple[AgeGroup, float | None]:
+    age_raw = normalized_params.get("age")
+    if isinstance(age_raw, (int, float)) and not isinstance(age_raw, bool):
+        age_val = float(age_raw)
+        return ("adult" if age_val >= 18.0 else "pediatric"), age_val
+    return spec.age_group_default, None
+
+
+def run_physiology_guard(
+    spec: CalculatorSpec,
+    unit_result: GuardResult,
+    *,
+    missing_criterion_policy: MissingCriterionPolicy = "strict_clinical",
+) -> GuardResult:
+    """Run Gate 3 (Two-Tier Physiology Guard) on canonically converted parameters."""
+    bounds_root = load_physiology_bounds().get("analytes", {})
+    normalized_params = dict(unit_result.normalized_params)
+    violations = list(unit_result.violations)
+    clinical_flags = list(unit_result.clinical_flags)
+
+    profile_name, age_val = _select_age_profile(spec, normalized_params)
+
+    if spec.adult_validated and age_val is not None and age_val < 18.0:
+        if missing_criterion_policy == "strict_clinical":
+            violations.append(
+                GuardViolation(
+                    gate="physiology_guard",
+                    field_name="age",
+                    code="population_mismatch_strict",
+                    message=(
+                        f"Calculator '{spec.slug}' is adult-validated (>=18 years), "
+                        f"but patient age is {age_val} years."
+                    ),
+                    extracted_value=age_val,
+                    extracted_unit="years",
+                )
+            )
+        else:
+            clinical_flags.append(
+                ClinicalFlag(
+                    field_name="age",
+                    analyte_id="age",
+                    flag_code="population_warning",
+                    canonical_value=age_val,
+                    canonical_unit="years",
+                    severity="warning",
+                )
+            )
+
+    for policy in spec.fields:
+        if policy.field_kind != "numeric_measurement":
+            continue
+        if policy.name not in normalized_params or policy.analyte_id is None:
+            continue
+
+        raw_val = normalized_params[policy.name]
+        if not isinstance(raw_val, (int, float)) or isinstance(raw_val, bool):
+            continue
+        val = float(raw_val)
+
+        analyte_cfg = bounds_root.get(policy.analyte_id)
+        if not isinstance(analyte_cfg, dict):
+            continue
+        profiles = analyte_cfg.get("profiles", {})
+        profile_cfg = profiles.get(profile_name) or profiles.get("all_ages")
+        if not isinstance(profile_cfg, dict):
+            continue
+
+        low_bound, high_bound = profile_cfg["hard_impossible_bounds"]
+        if val < float(low_bound) or val > float(high_bound):
+            violations.append(
+                GuardViolation(
+                    gate="physiology_guard",
+                    field_name=policy.name,
+                    code="hard_impossible_bound",
+                    message=(
+                        f"Value {val} {policy.canonical_unit} for '{policy.name}' "
+                        f"is outside hard physiological bounds [{low_bound}, {high_bound}] "
+                        f"(profile='{profile_name}')."
+                    ),
+                    extracted_value=val,
+                    extracted_unit=policy.canonical_unit,
+                )
+            )
+            continue
+
+        critical_low = profile_cfg.get("critical_low")
+        if isinstance(critical_low, dict) and val < float(critical_low["threshold"]):
+            clinical_flags.append(
+                ClinicalFlag(
+                    field_name=policy.name,
+                    analyte_id=policy.analyte_id,
+                    flag_code=str(critical_low["flag_code"]),
+                    canonical_value=val,
+                    canonical_unit=policy.canonical_unit,
+                    severity="critical_clinical",
+                )
+            )
+
+        critical_high = profile_cfg.get("critical_high")
+        if isinstance(critical_high, dict) and val > float(critical_high["threshold"]):
+            clinical_flags.append(
+                ClinicalFlag(
+                    field_name=policy.name,
+                    analyte_id=policy.analyte_id,
+                    flag_code=str(critical_high["flag_code"]),
+                    canonical_value=val,
+                    canonical_unit=policy.canonical_unit,
+                    severity="critical_clinical",
+                )
+            )
+
+        pediatric_threshold = profile_cfg.get("pediatric_suspected_below")
+        if (
+            profile_name == "all_ages"
+            and pediatric_threshold is not None
+            and val < float(pediatric_threshold)
+        ):
+            clinical_flags.append(
+                ClinicalFlag(
+                    field_name=policy.name,
+                    analyte_id=policy.analyte_id,
+                    flag_code="pediatric_anthropometry_suspected",
+                    canonical_value=val,
+                    canonical_unit=policy.canonical_unit,
+                    severity="warning",
+                )
+            )
+
+    if "sbp" in normalized_params and "dbp" in normalized_params:
+        sbp_raw = normalized_params["sbp"]
+        dbp_raw = normalized_params["dbp"]
+        if (
+            isinstance(sbp_raw, (int, float))
+            and not isinstance(sbp_raw, bool)
+            and isinstance(dbp_raw, (int, float))
+            and not isinstance(dbp_raw, bool)
+            and float(sbp_raw) <= float(dbp_raw)
+        ):
+            violations.append(
+                GuardViolation(
+                    gate="physiology_guard",
+                    field_name="sbp",
+                    code="hard_impossible_bound",
+                    message=(
+                        f"Systolic BP ({float(sbp_raw)} mmHg) must be strictly greater than "
+                        f"diastolic BP ({float(dbp_raw)} mmHg)."
+                    ),
+                    extracted_value=float(sbp_raw),
+                    extracted_unit="mmHg",
+                )
+            )
+
+    status, passed = compute_guard_status(violations, bool(clinical_flags))
+    return GuardResult(
+        status=status,
+        passed=passed,
+        normalized_params=normalized_params,
+        verified_spans=list(unit_result.verified_spans),
+        unmentioned_fields=list(unit_result.unmentioned_fields),
+        violations=violations,
+        clinical_flags=clinical_flags,
+    )

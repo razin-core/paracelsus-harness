@@ -1,0 +1,2857 @@
+[
+  {
+    "id": "calc_01_cg_underweight_umol",
+    "calculator_id": "cockcroft_gault_crcl",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "A 62-year-old female admitted with weight 45 kg and height 170 cm. Admission serum creatinine is 110 µmol/L.",
+    "mock_extraction": {
+      "sex": {
+        "status": "present",
+        "raw_quote": "female",
+        "value": "Female"
+      },
+      "age": {
+        "status": "present",
+        "raw_quote": "62-year-old",
+        "value": 62.0,
+        "unit": "year-old"
+      },
+      "weight": {
+        "status": "present",
+        "raw_quote": "weight 45 kg",
+        "value": 45.0,
+        "unit": "kg"
+      },
+      "height": {
+        "status": "present",
+        "raw_quote": "height 170 cm",
+        "value": 170.0,
+        "unit": "cm"
+      },
+      "creatinine": {
+        "status": "present",
+        "raw_quote": "creatinine is 110 µmol/L",
+        "value": 110.0,
+        "unit": "µmol/L"
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 33.301321
+  },
+  {
+    "id": "calc_02_cg_normal_bmi_ft_in_lb",
+    "calculator_id": "cockcroft_gault_crcl",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "54 yo male, height 5'10\", weight 150 lb. Labs: Cr 1.1 mg/dL.",
+    "mock_extraction": {
+      "sex": {
+        "status": "present",
+        "raw_quote": "male",
+        "value": "Male"
+      },
+      "age": {
+        "status": "present",
+        "raw_quote": "54 yo",
+        "value": 54.0,
+        "unit": "yo"
+      },
+      "weight": {
+        "status": "present",
+        "raw_quote": "weight 150 lb",
+        "value": 150.0,
+        "unit": "lb"
+      },
+      "height": {
+        "status": "present",
+        "raw_quote": "height 5'10\"",
+        "value": null,
+        "unit": "ft_in"
+      },
+      "creatinine": {
+        "status": "present",
+        "raw_quote": "Cr 1.1 mg/dL",
+        "value": 1.1,
+        "unit": "mg/dL"
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 73.880575
+  },
+  {
+    "id": "calc_03_cg_overweight_adjbw",
+    "calculator_id": "cockcroft_gault_crcl",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "68-year-old male with obesity, weight 105 kg, height 175 cm. Serum creatinine 1.6 mg/dL.",
+    "mock_extraction": {
+      "sex": {
+        "status": "present",
+        "raw_quote": "male",
+        "value": "Male"
+      },
+      "age": {
+        "status": "present",
+        "raw_quote": "68-year-old",
+        "value": 68.0,
+        "unit": "year-old"
+      },
+      "weight": {
+        "status": "present",
+        "raw_quote": "weight 105 kg",
+        "value": 105.0,
+        "unit": "kg"
+      },
+      "height": {
+        "status": "present",
+        "raw_quote": "height 175 cm",
+        "value": 175.0,
+        "unit": "cm"
+      },
+      "creatinine": {
+        "status": "present",
+        "raw_quote": "creatinine 1.6 mg/dL",
+        "value": 1.6,
+        "unit": "mg/dL"
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 52.674245
+  },
+  {
+    "id": "calc_04_ckdepi_female_low_cr_greek_mu",
+    "calculator_id": "ckd_epi_2021_cr",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "45-year-old female with baseline creatinine 55 μmol/L.",
+    "mock_extraction": {
+      "sex": {
+        "status": "present",
+        "raw_quote": "female",
+        "value": "Female"
+      },
+      "age": {
+        "status": "present",
+        "raw_quote": "45-year-old",
+        "value": 45.0,
+        "unit": "year-old"
+      },
+      "creatinine": {
+        "status": "present",
+        "raw_quote": "creatinine 55 μmol/L",
+        "value": 55.0,
+        "unit": "μmol/L"
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 111.753656
+  },
+  {
+    "id": "calc_05_ckdepi_male_high_cr",
+    "calculator_id": "ckd_epi_2021_cr",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "72 years old male presenting for follow-up. Serum creatinine 1.8 mg/dL.",
+    "mock_extraction": {
+      "sex": {
+        "status": "present",
+        "raw_quote": "male",
+        "value": "Male"
+      },
+      "age": {
+        "status": "present",
+        "raw_quote": "72 years old",
+        "value": 72.0,
+        "unit": "years old"
+      },
+      "creatinine": {
+        "status": "present",
+        "raw_quote": "creatinine 1.8 mg/dL",
+        "value": 1.8,
+        "unit": "mg/dL"
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 39.498427
+  },
+  {
+    "id": "calc_06_bmi_metric_meters",
+    "calculator_id": "bmi",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Anthropometry: weight 82 kg, height 1.78 m.",
+    "mock_extraction": {
+      "weight": {
+        "status": "present",
+        "raw_quote": "weight 82 kg",
+        "value": 82.0,
+        "unit": "kg"
+      },
+      "height": {
+        "status": "present",
+        "raw_quote": "height 1.78 m",
+        "value": 1.78,
+        "unit": "m"
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 25.880571
+  },
+  {
+    "id": "calc_07_bmi_imperial_ft_in_lb",
+    "calculator_id": "bmi",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Patient stands 5 ft 10 in tall and weighs 180 lbs.",
+    "mock_extraction": {
+      "weight": {
+        "status": "present",
+        "raw_quote": "weighs 180 lbs",
+        "value": 180.0,
+        "unit": "lbs"
+      },
+      "height": {
+        "status": "present",
+        "raw_quote": "5 ft 10 in",
+        "value": null,
+        "unit": "ft_in"
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 25.827046
+  },
+  {
+    "id": "calc_08_ca_si_units",
+    "calculator_id": "corrected_calcium",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Labs on admission: total calcium 2.1 mmol/L, serum albumin 28 g/L.",
+    "mock_extraction": {
+      "calcium": {
+        "status": "present",
+        "raw_quote": "calcium 2.1 mmol/L",
+        "value": 2.1,
+        "unit": "mmol/L"
+      },
+      "albumin": {
+        "status": "present",
+        "raw_quote": "albumin 28 g/L",
+        "value": 28.0,
+        "unit": "g/L"
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 9.3768
+  },
+  {
+    "id": "calc_09_ca_normoalbuminemia_warning",
+    "calculator_id": "corrected_calcium",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Serum calcium 9.4 mg/dL, albumin 4.3 g/dL.",
+    "mock_extraction": {
+      "calcium": {
+        "status": "present",
+        "raw_quote": "calcium 9.4 mg/dL",
+        "value": 9.4,
+        "unit": "mg/dL"
+      },
+      "albumin": {
+        "status": "present",
+        "raw_quote": "albumin 4.3 g/dL",
+        "value": 4.3,
+        "unit": "g/dL"
+      }
+    },
+    "expected_gate_status": "PASS_WITH_FLAGS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [
+      "normoalbuminemia_payne_extrapolation"
+    ],
+    "expected_answer": 9.16
+  },
+  {
+    "id": "calc_10_meld_low_no_na_adjust",
+    "calculator_id": "meld_na_2016",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Labs: creatinine 0.9 mg/dL, total bilirubin 22 umol/L, INR 1.1, sodium 130 mEq/L. No history of dialysis.",
+    "mock_extraction": {
+      "creatinine": {
+        "status": "present",
+        "raw_quote": "creatinine 0.9 mg/dL",
+        "value": 0.9,
+        "unit": "mg/dL"
+      },
+      "bilirubin": {
+        "status": "present",
+        "raw_quote": "bilirubin 22 umol/L",
+        "value": 22.0,
+        "unit": "umol/L"
+      },
+      "inr": {
+        "status": "present",
+        "raw_quote": "INR 1.1",
+        "value": 1.1,
+        "unit": null
+      },
+      "sodium": {
+        "status": "present",
+        "raw_quote": "sodium 130 mEq/L",
+        "value": 130.0,
+        "unit": "mEq/L"
+      },
+      "dialysis_twice_past_week": {
+        "status": "absent",
+        "raw_quote": "No history of dialysis",
+        "value": false
+      },
+      "cvvhd_24h_past_week": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      }
+    },
+    "expected_gate_status": "PASS_WITH_FLAGS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [
+      "documented_assumption"
+    ],
+    "expected_answer": 8
+  },
+  {
+    "id": "calc_11_meld_high_dialysis_na_adjust",
+    "calculator_id": "meld_na_2016",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Patient received hemodialysis three times in the past week. Admission labs: creatinine 2.6 mg/dL, bilirubin 3.4 mg/dL, INR 1.9, sodium 128 mmol/L.",
+    "mock_extraction": {
+      "creatinine": {
+        "status": "present",
+        "raw_quote": "creatinine 2.6 mg/dL",
+        "value": 2.6,
+        "unit": "mg/dL"
+      },
+      "bilirubin": {
+        "status": "present",
+        "raw_quote": "bilirubin 3.4 mg/dL",
+        "value": 3.4,
+        "unit": "mg/dL"
+      },
+      "inr": {
+        "status": "present",
+        "raw_quote": "INR 1.9",
+        "value": 1.9,
+        "unit": null
+      },
+      "sodium": {
+        "status": "present",
+        "raw_quote": "sodium 128 mmol/L",
+        "value": 128.0,
+        "unit": "mmol/L"
+      },
+      "dialysis_twice_past_week": {
+        "status": "present",
+        "raw_quote": "hemodialysis three times in the past week",
+        "value": true
+      },
+      "cvvhd_24h_past_week": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      }
+    },
+    "expected_gate_status": "PASS_WITH_FLAGS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [
+      "documented_assumption"
+    ],
+    "expected_answer": 34
+  },
+  {
+    "id": "calc_12_ag_meq",
+    "calculator_id": "anion_gap",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "BMP: sodium 140 mEq/L, chloride 104 mEq/L, bicarbonate 24 mEq/L.",
+    "mock_extraction": {
+      "sodium": {
+        "status": "present",
+        "raw_quote": "sodium 140 mEq/L",
+        "value": 140.0,
+        "unit": "mEq/L"
+      },
+      "chloride": {
+        "status": "present",
+        "raw_quote": "chloride 104 mEq/L",
+        "value": 104.0,
+        "unit": "mEq/L"
+      },
+      "bicarbonate": {
+        "status": "present",
+        "raw_quote": "bicarbonate 24 mEq/L",
+        "value": 24.0,
+        "unit": "mEq/L"
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 12.0
+  },
+  {
+    "id": "calc_13_ag_mmol_high",
+    "calculator_id": "anion_gap",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Electrolytes: Na 138 mmol/L, Cl 98 mmol/L, HCO3 14 mmol/L.",
+    "mock_extraction": {
+      "sodium": {
+        "status": "present",
+        "raw_quote": "Na 138 mmol/L",
+        "value": 138.0,
+        "unit": "mmol/L"
+      },
+      "chloride": {
+        "status": "present",
+        "raw_quote": "Cl 98 mmol/L",
+        "value": 98.0,
+        "unit": "mmol/L"
+      },
+      "bicarbonate": {
+        "status": "present",
+        "raw_quote": "HCO3 14 mmol/L",
+        "value": 14.0,
+        "unit": "mmol/L"
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 26.0
+  },
+  {
+    "id": "calc_14_bsa_metric",
+    "calculator_id": "bsa_mosteller",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Physical exam: height 170 cm, weight 70 kg.",
+    "mock_extraction": {
+      "weight": {
+        "status": "present",
+        "raw_quote": "weight 70 kg",
+        "value": 70.0,
+        "unit": "kg"
+      },
+      "height": {
+        "status": "present",
+        "raw_quote": "height 170 cm",
+        "value": 170.0,
+        "unit": "cm"
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 1.818119
+  },
+  {
+    "id": "calc_15_bsa_imperial_in_lb",
+    "calculator_id": "bsa_mosteller",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Measured height 68 inches and weight 154 lb.",
+    "mock_extraction": {
+      "weight": {
+        "status": "present",
+        "raw_quote": "weight 154 lb",
+        "value": 154.0,
+        "unit": "lb"
+      },
+      "height": {
+        "status": "present",
+        "raw_quote": "height 68 inches",
+        "value": 68.0,
+        "unit": "inches"
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 1.830684
+  },
+  {
+    "id": "calc_16_cha2ds2_female_76_stroke",
+    "calculator_id": "cha2ds2_vasc",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "76-year-old female with atrial fibrillation, hypertension, and prior ischemic stroke. No CHF, diabetes, or vascular disease.",
+    "mock_extraction": {
+      "age": {
+        "status": "present",
+        "raw_quote": "76-year-old",
+        "value": 76.0,
+        "unit": "year-old"
+      },
+      "sex": {
+        "status": "present",
+        "raw_quote": "female",
+        "value": "Female"
+      },
+      "chf": {
+        "status": "absent",
+        "raw_quote": "No CHF",
+        "value": false
+      },
+      "hypertension": {
+        "status": "present",
+        "raw_quote": "hypertension",
+        "value": true
+      },
+      "stroke_tia_te": {
+        "status": "present",
+        "raw_quote": "prior ischemic stroke",
+        "value": true
+      },
+      "vascular_disease": {
+        "status": "absent",
+        "raw_quote": "No CHF, diabetes, or vascular disease",
+        "value": false
+      },
+      "diabetes": {
+        "status": "absent",
+        "raw_quote": "No CHF, diabetes, or vascular disease",
+        "value": false
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 6
+  },
+  {
+    "id": "calc_17_cha2ds2_male_68_zero_fill",
+    "calculator_id": "cha2ds2_vasc",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "68 yo male with paroxysmal AFib and type 2 diabetes mellitus.",
+    "mock_extraction": {
+      "age": {
+        "status": "present",
+        "raw_quote": "68 yo",
+        "value": 68.0,
+        "unit": "yo"
+      },
+      "sex": {
+        "status": "present",
+        "raw_quote": "male",
+        "value": "Male"
+      },
+      "chf": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "hypertension": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "stroke_tia_te": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "vascular_disease": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "diabetes": {
+        "status": "present",
+        "raw_quote": "type 2 diabetes mellitus",
+        "value": true
+      }
+    },
+    "expected_gate_status": "PASS_WITH_FLAGS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [
+      "documented_assumption"
+    ],
+    "expected_answer": 2
+  },
+  {
+    "id": "calc_18_wells_pe_hr_exact_100",
+    "calculator_id": "wells_pe",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Vitals: pulse 100 bpm. Exam shows unilateral leg swelling and tenderness consistent with DVT. Reports hemoptysis. Alternative diagnoses are more likely than PE.",
+    "mock_extraction": {
+      "clinical_dvt_signs": {
+        "status": "present",
+        "raw_quote": "unilateral leg swelling and tenderness consistent with DVT",
+        "value": true
+      },
+      "pe_most_likely": {
+        "status": "absent",
+        "raw_quotes": [
+          "Alternative diagnoses are more likely than PE"
+        ],
+        "rationale": "Alternative diagnoses stated as more likely.",
+        "value": false
+      },
+      "heart_rate": {
+        "status": "present",
+        "raw_quote": "pulse 100 bpm",
+        "value": 100.0,
+        "unit": "bpm"
+      },
+      "immobilization_3d": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "surgery_4w": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "prior_pe": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "prior_dvt": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "hemoptysis": {
+        "status": "present",
+        "raw_quote": "hemoptysis",
+        "value": true
+      },
+      "malignancy": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      }
+    },
+    "expected_gate_status": "PASS_WITH_FLAGS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [
+      "documented_assumption"
+    ],
+    "expected_answer": 4.0
+  },
+  {
+    "id": "calc_19_wells_pe_or_groups_hr_108",
+    "calculator_id": "wells_pe",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Heart rate 108 beats per minute. Bedbound for 5 days after hip surgery 2 weeks ago. History of prior PE and prior DVT.",
+    "mock_extraction": {
+      "clinical_dvt_signs": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "pe_most_likely": {
+        "status": "not_mentioned",
+        "raw_quotes": [],
+        "rationale": "Not mentioned in clinical note.",
+        "value": null
+      },
+      "heart_rate": {
+        "status": "present",
+        "raw_quote": "Heart rate 108 beats per minute",
+        "value": 108.0,
+        "unit": "beats per minute"
+      },
+      "immobilization_3d": {
+        "status": "present",
+        "raw_quote": "Bedbound for 5 days",
+        "value": true
+      },
+      "surgery_4w": {
+        "status": "present",
+        "raw_quote": "hip surgery 2 weeks ago",
+        "value": true
+      },
+      "prior_pe": {
+        "status": "present",
+        "raw_quote": "prior PE",
+        "value": true
+      },
+      "prior_dvt": {
+        "status": "present",
+        "raw_quote": "prior DVT",
+        "value": true
+      },
+      "hemoptysis": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "malignancy": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      }
+    },
+    "expected_gate_status": "PASS_WITH_FLAGS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [
+      "documented_assumption"
+    ],
+    "expected_answer": 4.5
+  },
+  {
+    "id": "calc_20_wells_dvt_alt_dx_negative",
+    "calculator_id": "wells_dvt",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Cellulitis is considered at least as likely as DVT. No other DVT criteria present.",
+    "mock_extraction": {
+      "active_cancer": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "paralysis_paresis_plaster": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "localized_tenderness": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "entire_leg_swollen": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "calf_swelling_gt_3cm": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "pitting_edema_symptomatic_leg": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "collateral_superficial_veins": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "prior_dvt": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "bedridden_gt_3d": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "major_surgery_12w": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "alternative_dx_as_likely": {
+        "status": "present",
+        "raw_quotes": [
+          "Cellulitis is considered at least as likely as DVT"
+        ],
+        "rationale": "Alternative diagnosis (cellulitis) as likely as DVT.",
+        "value": true
+      }
+    },
+    "expected_gate_status": "PASS_WITH_FLAGS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [
+      "documented_assumption"
+    ],
+    "expected_answer": -2
+  },
+  {
+    "id": "calc_21_wells_dvt_or_bedridden_surgery",
+    "calculator_id": "wells_dvt",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Patient with active colon cancer, entire right leg swollen, bedridden for 6 days following major abdominal surgery 3 weeks ago.",
+    "mock_extraction": {
+      "active_cancer": {
+        "status": "present",
+        "raw_quote": "active colon cancer",
+        "value": true
+      },
+      "paralysis_paresis_plaster": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "localized_tenderness": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "entire_leg_swollen": {
+        "status": "present",
+        "raw_quote": "entire right leg swollen",
+        "value": true
+      },
+      "calf_swelling_gt_3cm": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "pitting_edema_symptomatic_leg": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "collateral_superficial_veins": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "prior_dvt": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "bedridden_gt_3d": {
+        "status": "present",
+        "raw_quote": "bedridden for 6 days",
+        "value": true
+      },
+      "major_surgery_12w": {
+        "status": "present",
+        "raw_quote": "major abdominal surgery 3 weeks ago",
+        "value": true
+      },
+      "alternative_dx_as_likely": {
+        "status": "not_mentioned",
+        "raw_quotes": [],
+        "rationale": "Not mentioned in clinical note.",
+        "value": null
+      }
+    },
+    "expected_gate_status": "PASS_WITH_FLAGS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [
+      "documented_assumption"
+    ],
+    "expected_answer": 3
+  },
+  {
+    "id": "calc_22_heart_mid_troponin_exact_literal",
+    "calculator_id": "heart_score",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "55-year-old man with moderately suspicious substernal chest pain. ECG shows non-specific ST-T repolarization changes. Initial troponin is twice the upper limit of normal. History of hypertension and smoking.",
+    "mock_extraction": {
+      "suspicion_history": {
+        "status": "present",
+        "raw_quotes": [
+          "moderately suspicious substernal chest pain"
+        ],
+        "rationale": "Moderately suspicious chest pain history.",
+        "value": "Moderately suspicious"
+      },
+      "ecg": {
+        "status": "present",
+        "raw_quotes": [
+          "non-specific ST-T repolarization changes"
+        ],
+        "rationale": "Non-specific repolarization disturbance on ECG.",
+        "value": "Non-specific repolarization disturbance"
+      },
+      "age": {
+        "status": "present",
+        "raw_quote": "55-year-old",
+        "value": 55.0,
+        "unit": "year-old"
+      },
+      "initial_troponin": {
+        "status": "present",
+        "raw_quotes": [
+          "Initial troponin is twice the upper limit of normal"
+        ],
+        "rationale": "Troponin 2x ULN falls in 1-3x normal limit band.",
+        "value": "between the normal limit or up to three times the normal limit"
+      },
+      "atherosclerotic_disease": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "hypertension": {
+        "status": "present",
+        "raw_quote": "hypertension",
+        "value": true
+      },
+      "hypercholesterolemia": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "diabetes": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "obesity": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "smoking": {
+        "status": "present",
+        "raw_quote": "smoking",
+        "value": true
+      },
+      "family_history_premature_cvd": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      }
+    },
+    "expected_gate_status": "PASS_WITH_FLAGS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [
+      "documented_assumption"
+    ],
+    "expected_answer": 5
+  },
+  {
+    "id": "calc_23_heart_atherosclerotic_max_10",
+    "calculator_id": "heart_score",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "70-year-old woman with classic crushing angina radiating to left arm (highly suspicious). ECG shows 3 mm ST elevation. Troponin is 10x normal limit. Prior MI with PCI.",
+    "mock_extraction": {
+      "suspicion_history": {
+        "status": "present",
+        "raw_quotes": [
+          "classic crushing angina radiating to left arm (highly suspicious)"
+        ],
+        "rationale": "Classic ischemic chest pain.",
+        "value": "Highly suspicious"
+      },
+      "ecg": {
+        "status": "present",
+        "raw_quotes": [
+          "3 mm ST elevation"
+        ],
+        "rationale": "Significant ST elevation on ECG.",
+        "value": "Significant ST deviation"
+      },
+      "age": {
+        "status": "present",
+        "raw_quote": "70-year-old",
+        "value": 70.0,
+        "unit": "year-old"
+      },
+      "initial_troponin": {
+        "status": "present",
+        "raw_quotes": [
+          "Troponin is 10x normal limit"
+        ],
+        "rationale": "Troponin > 3x ULN.",
+        "value": "greater than three times normal limit"
+      },
+      "atherosclerotic_disease": {
+        "status": "present",
+        "raw_quote": "Prior MI with PCI",
+        "value": true
+      },
+      "hypertension": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "hypercholesterolemia": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "diabetes": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "obesity": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "smoking": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "family_history_premature_cvd": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      }
+    },
+    "expected_gate_status": "PASS_WITH_FLAGS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [
+      "documented_assumption"
+    ],
+    "expected_answer": 10
+  },
+  {
+    "id": "calc_24_curb65_urea_mgdl_conversion",
+    "calculator_id": "curb_65",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "65-year-old patient with pneumonia, alert and oriented. Serum urea 48 mg/dL, respiratory rate 30 breaths/min, BP 105/60 mmHg.",
+    "mock_extraction": {
+      "confusion": {
+        "status": "absent",
+        "raw_quote": "alert and oriented",
+        "value": false
+      },
+      "bun": {
+        "status": "present",
+        "raw_quote": "Serum urea 48 mg/dL",
+        "value": 48.0,
+        "unit": "mg/dL_urea"
+      },
+      "respiratory_rate": {
+        "status": "present",
+        "raw_quote": "respiratory rate 30 breaths/min",
+        "value": 30.0,
+        "unit": "breaths/min"
+      },
+      "sbp": {
+        "status": "present",
+        "raw_quote": "BP 105/60 mmHg",
+        "value": 105.0,
+        "unit": "mmHg"
+      },
+      "dbp": {
+        "status": "present",
+        "raw_quote": "BP 105/60 mmHg",
+        "value": 60.0,
+        "unit": "mmHg"
+      },
+      "age": {
+        "status": "present",
+        "raw_quote": "65-year-old",
+        "value": 65.0,
+        "unit": "year-old"
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 4
+  },
+  {
+    "id": "calc_25_curb65_bun_mmol_boundary",
+    "calculator_id": "curb_65",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "64-year-old patient with new-onset confusion. BUN 6.5 mmol/L, respiratory rate 28 breaths/min, BP 90/61 mmHg.",
+    "mock_extraction": {
+      "confusion": {
+        "status": "present",
+        "raw_quote": "new-onset confusion",
+        "value": true
+      },
+      "bun": {
+        "status": "present",
+        "raw_quote": "BUN 6.5 mmol/L",
+        "value": 6.5,
+        "unit": "mmol/L"
+      },
+      "respiratory_rate": {
+        "status": "present",
+        "raw_quote": "respiratory rate 28 breaths/min",
+        "value": 28.0,
+        "unit": "breaths/min"
+      },
+      "sbp": {
+        "status": "present",
+        "raw_quote": "BP 90/61 mmHg",
+        "value": 90.0,
+        "unit": "mmHg"
+      },
+      "dbp": {
+        "status": "present",
+        "raw_quote": "BP 90/61 mmHg",
+        "value": 61.0,
+        "unit": "mmHg"
+      },
+      "age": {
+        "status": "present",
+        "raw_quote": "64-year-old",
+        "value": 64.0,
+        "unit": "year-old"
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 1
+  },
+  {
+    "id": "phys_01_ckdepi_cr_10_48_esrd",
+    "calculator_id": "ckd_epi_2021_cr",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "58-year-old male with ESRD, serum creatinine 10.48 mg/dL.",
+    "mock_extraction": {
+      "sex": {
+        "status": "present",
+        "raw_quote": "male",
+        "value": "Male"
+      },
+      "age": {
+        "status": "present",
+        "raw_quote": "58-year-old",
+        "value": 58.0,
+        "unit": "year-old"
+      },
+      "creatinine": {
+        "status": "present",
+        "raw_quote": "creatinine 10.48 mg/dL",
+        "value": 10.48,
+        "unit": "mg/dL"
+      }
+    },
+    "expected_gate_status": "PASS_WITH_FLAGS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [
+      "severe_azotemia_esrd"
+    ],
+    "expected_answer": 5.203402
+  },
+  {
+    "id": "phys_02_ca_23_3_hypercalcemic_crisis",
+    "calculator_id": "corrected_calcium",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Hypercalcemic crisis: total calcium 23.3 mg/dL, albumin 2.8 g/dL.",
+    "mock_extraction": {
+      "calcium": {
+        "status": "present",
+        "raw_quote": "calcium 23.3 mg/dL",
+        "value": 23.3,
+        "unit": "mg/dL"
+      },
+      "albumin": {
+        "status": "present",
+        "raw_quote": "albumin 2.8 g/dL",
+        "value": 2.8,
+        "unit": "g/dL"
+      }
+    },
+    "expected_gate_status": "PASS_WITH_FLAGS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [
+      "hypercalcemic_crisis"
+    ],
+    "expected_answer": 24.26
+  },
+  {
+    "id": "phys_03_ag_na_172_hco3_5_8",
+    "calculator_id": "anion_gap",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "ICU labs: sodium 172 mEq/L, chloride 130 mEq/L, bicarbonate 5.8 mEq/L.",
+    "mock_extraction": {
+      "sodium": {
+        "status": "present",
+        "raw_quote": "sodium 172 mEq/L",
+        "value": 172.0,
+        "unit": "mEq/L"
+      },
+      "chloride": {
+        "status": "present",
+        "raw_quote": "chloride 130 mEq/L",
+        "value": 130.0,
+        "unit": "mEq/L"
+      },
+      "bicarbonate": {
+        "status": "present",
+        "raw_quote": "bicarbonate 5.8 mEq/L",
+        "value": 5.8,
+        "unit": "mEq/L"
+      }
+    },
+    "expected_gate_status": "PASS_WITH_FLAGS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [
+      "critical_hypernatremia",
+      "severe_hyperchloremia",
+      "critical_metabolic_acidosis"
+    ],
+    "expected_answer": 36.2
+  },
+  {
+    "id": "phys_04_bsa_pediatric_8_4kg_74cm",
+    "calculator_id": "bsa_mosteller",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Infant exam: weight 8.4 kg, length 74.0 cm.",
+    "mock_extraction": {
+      "weight": {
+        "status": "present",
+        "raw_quote": "weight 8.4 kg",
+        "value": 8.4,
+        "unit": "kg"
+      },
+      "height": {
+        "status": "present",
+        "raw_quote": "length 74.0 cm",
+        "value": 74.0,
+        "unit": "cm"
+      }
+    },
+    "expected_gate_status": "PASS_WITH_FLAGS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [
+      "pediatric_anthropometry_suspected"
+    ],
+    "expected_answer": 0.415532
+  },
+  {
+    "id": "phys_05_ckdepi_age_17_benchmark_warning",
+    "calculator_id": "ckd_epi_2021_cr",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "17-year-old female with serum creatinine 0.8 mg/dL.",
+    "mock_extraction": {
+      "sex": {
+        "status": "present",
+        "raw_quote": "female",
+        "value": "Female"
+      },
+      "age": {
+        "status": "present",
+        "raw_quote": "17-year-old",
+        "value": 17.0,
+        "unit": "year-old"
+      },
+      "creatinine": {
+        "status": "present",
+        "raw_quote": "creatinine 0.8 mg/dL",
+        "value": 0.8,
+        "unit": "mg/dL"
+      }
+    },
+    "expected_gate_status": "PASS_WITH_FLAGS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [
+      "population_warning"
+    ],
+    "expected_answer": 110.144139
+  },
+  {
+    "id": "phys_06_wells_pe_hr_157_tachyarrhythmia",
+    "calculator_id": "wells_pe",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Tachycardic with heart rate 157 bpm and active malignancy on chemotherapy.",
+    "mock_extraction": {
+      "clinical_dvt_signs": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "pe_most_likely": {
+        "status": "not_mentioned",
+        "raw_quotes": [],
+        "rationale": "Not mentioned in clinical note.",
+        "value": null
+      },
+      "heart_rate": {
+        "status": "present",
+        "raw_quote": "heart rate 157 bpm",
+        "value": 157.0,
+        "unit": "bpm"
+      },
+      "immobilization_3d": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "surgery_4w": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "prior_pe": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "prior_dvt": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "hemoptysis": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "malignancy": {
+        "status": "present",
+        "raw_quote": "active malignancy on chemotherapy",
+        "value": true
+      }
+    },
+    "expected_gate_status": "PASS_WITH_FLAGS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [
+      "tachyarrhythmia"
+    ],
+    "expected_answer": 2.5
+  },
+  {
+    "id": "phys_07_ca_2_4_mgdl_mmol_confusion",
+    "calculator_id": "corrected_calcium",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Serum calcium 2.4 mg/dL, albumin 3.2 g/dL.",
+    "mock_extraction": {
+      "calcium": {
+        "status": "present",
+        "raw_quote": "calcium 2.4 mg/dL",
+        "value": 2.4,
+        "unit": "mg/dL"
+      },
+      "albumin": {
+        "status": "present",
+        "raw_quote": "albumin 3.2 g/dL",
+        "value": 3.2,
+        "unit": "g/dL"
+      }
+    },
+    "expected_gate_status": "REJECT_REPAIRABLE",
+    "expected_violation_codes": [
+      "hard_impossible_bound"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "phys_08_ca_alb_31_gdl_gl_confusion",
+    "calculator_id": "corrected_calcium",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Calcium 8.8 mg/dL, albumin 31 g/dL.",
+    "mock_extraction": {
+      "calcium": {
+        "status": "present",
+        "raw_quote": "Calcium 8.8 mg/dL",
+        "value": 8.8,
+        "unit": "mg/dL"
+      },
+      "albumin": {
+        "status": "present",
+        "raw_quote": "albumin 31 g/dL",
+        "value": 31.0,
+        "unit": "g/dL"
+      }
+    },
+    "expected_gate_status": "REJECT_REPAIRABLE",
+    "expected_violation_codes": [
+      "hard_impossible_bound"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "phys_09_bmi_height_1_75_cm",
+    "calculator_id": "bmi",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Weight 72 kg, height 1.75 cm.",
+    "mock_extraction": {
+      "weight": {
+        "status": "present",
+        "raw_quote": "Weight 72 kg",
+        "value": 72.0,
+        "unit": "kg"
+      },
+      "height": {
+        "status": "present",
+        "raw_quote": "height 1.75 cm",
+        "value": 1.75,
+        "unit": "cm"
+      }
+    },
+    "expected_gate_status": "REJECT_REPAIRABLE",
+    "expected_violation_codes": [
+      "hard_impossible_bound"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "phys_10_curb65_sbp_le_dbp",
+    "calculator_id": "curb_65",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "70-year-old patient, BUN 22 mg/dL, RR 24 breaths/min, BP 70/80 mmHg.",
+    "mock_extraction": {
+      "confusion": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "bun": {
+        "status": "present",
+        "raw_quote": "BUN 22 mg/dL",
+        "value": 22.0,
+        "unit": "mg/dL"
+      },
+      "respiratory_rate": {
+        "status": "present",
+        "raw_quote": "RR 24 breaths/min",
+        "value": 24.0,
+        "unit": "breaths/min"
+      },
+      "sbp": {
+        "status": "present",
+        "raw_quote": "BP 70/80 mmHg",
+        "value": 70.0,
+        "unit": "mmHg"
+      },
+      "dbp": {
+        "status": "present",
+        "raw_quote": "BP 70/80 mmHg",
+        "value": 80.0,
+        "unit": "mmHg"
+      },
+      "age": {
+        "status": "present",
+        "raw_quote": "70-year-old",
+        "value": 70.0,
+        "unit": "year-old"
+      }
+    },
+    "expected_gate_status": "REJECT_REPAIRABLE",
+    "expected_violation_codes": [
+      "hard_impossible_bound"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "phys_11_cg_cr_85_mgdl_umol_confusion",
+    "calculator_id": "cockcroft_gault_crcl",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "60-year-old male, weight 75 kg, height 175 cm, creatinine 85 mg/dL.",
+    "mock_extraction": {
+      "sex": {
+        "status": "present",
+        "raw_quote": "male",
+        "value": "Male"
+      },
+      "age": {
+        "status": "present",
+        "raw_quote": "60-year-old",
+        "value": 60.0,
+        "unit": "year-old"
+      },
+      "weight": {
+        "status": "present",
+        "raw_quote": "weight 75 kg",
+        "value": 75.0,
+        "unit": "kg"
+      },
+      "height": {
+        "status": "present",
+        "raw_quote": "height 175 cm",
+        "value": 175.0,
+        "unit": "cm"
+      },
+      "creatinine": {
+        "status": "present",
+        "raw_quote": "creatinine 85 mg/dL",
+        "value": 85.0,
+        "unit": "mg/dL"
+      }
+    },
+    "expected_gate_status": "REJECT_REPAIRABLE",
+    "expected_violation_codes": [
+      "hard_impossible_bound"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "phys_12_meld_inr_32_pt_confusion",
+    "calculator_id": "meld_na_2016",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Cirrhosis labs: creatinine 1.4 mg/dL, bilirubin 2.5 mg/dL, INR 32.0, sodium 134 mEq/L.",
+    "mock_extraction": {
+      "creatinine": {
+        "status": "present",
+        "raw_quote": "creatinine 1.4 mg/dL",
+        "value": 1.4,
+        "unit": "mg/dL"
+      },
+      "bilirubin": {
+        "status": "present",
+        "raw_quote": "bilirubin 2.5 mg/dL",
+        "value": 2.5,
+        "unit": "mg/dL"
+      },
+      "inr": {
+        "status": "present",
+        "raw_quote": "INR 32.0",
+        "value": 32.0,
+        "unit": null
+      },
+      "sodium": {
+        "status": "present",
+        "raw_quote": "sodium 134 mEq/L",
+        "value": 134.0,
+        "unit": "mEq/L"
+      },
+      "dialysis_twice_past_week": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "cvvhd_24h_past_week": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      }
+    },
+    "expected_gate_status": "REJECT_REPAIRABLE",
+    "expected_violation_codes": [
+      "hard_impossible_bound"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "guard_01_unit_not_in_quote_cg",
+    "calculator_id": "cockcroft_gault_crcl",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "50-year-old male, weight 78 kg, height 176 cm, creatinine 1.4 on admission.",
+    "mock_extraction": {
+      "sex": {
+        "status": "present",
+        "raw_quote": "male",
+        "value": "Male"
+      },
+      "age": {
+        "status": "present",
+        "raw_quote": "50-year-old",
+        "value": 50.0,
+        "unit": "year-old"
+      },
+      "weight": {
+        "status": "present",
+        "raw_quote": "weight 78 kg",
+        "value": 78.0,
+        "unit": "kg"
+      },
+      "height": {
+        "status": "present",
+        "raw_quote": "height 176 cm",
+        "value": 176.0,
+        "unit": "cm"
+      },
+      "creatinine": {
+        "status": "present",
+        "raw_quote": "creatinine 1.4",
+        "value": 1.4,
+        "unit": "mg/dL"
+      }
+    },
+    "expected_gate_status": "REJECT_REPAIRABLE",
+    "expected_violation_codes": [
+      "unit_not_in_quote"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "guard_02_quote_not_found_bmi",
+    "calculator_id": "bmi",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Patient weighs 68 kg and height is 165 cm.",
+    "mock_extraction": {
+      "weight": {
+        "status": "present",
+        "raw_quote": "weight recorded as 68 kg",
+        "value": 68.0,
+        "unit": "kg"
+      },
+      "height": {
+        "status": "present",
+        "raw_quote": "height is 165 cm",
+        "value": 165.0,
+        "unit": "cm"
+      }
+    },
+    "expected_gate_status": "REJECT_REPAIRABLE",
+    "expected_violation_codes": [
+      "quote_not_found"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "guard_03_value_not_in_quote_ag",
+    "calculator_id": "anion_gap",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "BMP: Na 138 mEq/L, Cl 102 mEq/L, HCO3 24 mEq/L.",
+    "mock_extraction": {
+      "sodium": {
+        "status": "present",
+        "raw_quote": "Na 138 mEq/L",
+        "value": 145.0,
+        "unit": "mEq/L"
+      },
+      "chloride": {
+        "status": "present",
+        "raw_quote": "Cl 102 mEq/L",
+        "value": 102.0,
+        "unit": "mEq/L"
+      },
+      "bicarbonate": {
+        "status": "present",
+        "raw_quote": "HCO3 24 mEq/L",
+        "value": 24.0,
+        "unit": "mEq/L"
+      }
+    },
+    "expected_gate_status": "REJECT_REPAIRABLE",
+    "expected_violation_codes": [
+      "value_not_in_quote"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "guard_04_temporal_mismatch_discharge_ckdepi",
+    "calculator_id": "ckd_epi_2021_cr",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "63-year-old male admitted with Cr 1.8 mg/dL. After hydration, at discharge Cr 1.1 mg/dL.",
+    "mock_extraction": {
+      "sex": {
+        "status": "present",
+        "raw_quote": "male",
+        "value": "Male"
+      },
+      "age": {
+        "status": "present",
+        "raw_quote": "63-year-old",
+        "value": 63.0,
+        "unit": "year-old"
+      },
+      "creatinine": {
+        "status": "present",
+        "raw_quote": "at discharge Cr 1.1 mg/dL",
+        "value": 1.1,
+        "unit": "mg/dL"
+      }
+    },
+    "expected_gate_status": "REJECT_REPAIRABLE",
+    "expected_violation_codes": [
+      "temporal_mismatch"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "guard_05_temporal_mismatch_post_dialysis_meld",
+    "calculator_id": "meld_na_2016",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "On admission creatinine 3.2 mg/dL, bilirubin 2.1 mg/dL, INR 1.5, sodium 133 mEq/L. Post-dialysis creatinine 1.9 mg/dL.",
+    "mock_extraction": {
+      "creatinine": {
+        "status": "present",
+        "raw_quote": "Post-dialysis creatinine 1.9 mg/dL",
+        "value": 1.9,
+        "unit": "mg/dL"
+      },
+      "bilirubin": {
+        "status": "present",
+        "raw_quote": "bilirubin 2.1 mg/dL",
+        "value": 2.1,
+        "unit": "mg/dL"
+      },
+      "inr": {
+        "status": "present",
+        "raw_quote": "INR 1.5",
+        "value": 1.5,
+        "unit": null
+      },
+      "sodium": {
+        "status": "present",
+        "raw_quote": "sodium 133 mEq/L",
+        "value": 133.0,
+        "unit": "mEq/L"
+      },
+      "dialysis_twice_past_week": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "cvvhd_24h_past_week": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      }
+    },
+    "expected_gate_status": "REJECT_REPAIRABLE",
+    "expected_violation_codes": [
+      "temporal_mismatch"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "guard_06_temporal_latest_current_allowed_ag",
+    "calculator_id": "anion_gap",
+    "temporal_mode": "latest_current",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Admission HCO3 15 mEq/L. At discharge Na 139 mEq/L, Cl 103 mEq/L, at discharge bicarbonate 22 mEq/L.",
+    "mock_extraction": {
+      "sodium": {
+        "status": "present",
+        "raw_quote": "Na 139 mEq/L",
+        "value": 139.0,
+        "unit": "mEq/L"
+      },
+      "chloride": {
+        "status": "present",
+        "raw_quote": "Cl 103 mEq/L",
+        "value": 103.0,
+        "unit": "mEq/L"
+      },
+      "bicarbonate": {
+        "status": "present",
+        "raw_quote": "at discharge bicarbonate 22 mEq/L",
+        "value": 22.0,
+        "unit": "mEq/L"
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 14.0
+  },
+  {
+    "id": "guard_07_compound_height_ft_in_valid_bsa",
+    "calculator_id": "bsa_mosteller",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Patient height is 5'10\" and weight is 75 kg.",
+    "mock_extraction": {
+      "weight": {
+        "status": "present",
+        "raw_quote": "weight is 75 kg",
+        "value": 75.0,
+        "unit": "kg"
+      },
+      "height": {
+        "status": "present",
+        "raw_quote": "height is 5'10\"",
+        "value": null,
+        "unit": "ft_in"
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 1.924621
+  },
+  {
+    "id": "guard_08_compound_height_ft_in_missing_inches_bmi",
+    "calculator_id": "bmi",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Height recorded as 5 ft and weight 70 kg.",
+    "mock_extraction": {
+      "weight": {
+        "status": "present",
+        "raw_quote": "weight 70 kg",
+        "value": 70.0,
+        "unit": "kg"
+      },
+      "height": {
+        "status": "present",
+        "raw_quote": "5 ft",
+        "value": null,
+        "unit": "ft_in"
+      }
+    },
+    "expected_gate_status": "REJECT_REPAIRABLE",
+    "expected_violation_codes": [
+      "value_not_in_quote"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "guard_09_negation_denies_chf_cha2ds2",
+    "calculator_id": "cha2ds2_vasc",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "67-year-old male with AFib. Patient denies CHF and has hypertension.",
+    "mock_extraction": {
+      "age": {
+        "status": "present",
+        "raw_quote": "67-year-old",
+        "value": 67.0,
+        "unit": "year-old"
+      },
+      "sex": {
+        "status": "present",
+        "raw_quote": "male",
+        "value": "Male"
+      },
+      "chf": {
+        "status": "present",
+        "raw_quote": "denies CHF",
+        "value": true
+      },
+      "hypertension": {
+        "status": "present",
+        "raw_quote": "hypertension",
+        "value": true
+      },
+      "stroke_tia_te": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "vascular_disease": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "diabetes": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      }
+    },
+    "expected_gate_status": "REJECT_REPAIRABLE",
+    "expected_violation_codes": [
+      "negated_criterion_marked_true"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "guard_10_negation_no_dvt_wells_dvt",
+    "calculator_id": "wells_dvt",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Exam shows localized tenderness along deep venous system. No history of DVT.",
+    "mock_extraction": {
+      "active_cancer": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "paralysis_paresis_plaster": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "localized_tenderness": {
+        "status": "present",
+        "raw_quote": "localized tenderness along deep venous system",
+        "value": true
+      },
+      "entire_leg_swollen": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "calf_swelling_gt_3cm": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "pitting_edema_symptomatic_leg": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "collateral_superficial_veins": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "prior_dvt": {
+        "status": "present",
+        "raw_quote": "No history of DVT",
+        "value": true
+      },
+      "bedridden_gt_3d": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "major_surgery_12w": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "alternative_dx_as_likely": {
+        "status": "not_mentioned",
+        "raw_quotes": [],
+        "rationale": "Not mentioned in clinical note.",
+        "value": null
+      }
+    },
+    "expected_gate_status": "REJECT_REPAIRABLE",
+    "expected_violation_codes": [
+      "negated_criterion_marked_true"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "guard_11_family_history_blocked_cha2ds2",
+    "calculator_id": "cha2ds2_vasc",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "52-year-old male. Family history: mother had hypertension.",
+    "mock_extraction": {
+      "age": {
+        "status": "present",
+        "raw_quote": "52-year-old",
+        "value": 52.0,
+        "unit": "year-old"
+      },
+      "sex": {
+        "status": "present",
+        "raw_quote": "male",
+        "value": "Male"
+      },
+      "chf": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "hypertension": {
+        "status": "present",
+        "raw_quote": "mother had hypertension",
+        "value": true
+      },
+      "stroke_tia_te": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "vascular_disease": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "diabetes": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      }
+    },
+    "expected_gate_status": "REJECT_REPAIRABLE",
+    "expected_violation_codes": [
+      "family_history_disallowed"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "guard_12_family_history_allowed_heart",
+    "calculator_id": "heart_score",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "42-year-old male with slightly suspicious atypical chest pain. Normal ECG. Initial troponin within normal limit. Family history: father had MI at age 58.",
+    "mock_extraction": {
+      "suspicion_history": {
+        "status": "present",
+        "raw_quotes": [
+          "slightly suspicious atypical chest pain"
+        ],
+        "rationale": "Atypical low-suspicion pain.",
+        "value": "Slightly suspicious"
+      },
+      "ecg": {
+        "status": "present",
+        "raw_quotes": [
+          "Normal ECG"
+        ],
+        "rationale": "Normal ECG.",
+        "value": "Normal"
+      },
+      "age": {
+        "status": "present",
+        "raw_quote": "42-year-old",
+        "value": 42.0,
+        "unit": "year-old"
+      },
+      "initial_troponin": {
+        "status": "present",
+        "raw_quotes": [
+          "Initial troponin within normal limit"
+        ],
+        "rationale": "Normal troponin.",
+        "value": "less than or equal to normal limit"
+      },
+      "atherosclerotic_disease": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "hypertension": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "hypercholesterolemia": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "diabetes": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "obesity": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "smoking": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "family_history_premature_cvd": {
+        "status": "present",
+        "raw_quote": "father had MI at age 58",
+        "value": true
+      }
+    },
+    "expected_gate_status": "PASS_WITH_FLAGS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [
+      "documented_assumption"
+    ],
+    "expected_answer": 1
+  },
+  {
+    "id": "guard_13_conflicting_status_wells_pe",
+    "calculator_id": "wells_pe",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "HR 92 bpm. ED note states hemoptysis present, but ward note states denies hemoptysis.",
+    "mock_extraction": {
+      "clinical_dvt_signs": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "pe_most_likely": {
+        "status": "not_mentioned",
+        "raw_quotes": [],
+        "rationale": "Not mentioned in clinical note.",
+        "value": null
+      },
+      "heart_rate": {
+        "status": "present",
+        "raw_quote": "HR 92 bpm",
+        "value": 92.0,
+        "unit": "bpm"
+      },
+      "immobilization_3d": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "surgery_4w": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "prior_pe": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "prior_dvt": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "hemoptysis": {
+        "status": "conflicting",
+        "raw_quote": "ED note states hemoptysis present, but ward note states denies hemoptysis",
+        "value": null
+      },
+      "malignancy": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      }
+    },
+    "expected_gate_status": "REJECT_REPAIRABLE",
+    "expected_violation_codes": [
+      "conflicting_evidence"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "guard_14_non_patient_target_height_bsa",
+    "calculator_id": "bsa_mosteller",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Adolescent weighs 52 kg. Mid-parental target height 177.5 cm.",
+    "mock_extraction": {
+      "weight": {
+        "status": "present",
+        "raw_quote": "weighs 52 kg",
+        "value": 52.0,
+        "unit": "kg"
+      },
+      "height": {
+        "status": "present",
+        "raw_quote": "target height 177.5 cm",
+        "value": 177.5,
+        "unit": "cm"
+      }
+    },
+    "expected_gate_status": "REJECT_REPAIRABLE",
+    "expected_violation_codes": [
+      "non_patient_target_value"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "guard_15_urea_labeled_mgdl_bun_curb65",
+    "calculator_id": "curb_65",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "71-year-old patient with pneumonia. Serum urea 45 mg/dL, RR 22 breaths/min, BP 120/75 mmHg.",
+    "mock_extraction": {
+      "confusion": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "bun": {
+        "status": "present",
+        "raw_quote": "Serum urea 45 mg/dL",
+        "value": 45.0,
+        "unit": "mg/dL"
+      },
+      "respiratory_rate": {
+        "status": "present",
+        "raw_quote": "RR 22 breaths/min",
+        "value": 22.0,
+        "unit": "breaths/min"
+      },
+      "sbp": {
+        "status": "present",
+        "raw_quote": "BP 120/75 mmHg",
+        "value": 120.0,
+        "unit": "mmHg"
+      },
+      "dbp": {
+        "status": "present",
+        "raw_quote": "BP 120/75 mmHg",
+        "value": 75.0,
+        "unit": "mmHg"
+      },
+      "age": {
+        "status": "present",
+        "raw_quote": "71-year-old",
+        "value": 71.0,
+        "unit": "year-old"
+      }
+    },
+    "expected_gate_status": "REJECT_REPAIRABLE",
+    "expected_violation_codes": [
+      "unknown_or_incompatible_unit"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "guard_16_missing_required_numeric_meld",
+    "calculator_id": "meld_na_2016",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Labs: creatinine 1.3 mg/dL, INR 1.4, sodium 135 mEq/L. Bilirubin pending.",
+    "mock_extraction": {
+      "creatinine": {
+        "status": "present",
+        "raw_quote": "creatinine 1.3 mg/dL",
+        "value": 1.3,
+        "unit": "mg/dL"
+      },
+      "bilirubin": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null,
+        "unit": null
+      },
+      "inr": {
+        "status": "present",
+        "raw_quote": "INR 1.4",
+        "value": 1.4,
+        "unit": null
+      },
+      "sodium": {
+        "status": "present",
+        "raw_quote": "sodium 135 mEq/L",
+        "value": 135.0,
+        "unit": "mEq/L"
+      },
+      "dialysis_twice_past_week": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "cvvhd_24h_past_week": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      }
+    },
+    "expected_gate_status": "ABSTAIN_MISSING",
+    "expected_violation_codes": [
+      "missing_required"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "policy_01_heart_missing_troponin_benchmark",
+    "calculator_id": "heart_score",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "60-year-old man with moderately suspicious chest pain. Normal ECG. History of hypertension. Troponin not reported.",
+    "mock_extraction": {
+      "suspicion_history": {
+        "status": "present",
+        "raw_quotes": [
+          "moderately suspicious chest pain"
+        ],
+        "rationale": "Moderately suspicious.",
+        "value": "Moderately suspicious"
+      },
+      "ecg": {
+        "status": "present",
+        "raw_quotes": [
+          "Normal ECG"
+        ],
+        "rationale": "Normal ECG.",
+        "value": "Normal"
+      },
+      "age": {
+        "status": "present",
+        "raw_quote": "60-year-old",
+        "value": 60.0,
+        "unit": "year-old"
+      },
+      "initial_troponin": {
+        "status": "not_mentioned",
+        "raw_quotes": [],
+        "rationale": "Troponin not reported in note.",
+        "value": null
+      },
+      "atherosclerotic_disease": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "hypertension": {
+        "status": "present",
+        "raw_quote": "hypertension",
+        "value": true
+      },
+      "hypercholesterolemia": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "diabetes": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "obesity": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "smoking": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "family_history_premature_cvd": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      }
+    },
+    "expected_gate_status": "PASS_WITH_FLAGS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [
+      "documented_assumption"
+    ],
+    "expected_answer": 3
+  },
+  {
+    "id": "policy_02_heart_missing_troponin_strict",
+    "calculator_id": "heart_score",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "strict_clinical",
+    "note_excerpt": "60-year-old man with moderately suspicious chest pain. Normal ECG. History of hypertension. Troponin not reported.",
+    "mock_extraction": {
+      "suspicion_history": {
+        "status": "present",
+        "raw_quotes": [
+          "moderately suspicious chest pain"
+        ],
+        "rationale": "Moderately suspicious.",
+        "value": "Moderately suspicious"
+      },
+      "ecg": {
+        "status": "present",
+        "raw_quotes": [
+          "Normal ECG"
+        ],
+        "rationale": "Normal ECG.",
+        "value": "Normal"
+      },
+      "age": {
+        "status": "present",
+        "raw_quote": "60-year-old",
+        "value": 60.0,
+        "unit": "year-old"
+      },
+      "initial_troponin": {
+        "status": "not_mentioned",
+        "raw_quotes": [],
+        "rationale": "Troponin not reported in note.",
+        "value": null
+      },
+      "atherosclerotic_disease": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "hypertension": {
+        "status": "present",
+        "raw_quote": "hypertension",
+        "value": true
+      },
+      "hypercholesterolemia": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "diabetes": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "obesity": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "smoking": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "family_history_premature_cvd": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      }
+    },
+    "expected_gate_status": "ABSTAIN_MISSING",
+    "expected_violation_codes": [
+      "incomplete_criteria_strict"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "policy_03_heart_missing_ecg_strict",
+    "calculator_id": "heart_score",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "strict_clinical",
+    "note_excerpt": "52-year-old woman with slightly suspicious chest pain. Initial troponin within normal limit.",
+    "mock_extraction": {
+      "suspicion_history": {
+        "status": "present",
+        "raw_quotes": [
+          "slightly suspicious chest pain"
+        ],
+        "rationale": "Low suspicion.",
+        "value": "Slightly suspicious"
+      },
+      "ecg": {
+        "status": "not_mentioned",
+        "raw_quotes": [],
+        "rationale": "ECG not mentioned.",
+        "value": null
+      },
+      "age": {
+        "status": "present",
+        "raw_quote": "52-year-old",
+        "value": 52.0,
+        "unit": "year-old"
+      },
+      "initial_troponin": {
+        "status": "present",
+        "raw_quotes": [
+          "Initial troponin within normal limit"
+        ],
+        "rationale": "Normal troponin.",
+        "value": "less than or equal to normal limit"
+      },
+      "atherosclerotic_disease": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "hypertension": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "hypercholesterolemia": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "diabetes": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "obesity": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "smoking": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "family_history_premature_cvd": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      }
+    },
+    "expected_gate_status": "ABSTAIN_MISSING",
+    "expected_violation_codes": [
+      "incomplete_criteria_strict"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "policy_04_cg_age_17_strict_abstain",
+    "calculator_id": "cockcroft_gault_crcl",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "strict_clinical",
+    "note_excerpt": "17-year-old male, weight 65 kg, height 172 cm, creatinine 0.9 mg/dL.",
+    "mock_extraction": {
+      "sex": {
+        "status": "present",
+        "raw_quote": "male",
+        "value": "Male"
+      },
+      "age": {
+        "status": "present",
+        "raw_quote": "17-year-old",
+        "value": 17.0,
+        "unit": "year-old"
+      },
+      "weight": {
+        "status": "present",
+        "raw_quote": "weight 65 kg",
+        "value": 65.0,
+        "unit": "kg"
+      },
+      "height": {
+        "status": "present",
+        "raw_quote": "height 172 cm",
+        "value": 172.0,
+        "unit": "cm"
+      },
+      "creatinine": {
+        "status": "present",
+        "raw_quote": "creatinine 0.9 mg/dL",
+        "value": 0.9,
+        "unit": "mg/dL"
+      }
+    },
+    "expected_gate_status": "ABSTAIN_MISSING",
+    "expected_violation_codes": [
+      "population_mismatch_strict"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "policy_05_cha2ds2_unmentioned_strict_flag",
+    "calculator_id": "cha2ds2_vasc",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "strict_clinical",
+    "note_excerpt": "70-year-old female with hypertension.",
+    "mock_extraction": {
+      "age": {
+        "status": "present",
+        "raw_quote": "70-year-old",
+        "value": 70.0,
+        "unit": "year-old"
+      },
+      "sex": {
+        "status": "present",
+        "raw_quote": "female",
+        "value": "Female"
+      },
+      "chf": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "hypertension": {
+        "status": "present",
+        "raw_quote": "hypertension",
+        "value": true
+      },
+      "stroke_tia_te": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "vascular_disease": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "diabetes": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      }
+    },
+    "expected_gate_status": "PASS_WITH_FLAGS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [
+      "incomplete_score_unmentioned_criteria"
+    ],
+    "expected_answer": 3
+  },
+  {
+    "id": "policy_06_wells_pe_missing_judgment_strict",
+    "calculator_id": "wells_pe",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "strict_clinical",
+    "note_excerpt": "HR 112 bpm. No clinical signs of DVT.",
+    "mock_extraction": {
+      "clinical_dvt_signs": {
+        "status": "absent",
+        "raw_quote": "No clinical signs of DVT",
+        "value": false
+      },
+      "pe_most_likely": {
+        "status": "not_mentioned",
+        "raw_quotes": [],
+        "rationale": "Differential likelihood not discussed.",
+        "value": null
+      },
+      "heart_rate": {
+        "status": "present",
+        "raw_quote": "HR 112 bpm",
+        "value": 112.0,
+        "unit": "bpm"
+      },
+      "immobilization_3d": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "surgery_4w": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "prior_pe": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "prior_dvt": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "hemoptysis": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "malignancy": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      }
+    },
+    "expected_gate_status": "ABSTAIN_MISSING",
+    "expected_violation_codes": [
+      "incomplete_criteria_strict"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "policy_07_wells_dvt_missing_alt_dx_strict",
+    "calculator_id": "wells_dvt",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "strict_clinical",
+    "note_excerpt": "Pitting edema confined to symptomatic left leg and calf swelling >3 cm.",
+    "mock_extraction": {
+      "active_cancer": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "paralysis_paresis_plaster": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "localized_tenderness": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "entire_leg_swollen": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "calf_swelling_gt_3cm": {
+        "status": "present",
+        "raw_quote": "calf swelling >3 cm",
+        "value": true
+      },
+      "pitting_edema_symptomatic_leg": {
+        "status": "present",
+        "raw_quote": "Pitting edema confined to symptomatic left leg",
+        "value": true
+      },
+      "collateral_superficial_veins": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "prior_dvt": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "bedridden_gt_3d": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "major_surgery_12w": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "alternative_dx_as_likely": {
+        "status": "not_mentioned",
+        "raw_quotes": [],
+        "rationale": "Alternative diagnosis not discussed.",
+        "value": null
+      }
+    },
+    "expected_gate_status": "ABSTAIN_MISSING",
+    "expected_violation_codes": [
+      "incomplete_criteria_strict"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "policy_08_wells_dvt_missing_alt_dx_benchmark",
+    "calculator_id": "wells_dvt",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "Pitting edema confined to symptomatic left leg and calf swelling >3 cm.",
+    "mock_extraction": {
+      "active_cancer": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "paralysis_paresis_plaster": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "localized_tenderness": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "entire_leg_swollen": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "calf_swelling_gt_3cm": {
+        "status": "present",
+        "raw_quote": "calf swelling >3 cm",
+        "value": true
+      },
+      "pitting_edema_symptomatic_leg": {
+        "status": "present",
+        "raw_quote": "Pitting edema confined to symptomatic left leg",
+        "value": true
+      },
+      "collateral_superficial_veins": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "prior_dvt": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "bedridden_gt_3d": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "major_surgery_12w": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "alternative_dx_as_likely": {
+        "status": "not_mentioned",
+        "raw_quotes": [],
+        "rationale": "Alternative diagnosis not discussed.",
+        "value": null
+      }
+    },
+    "expected_gate_status": "PASS_WITH_FLAGS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [
+      "documented_assumption"
+    ],
+    "expected_answer": 2
+  },
+  {
+    "id": "policy_09_curb65_unmentioned_confusion_strict_flag",
+    "calculator_id": "curb_65",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "strict_clinical",
+    "note_excerpt": "72-year-old patient with BUN 24 mg/dL, RR 26 breaths/min, BP 118/72 mmHg.",
+    "mock_extraction": {
+      "confusion": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "bun": {
+        "status": "present",
+        "raw_quote": "BUN 24 mg/dL",
+        "value": 24.0,
+        "unit": "mg/dL"
+      },
+      "respiratory_rate": {
+        "status": "present",
+        "raw_quote": "RR 26 breaths/min",
+        "value": 26.0,
+        "unit": "breaths/min"
+      },
+      "sbp": {
+        "status": "present",
+        "raw_quote": "BP 118/72 mmHg",
+        "value": 118.0,
+        "unit": "mmHg"
+      },
+      "dbp": {
+        "status": "present",
+        "raw_quote": "BP 118/72 mmHg",
+        "value": 72.0,
+        "unit": "mmHg"
+      },
+      "age": {
+        "status": "present",
+        "raw_quote": "72-year-old",
+        "value": 72.0,
+        "unit": "year-old"
+      }
+    },
+    "expected_gate_status": "PASS_WITH_FLAGS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [
+      "incomplete_score_unmentioned_criteria"
+    ],
+    "expected_answer": 2
+  }
+]

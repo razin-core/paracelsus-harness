@@ -1,0 +1,429 @@
+"""Unit tests for Gate 1 — Evidence-Span & Grounding Guard."""
+
+from __future__ import annotations
+
+import pytest
+
+from paracelsus_harness.calculators.registry import get_calculator_spec
+from paracelsus_harness.guards.grounding import (
+    normalize_for_grounding,
+    normalize_with_mapping,
+    run_grounding_guard,
+)
+
+
+def test_normalize_with_mapping_exact_offsets_whitespace_and_unicode() -> None:
+    note = "Labs:\t\n  Cr   85\tµmol/L;\n  Bili:\u00a0 120 μmol/L,\n  Dose: 500 mcg  (5′10″)\n"
+    norm_note, norm_to_orig = normalize_with_mapping(note)
+    assert norm_note == normalize_for_grounding(note)
+
+    for quote, expected_orig in [
+        ("Cr 85 umol/L", "Cr   85\tµmol/L"),
+        ("120 umol/L", "120 μmol/L"),
+        ("500 ug", "500 mcg"),
+        ("5'10\"", "5′10″"),
+    ]:
+        nq = normalize_for_grounding(quote)
+        idx = norm_note.find(nq)
+        assert idx != -1
+        start = norm_to_orig[idx]
+        end = norm_to_orig[idx + len(nq) - 1] + 1
+        assert note[start:end] == expected_orig
+
+
+def test_normalize_with_mapping_mcmol_exact_span() -> None:
+    note = "Serum creatinine:\t 150  mcmol/L on admission."
+    spec = get_calculator_spec("ckd_epi_2021_cr")
+    params = {
+        "sex": {"status": "present", "raw_quote": "Serum", "value": "Male"},
+        "age": {"status": "present", "raw_quote": "150", "value": 150.0, "unit": "years"},
+        "creatinine": {
+            "status": "present",
+            "raw_quote": "150 umol/L",
+            "value": 150.0,
+            "unit": "umol/L",
+        },
+    }
+    res = run_grounding_guard(spec, note, params)
+    cr_spans = [s for s in res.verified_spans if s.field_name == "creatinine"]
+    assert len(cr_spans) == 1
+    assert note[cr_spans[0].start_offset : cr_spans[0].end_offset] == "150  mcmol/L"
+
+
+def test_compound_height_ft_in_allows_null_value_and_no_literal_ft_in() -> None:
+    spec = get_calculator_spec("bmi")
+    note = "Patient weighs 80 kg and height is 5′10″."
+    params = {
+        "weight": {"status": "present", "raw_quote": "80 kg", "value": 80.0, "unit": "kg"},
+        "height": {"status": "present", "raw_quote": "5′10″", "value": None, "unit": "ft_in"},
+    }
+    res = run_grounding_guard(spec, note, params)
+    assert res.passed is True
+    assert res.status == "PASS"
+    assert any(
+        s.field_name == "height" and note[s.start_offset : s.end_offset] == "5′10″"
+        for s in res.verified_spans
+    )
+
+
+def test_compound_height_ft_in_rejects_missing_inches() -> None:
+    spec = get_calculator_spec("bmi")
+    note = "Patient weighs 80 kg and height is 5 ft."
+    params = {
+        "weight": {"status": "present", "raw_quote": "80 kg", "value": 80.0, "unit": "kg"},
+        "height": {"status": "present", "raw_quote": "5 ft", "value": None, "unit": "ft_in"},
+    }
+    res = run_grounding_guard(spec, note, params)
+    assert res.passed is False
+    assert res.status == "REJECT_REPAIRABLE"
+    assert any(v.field_name == "height" and v.code == "value_not_in_quote" for v in res.violations)
+
+
+def test_mg_dl_urea_grounding_checks_separate_urea_and_mg_dl() -> None:
+    spec = get_calculator_spec("curb_65")
+    note = "70-year-old man, alert. Urea 42 mg/dL, RR 22 breaths/min, BP 110/70 mmHg."
+    params = {
+        "confusion": {"status": "absent", "raw_quote": "alert", "value": False},
+        "bun": {
+            "status": "present",
+            "raw_quote": "Urea 42 mg/dL",
+            "value": 42.0,
+            "unit": "mg/dL_urea",
+        },
+        "respiratory_rate": {
+            "status": "present",
+            "raw_quote": "RR 22 breaths/min",
+            "value": 22.0,
+            "unit": "breaths/min",
+        },
+        "sbp": {"status": "present", "raw_quote": "BP 110/70 mmHg", "value": 110.0, "unit": "mmHg"},
+        "dbp": {"status": "present", "raw_quote": "BP 110/70 mmHg", "value": 70.0, "unit": "mmHg"},
+        "age": {"status": "present", "raw_quote": "70-year-old", "value": 70.0, "unit": "years"},
+    }
+    res = run_grounding_guard(spec, note, params)
+    assert res.passed is True
+    assert res.status == "PASS"
+
+
+def test_unit_not_in_quote_and_exemptions() -> None:
+    # Mismatched unit -> unit_not_in_quote
+    spec_ca = get_calculator_spec("corrected_calcium")
+    note_ca = "Total calcium 9.2 mg/dL, albumin 3.8 g/dL."
+    res_bad = run_grounding_guard(
+        spec_ca,
+        note_ca,
+        {
+            "calcium": {
+                "status": "present",
+                "raw_quote": "9.2 mg/dL",
+                "value": 9.2,
+                "unit": "mmol/L",
+            },
+            "albumin": {"status": "present", "raw_quote": "3.8 g/dL", "value": 3.8, "unit": "g/dL"},
+        },
+    )
+    assert res_bad.passed is False
+    assert any(
+        v.field_name == "calcium" and v.code == "unit_not_in_quote" for v in res_bad.violations
+    )
+
+    # INR dimensionless / None exemption
+    spec_meld = get_calculator_spec("meld_na_2016")
+    note_meld = "Labs: Cr 1.4 mg/dL, Bilirubin 2.1 mg/dL, INR 1.8, Na 136 mEq/L. Denies dialysis."
+    res_inr = run_grounding_guard(
+        spec_meld,
+        note_meld,
+        {
+            "creatinine": {
+                "status": "present",
+                "raw_quote": "Cr 1.4 mg/dL",
+                "value": 1.4,
+                "unit": "mg/dL",
+            },
+            "bilirubin": {
+                "status": "present",
+                "raw_quote": "Bilirubin 2.1 mg/dL",
+                "value": 2.1,
+                "unit": "mg/dL",
+            },
+            "inr": {"status": "present", "raw_quote": "INR 1.8", "value": 1.8, "unit": None},
+            "sodium": {
+                "status": "present",
+                "raw_quote": "Na 136 mEq/L",
+                "value": 136.0,
+                "unit": "mEq/L",
+            },
+            "dialysis_twice_past_week": {
+                "status": "absent",
+                "raw_quote": "Denies dialysis",
+                "value": False,
+            },
+            "cvvhd_24h_past_week": {
+                "status": "absent",
+                "raw_quote": "Denies dialysis",
+                "value": False,
+            },
+        },
+    )
+    assert res_inr.passed is True
+
+
+@pytest.mark.parametrize("age_quote", ["65yo", "65-year-old", "aged 65"])
+def test_age_constructs_exempt_from_unit_not_in_quote(age_quote: str) -> None:
+    spec = get_calculator_spec("ckd_epi_2021_cr")
+    note = f"Patient is a {age_quote} female with creatinine 1.1 mg/dL."
+    res = run_grounding_guard(
+        spec,
+        note,
+        {
+            "sex": {"status": "present", "raw_quote": "female", "value": "Female"},
+            "age": {"status": "present", "raw_quote": age_quote, "value": 65.0, "unit": "years"},
+            "creatinine": {
+                "status": "present",
+                "raw_quote": "1.1 mg/dL",
+                "value": 1.1,
+                "unit": "mg/dL",
+            },
+        },
+    )
+    assert res.passed is True
+
+
+def test_non_patient_target_value_blocked() -> None:
+    spec = get_calculator_spec("bmi")
+    note = "Actual height 170 cm. Ideal body weight is 68 kg for this patient."
+    res = run_grounding_guard(
+        spec,
+        note,
+        {
+            "height": {"status": "present", "raw_quote": "170 cm", "value": 170.0, "unit": "cm"},
+            "weight": {"status": "present", "raw_quote": "68 kg", "value": 68.0, "unit": "kg"},
+        },
+    )
+    assert res.passed is False
+    assert any(
+        v.field_name == "weight" and v.code == "non_patient_target_value" for v in res.violations
+    )
+
+
+def test_temporal_mode_admission_baseline_and_latest_current() -> None:
+    spec = get_calculator_spec("ckd_epi_2021_cr")
+    note = (
+        "60yo male. On admission creatinine was 2.8 mg/dL. "
+        "After treatment, creatinine at discharge improved to 1.2 mg/dL."
+    )
+    res_adm_bad = run_grounding_guard(
+        spec,
+        note,
+        {
+            "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+            "age": {"status": "present", "raw_quote": "60yo", "value": 60.0, "unit": "years"},
+            "creatinine": {
+                "status": "present",
+                "raw_quote": "creatinine at discharge improved to 1.2 mg/dL",
+                "value": 1.2,
+                "unit": "mg/dL",
+            },
+        },
+        temporal_mode="admission_baseline",
+    )
+    assert any(v.code == "temporal_mismatch" for v in res_adm_bad.violations)
+
+    # Without an earlier mention, discharge value is NOT blocked by admission_baseline.
+    note_single = "60yo male. Creatinine at discharge was 1.2 mg/dL."
+    res_adm_ok = run_grounding_guard(
+        spec,
+        note_single,
+        {
+            "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+            "age": {"status": "present", "raw_quote": "60yo", "value": 60.0, "unit": "years"},
+            "creatinine": {
+                "status": "present",
+                "raw_quote": "1.2 mg/dL",
+                "value": 1.2,
+                "unit": "mg/dL",
+            },
+        },
+        temporal_mode="admission_baseline",
+    )
+    assert res_adm_ok.passed is True
+
+    # latest_current blocks archival value when newer mention exists
+    note_arch = "60yo male. Prior admission creatinine 1.1 mg/dL. Today creatinine 2.4 mg/dL."
+    res_latest_bad = run_grounding_guard(
+        spec,
+        note_arch,
+        {
+            "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+            "age": {"status": "present", "raw_quote": "60yo", "value": 60.0, "unit": "years"},
+            "creatinine": {
+                "status": "present",
+                "raw_quote": "Prior admission creatinine 1.1 mg/dL",
+                "value": 1.1,
+                "unit": "mg/dL",
+            },
+        },
+        temporal_mode="latest_current",
+    )
+    assert any(v.code == "temporal_mismatch" for v in res_latest_bad.violations)
+
+
+def test_negation_filter_and_override() -> None:
+    spec = get_calculator_spec("cha2ds2_vasc")
+    note = "72yo male. Patient denies hypertension and diabetes. No CHF, but positive for stroke."
+    base = {
+        "age": {"status": "present", "raw_quote": "72yo", "value": 72.0, "unit": "years"},
+        "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+        "chf": {"status": "absent", "raw_quote": "No CHF", "value": False},
+        "hypertension": {"status": "present", "raw_quote": "hypertension", "value": True},
+        "stroke_tia_te": {
+            "status": "present",
+            "raw_quote": "but positive for stroke",
+            "value": True,
+        },
+        "vascular_disease": {"status": "not_mentioned", "raw_quote": None, "value": None},
+        "diabetes": {
+            "status": "absent",
+            "raw_quote": "denies hypertension and diabetes",
+            "value": False,
+        },
+    }
+    res = run_grounding_guard(spec, note, base, missing_criterion_policy="benchmark_zero_fill")
+    codes = {(v.field_name, v.code) for v in res.violations}
+    assert ("hypertension", "negated_criterion_marked_true") in codes
+    assert ("stroke_tia_te", "negated_criterion_marked_true") not in codes
+
+
+def test_family_history_disallowed_except_heart_score_field() -> None:
+    spec_cha = get_calculator_spec("cha2ds2_vasc")
+    note_cha = "68yo female. Family history: mother had diabetes."
+    res_cha = run_grounding_guard(
+        spec_cha,
+        note_cha,
+        {
+            "age": {"status": "present", "raw_quote": "68yo", "value": 68.0, "unit": "years"},
+            "sex": {"status": "present", "raw_quote": "female", "value": "Female"},
+            "chf": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "hypertension": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "stroke_tia_te": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "vascular_disease": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "diabetes": {"status": "present", "raw_quote": "mother had diabetes", "value": True},
+        },
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert any(
+        v.field_name == "diabetes" and v.code == "family_history_disallowed"
+        for v in res_cha.violations
+    )
+
+    # Allowed for heart_score.family_history_premature_cvd
+    spec_heart = get_calculator_spec("heart_score")
+    note_heart = (
+        "55yo with chest pain. ECG normal. Troponin normal. "
+        "Family history: father had MI at age 52."
+    )
+    res_heart = run_grounding_guard(
+        spec_heart,
+        note_heart,
+        {
+            "suspicion_history": {
+                "status": "present",
+                "raw_quotes": ["chest pain"],
+                "rationale": "Typical presentation",
+                "value": "Moderately suspicious",
+            },
+            "ecg": {
+                "status": "present",
+                "raw_quotes": ["ECG normal"],
+                "rationale": "Normal ECG",
+                "value": "Normal",
+            },
+            "age": {"status": "present", "raw_quote": "55yo", "value": 55.0, "unit": "years"},
+            "initial_troponin": {
+                "status": "present",
+                "raw_quotes": ["Troponin normal"],
+                "rationale": "Within normal limit",
+                "value": "less than or equal to normal limit",
+            },
+            "atherosclerotic_disease": {
+                "status": "not_mentioned",
+                "raw_quote": None,
+                "value": None,
+            },
+            "hypertension": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "hypercholesterolemia": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "diabetes": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "obesity": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "smoking": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "family_history_premature_cvd": {
+                "status": "present",
+                "raw_quote": "father had MI at age 52",
+                "value": True,
+            },
+        },
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert res_heart.passed is True
+    assert res_heart.normalized_params["family_history_premature_cvd"] is True
+
+
+def test_four_state_status_and_strict_vs_zero_fill() -> None:
+    spec = get_calculator_spec("wells_pe")
+    note = "HR 112 bpm. No hemoptysis."
+
+    # 1. conflicting -> REJECT_REPAIRABLE
+    params_conflict = {
+        "clinical_dvt_signs": {"status": "conflicting", "raw_quote": "HR 112 bpm", "value": None},
+        "pe_most_likely": {
+            "status": "not_mentioned",
+            "raw_quotes": [],
+            "rationale": "n/a",
+            "value": None,
+        },
+        "heart_rate": {
+            "status": "present",
+            "raw_quote": "HR 112 bpm",
+            "value": 112.0,
+            "unit": "bpm",
+        },
+        "immobilization_3d": {"status": "not_mentioned", "raw_quote": None, "value": None},
+        "surgery_4w": {"status": "not_mentioned", "raw_quote": None, "value": None},
+        "prior_pe": {"status": "not_mentioned", "raw_quote": None, "value": None},
+        "prior_dvt": {"status": "not_mentioned", "raw_quote": None, "value": None},
+        "hemoptysis": {"status": "absent", "raw_quote": "No hemoptysis", "value": False},
+        "malignancy": {"status": "not_mentioned", "raw_quote": None, "value": None},
+    }
+    res_conf = run_grounding_guard(
+        spec, note, params_conflict, missing_criterion_policy="benchmark_zero_fill"
+    )
+    assert res_conf.status == "REJECT_REPAIRABLE"
+    assert any(v.code == "conflicting_evidence" for v in res_conf.violations)
+
+    # 2. strict_clinical abstains when strict_abstain_if_missing=True (pe_most_likely)
+    params_missing = dict(params_conflict)
+    params_missing["clinical_dvt_signs"] = {
+        "status": "not_mentioned",
+        "raw_quote": None,
+        "value": None,
+    }
+    res_strict = run_grounding_guard(
+        spec, note, params_missing, missing_criterion_policy="strict_clinical"
+    )
+    assert res_strict.status == "ABSTAIN_MISSING"
+    assert any(
+        v.field_name == "pe_most_likely" and v.code == "incomplete_criteria_strict"
+        for v in res_strict.violations
+    )
+    assert any(
+        f.flag_code == "incomplete_score_unmentioned_criteria" for f in res_strict.clinical_flags
+    )
+
+    # 3. benchmark_zero_fill passes with documented_assumption flags and unmentioned_fields
+    res_zf = run_grounding_guard(
+        spec, note, params_missing, missing_criterion_policy="benchmark_zero_fill"
+    )
+    assert res_zf.status == "PASS_WITH_FLAGS"
+    assert res_zf.passed is True
+    assert "pe_most_likely" in res_zf.unmentioned_fields
+    assert res_zf.normalized_params["pe_most_likely"] is False
+    assert all(f.flag_code == "documented_assumption" for f in res_zf.clinical_flags)
