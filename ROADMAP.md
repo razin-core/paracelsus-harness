@@ -8,8 +8,13 @@
 - Resumable Colab L4 `M0..M3` ablation across `unsloth/*-UD-Q4_K_XL` (`Gemma 4` vs `MedGemma 2`).
 
 ## v0.2 (Planned)
-- **Synthea / MIMIC-IV Demo Read-Only Text-to-SQL:** FTS5 + FK schema pruning with strict read-only SQLite/DuckDB guardrails.
+- **Evidence Workbench UI:** Two-column local FastAPI + React audit interface highlighting verified `norm_to_orig` evidence spans, gate verdicts, and `ABSTAIN` diagnostics.
+- **Voice-to-Paracelsus (`via MedASR` / local ASR):** Dictated clinical notes transcribed to text before entering all 3 deterministic gates, catching ASR numeric/unit recognition errors (e.g., dropped decimals or missing units) via fail-closed `ABSTAIN`.
+- **Document Vision (Lab Slips & Structured Forms via `--mmproj`):** Multimodal extraction from photographed lab reports routed through Gate 2 (analyte-scoped units) and Gate 3 (physiology bounds) + deterministic calculators.
+- **Synthea / MIMIC-IV Demo Read-Only Text-to-SQL & FHIR:** FTS5 + FK schema pruning with strict read-only SQLite/DuckDB guardrails.
 - Expanded clinical calculator tiers beyond Tier-1.
+
+> **Explicit Non-Goal:** End-to-end diagnostic interpretation of raw 2D medical imaging (Radiology, Pathology, Dermatology, Ophthalmology) is out of scope for the verification harness, because no deterministic Python oracle exists to ground pixel-level diagnoses.
 
 ## Adjacent & Future Directions
 - **KrokFlow:** Spaced-repetition / clinical reasoning study workflows reusing deterministic spec verification.
