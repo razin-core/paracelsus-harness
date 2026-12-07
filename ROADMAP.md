@@ -22,6 +22,11 @@
 
 > **Explicit Non-Goal:** End-to-end diagnostic interpretation of raw 2D medical imaging (Radiology, Pathology, Dermatology, Ophthalmology) is out of scope for the verification harness, because no deterministic Python oracle exists to ground pixel-level diagnoses.
 
+## Distribution & Standalone Packaging (Post-v0.2 Hardening)
+- Triggered only after core verification gaps are closed and primary `v0.2` killer features (`Evidence Workbench UI`, interactive `unmentioned_fields` follow-up, `MedASR` voice / lab-slip intake) are verified end-to-end.
+- **Single-Binary Distribution (`paracelsus` / `paracelsus.exe`):** Bundle CLI, 3 deterministic gates, calculators, `specs/*.json`, and static `Evidence Workbench UI` (with startup clinician-operator acknowledgment modal) via `PyInstaller`/`Nuitka` (`--onefile`, ~25–45 MB) or native **Rust + Tauri** (~8–15 MB, sharing `specs/conformance_tests.json` with the Android Edge port).
+- **Decoupled Model Weights (`paracelsus setup`):** Keep multi-GB `GGUF` weights and `llama-server` outside the binary; first-run wizard detects local `Ollama`/`llama-server` or downloads pinned `SHA-256`-verified artifacts into `~/.cache/paracelsus/`.
+
 ## Adjacent & Future Directions
 - **KrokFlow:** Spaced-repetition / clinical reasoning study workflows reusing deterministic spec verification.
 - **Android Edge Port (Kotlin / Rust):** Direct reuse of `specs/units.json`, `specs/physiology_bounds.json`, and `specs/conformance_tests.json` for on-device offline verification.
