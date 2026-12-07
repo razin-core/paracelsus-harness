@@ -296,70 +296,57 @@ def _run_model_smoke_gate2(
         probe_pair = by_calc[pair_calc][:2]
 
         probe_results: dict[str, Any] = {}
-        # Run without_maxLength FIRST (fast GBNF baseline), then test with_maxLength (45s cap)
-        # so llama.cpp json-schema-to-grammar maxLength blowups are recorded without aborting.
-        for include_ml, probe_timeout in ((False, 120.0), (True, 45.0)):
-            label = "with_maxLength" if include_ml else "without_maxLength"
-            with OpenAICompatibleAdapter(
-                base_url=base_url, model=artifact.repo_id, timeout_sec=probe_timeout
-            ) as probe_adapter:
-                eng = ParacelsusEngine(
-                    probe_adapter,
-                    model_id=artifact.repo_id,
-                    max_repair_turns=0,
-                    include_max_length=include_ml,
-                    gguf_sha256=gguf_sha256,
+        # Run without_maxLength FIRST (fast GBNF baseline) before the 36-case loop.
+        # Run with_maxLength AFTER the loop right before proc.terminate(), because
+        # llama.cpp json-schema-to-grammar maxLength blowups can wedge slot 0 even
+        # after the client closes the HTTP socket.
+        with OpenAICompatibleAdapter(
+            base_url=base_url, model=artifact.repo_id, timeout_sec=120.0
+        ) as probe_adapter:
+            eng = ParacelsusEngine(
+                probe_adapter,
+                model_id=artifact.repo_id,
+                max_repair_turns=0,
+                include_max_length=False,
+                gguf_sha256=gguf_sha256,
+            )
+            runs = []
+            for idx, item in enumerate(probe_pair):
+                out = eng.run_case(
+                    case_id=f"probe_without_maxLength_{idx}_{item['row_number']}",
+                    calculator_id=item["calculator_id"],
+                    patient_note=item["patient_note"],
+                    question=item["question"],
+                    temporal_mode="admission_baseline",
+                    missing_criterion_policy="benchmark_zero_fill",
+                    mode="eval",
                 )
-                runs = []
-                try:
-                    for idx, item in enumerate(probe_pair):
-                        out = eng.run_case(
-                            case_id=f"probe_{label}_{idx}_{item['row_number']}",
-                            calculator_id=item["calculator_id"],
-                            patient_note=item["patient_note"],
-                            question=item["question"],
-                            temporal_mode="admission_baseline",
-                            missing_criterion_policy="benchmark_zero_fill",
-                            mode="eval",
-                        )
-                        t0 = out.turns[0]
-                        thought_hits = t0.raw_response_text.count("<|channel>thought")
-                        if thought_hits > 0:
-                            raise AssertionError(
-                                f"Found <|channel>thought in raw output ({label})"
-                            )
-                        key_order = _assert_eval_key_order(t0.raw_response_text)
-                        runs.append(
-                            {
-                                "row_number": item["row_number"],
-                                "calculator_id": item["calculator_id"],
-                                "key_order": key_order,
-                                "thought_hits": thought_hits,
-                                "valid_json": t0.valid_json,
-                                "prompt_tokens": t0.metrics.prompt_tokens,
-                                "completion_tokens": t0.metrics.completion_tokens,
-                                "cached_tokens": t0.metrics.cached_tokens,
-                                "prefill_ms": round(t0.metrics.prefill_ms, 2),
-                                "decode_ms": round(t0.metrics.decode_ms, 2),
-                                "decode_tok_s": round(t0.metrics.decode_tok_s, 2),
-                                "outcome": out.outcome,
-                                "calculated_answer": out.calculated_answer,
-                                "z_model_calculated_answer": out.z_model_calculated_answer,
-                            }
-                        )
-                    probe_results[label] = runs
-                except Exception as exc:
-                    if not include_ml:
-                        raise
-                    print(
-                        f"[worker][{artifact.key}] probe '{label}' failed ({exc!r}); "
-                        "falling back to include_max_length=False.",
-                        flush=True,
+                t0 = out.turns[0]
+                thought_hits = t0.raw_response_text.count("<|channel>thought")
+                if thought_hits > 0:
+                    raise AssertionError(
+                        "Found <|channel>thought in raw output (without_maxLength)"
                     )
-                    probe_results[label] = {
-                        "error": repr(exc),
-                        "timeout_sec": probe_timeout,
+                key_order = _assert_eval_key_order(t0.raw_response_text)
+                runs.append(
+                    {
+                        "row_number": item["row_number"],
+                        "calculator_id": item["calculator_id"],
+                        "key_order": key_order,
+                        "thought_hits": thought_hits,
+                        "valid_json": t0.valid_json,
+                        "prompt_tokens": t0.metrics.prompt_tokens,
+                        "completion_tokens": t0.metrics.completion_tokens,
+                        "cached_tokens": t0.metrics.cached_tokens,
+                        "prefill_ms": round(t0.metrics.prefill_ms, 2),
+                        "decode_ms": round(t0.metrics.decode_ms, 2),
+                        "decode_tok_s": round(t0.metrics.decode_tok_s, 2),
+                        "outcome": out.outcome,
+                        "calculated_answer": out.calculated_answer,
+                        "z_model_calculated_answer": out.z_model_calculated_answer,
                     }
+                )
+            probe_results["without_maxLength"] = runs
 
         with OpenAICompatibleAdapter(
             base_url=base_url, model=artifact.repo_id, timeout_sec=180.0
@@ -378,14 +365,7 @@ def _run_model_smoke_gate2(
             if not resume and jsonl_path.exists():
                 jsonl_path.unlink()
 
-            # Use faster maxLength setting from probe if delta > 15% or with_maxLength errored
-            ml_probe = probe_results.get("with_maxLength")
-            if isinstance(ml_probe, list) and len(ml_probe) >= 2:
-                tok_with = ml_probe[1]["decode_tok_s"]
-                tok_without = probe_results["without_maxLength"][1]["decode_tok_s"]
-                use_ml = not (tok_without > 0 and tok_with < tok_without * 0.85)
-            else:
-                use_ml = False
+            use_ml = False
 
             engine = ParacelsusEngine(
                 adapter,
@@ -482,6 +462,48 @@ def _run_model_smoke_gate2(
                         print(f"CHECKPOINT_SYNC_FILE:{jsonl_path.name}", flush=True)
 
         vram_peak = _query_nvidia_smi_vram_mb()
+
+        # Run bounded 1-case with_maxLength A/B probe AFTER the main smoke loop so
+        # any llama.cpp GBNF maxLength stall cannot wedge slot 0 before real cases finish.
+        with OpenAICompatibleAdapter(
+            base_url=base_url, model=artifact.repo_id, timeout_sec=30.0
+        ) as ml_adapter:
+            ml_eng = ParacelsusEngine(
+                ml_adapter,
+                model_id=artifact.repo_id,
+                max_repair_turns=0,
+                include_max_length=True,
+                gguf_sha256=gguf_sha256,
+            )
+            try:
+                item0 = probe_pair[0]
+                out_ml = ml_eng.run_case(
+                    case_id=f"probe_with_maxLength_0_{item0['row_number']}",
+                    calculator_id=item0["calculator_id"],
+                    patient_note=item0["patient_note"],
+                    question=item0["question"],
+                    temporal_mode="admission_baseline",
+                    missing_criterion_policy="benchmark_zero_fill",
+                    mode="eval",
+                )
+                t0_ml = out_ml.turns[0]
+                probe_results["with_maxLength"] = [
+                    {
+                        "row_number": item0["row_number"],
+                        "calculator_id": item0["calculator_id"],
+                        "valid_json": t0_ml.valid_json,
+                        "decode_tok_s": round(t0_ml.metrics.decode_tok_s, 2),
+                        "prefill_ms": round(t0_ml.metrics.prefill_ms, 2),
+                        "decode_ms": round(t0_ml.metrics.decode_ms, 2),
+                    }
+                ]
+            except Exception as exc:
+                print(
+                    f"[worker][{artifact.key}] post-loop with_maxLength probe failed ({exc!r})",
+                    flush=True,
+                )
+                probe_results["with_maxLength"] = {"error": repr(exc), "timeout_sec": 30.0}
+
         toks = stats.pop("decode_tok_s_samples")
         prefills = stats.pop("prefill_ms_samples")
         stats["mean_decode_tok_s"] = round(sum(toks) / len(toks), 2) if toks else 0.0
