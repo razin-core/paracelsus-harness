@@ -18,7 +18,7 @@ Deterministic clinical parameter extraction and verification harness for evaluat
 | Profile | Minimum Hardware | Canonical GGUF (`unsloth UD-Q4_K_XL`) | Runtime Flags |
 | :--- | :--- | :--- | :--- |
 | **`workstation` / Colab `L4`** | 24 GB VRAM GPU or 32+ GB Mac | `gemma-4-{E4B,26B-A4B}-it` & `medgemma-2-{E4B,26B-A4B}-it` | `llama-server -c 8192 -ctk q8_0 -ctv q8_0 --parallel 1 --reasoning-budget 0` |
-| **`laptop`** | 12–16 GB RAM | `unsloth/medgemma-2-E4B-it-GGUF` (`4.77 GB`) | `llama-server` / Ollama, `-c 4096 --parallel 1 --reasoning-budget 0` |
+| **`laptop`** | 16 GB RAM (12 GB on headless Linux/VPS) | `unsloth/medgemma-2-E4B-it-GGUF` (`4.77 GiB / 5.13 GB`) | `llama-server` / Ollama, `-c 6144 -fa on -ctk q8_0 -ctv q8_0 --parallel 1 --reasoning-budget 0` |
 
 ## Quickstart
 

@@ -132,7 +132,7 @@ class ParacelsusEngine:
         temporal_mode: TemporalMode = "admission_baseline",
         missing_criterion_policy: MissingCriterionPolicy = "strict_clinical",
         mode: SchemaMode = "run",
-        max_tokens: int = 1024,
+        max_tokens: int = 2048,
     ) -> EngineOutput:
         """Execute Turn 0 -> Verify -> Targeted Repair (K=2) -> ANSWERED / ABSTAIN."""
         spec = get_calculator_spec(calculator_id)
@@ -154,6 +154,7 @@ class ParacelsusEngine:
         last_guard: GuardResult | None = None
         last_server_version: str | None = None
         turn0_z_answer: float | None = None
+        prev_parameters: dict[str, Any] | None = None
 
         set_context_fn = getattr(self.adapter, "set_context", None)
 
@@ -201,11 +202,24 @@ class ParacelsusEngine:
                 and bool(guard_result.violations)
                 and all(v.code in _TERMINAL_MISSING_CODES for v in guard_result.violations)
             )
+            current_parameters = (
+                parsed.get("parameters")
+                if isinstance(parsed, dict) and isinstance(parsed.get("parameters"), dict)
+                else None
+            )
+            is_stalled_repeat = (
+                turn_index >= 1
+                and not guard_result.passed
+                and current_parameters is not None
+                and prev_parameters is not None
+                and current_parameters == prev_parameters
+            )
 
             feedback: str | None = None
             if (
                 not guard_result.passed
                 and not is_confirmed_missing
+                and not is_stalled_repeat
                 and turn_index < self.max_repair_turns
             ):
                 feedback = build_repair_feedback(guard_result.violations)
@@ -258,9 +272,10 @@ class ParacelsusEngine:
                     turns=turns,
                 )
 
-            if is_confirmed_missing or feedback is None:
+            if is_confirmed_missing or is_stalled_repeat or feedback is None:
                 break
 
+            prev_parameters = current_parameters
             messages.append({"role": "assistant", "content": response.raw_text})
             messages.append({"role": "user", "content": feedback})
 

@@ -105,6 +105,8 @@ def build_system_prompt(
         "'not_mentioned' with raw_quote=null / raw_quotes=[] and value=null when absent from "
         "the note; 'conflicting' if the note contradicts itself for the same timepoint.\n"
         f"8. {eval_rule}\n"
+        "9. Keep extraction_notes very brief (<=150 chars) and output compact single-line JSON "
+        "without extra indentation.\n"
         "Fields to extract:\n"
         f"{field_lines}"
     )

@@ -94,6 +94,19 @@ def test_engine_early_exit_on_confirmed_missing_required() -> None:
     assert len(out.turns) == 2
 
 
+def test_engine_early_exit_on_identical_repeat_parameters() -> None:
+    note = "Patient weighs 80 kg and height is 180 foo."
+    bad_unit = _bmi_payload(80.0, "kg", "80 kg", 180.0, "foo", "180 foo")
+    adapter = ReplayAdapter(responses=[bad_unit, bad_unit, bad_unit])
+    engine = ParacelsusEngine(adapter, model_id="replay-test", max_repair_turns=2)
+
+    out = engine.run_case(case_id="case_repeat", calculator_id="bmi", patient_note=note)
+    assert out.outcome == "ABSTAIN"
+    # Turn 1 repeated identical parameters -> early exit without burning Turn 2
+    assert len(out.turns) == 2
+    assert out.turns[1].repair_feedback_sent is None
+
+
 def test_engine_result_completeness_zero_filled_vs_incomplete() -> None:
     note = "70-year-old male admitted for AFib evaluation."
     payload = json.dumps(
