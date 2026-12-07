@@ -49,3 +49,11 @@ def test_schema_serialization_is_byte_deterministic() -> None:
     second = serialize_schema(build_extraction_schema("meld_na_2016", mode="eval"))
     assert first == second
     assert json.loads(first)["properties"]["extraction_notes"]["maxLength"] == 360
+
+
+def test_schema_without_max_length_strips_all_string_length_constraints() -> None:
+    raw = serialize_schema(
+        build_extraction_schema("heart_score", mode="eval", include_max_length=False)
+    )
+    assert "maxLength" not in raw
+    assert "minLength" not in raw

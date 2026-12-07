@@ -282,7 +282,7 @@ def _run_model_smoke_gate2(
 
     cache_dir = Path("/content/hf_cache")
     gguf_path, gguf_sha256 = _download_gguf(artifact, cache_dir)
-    proc, server_version, _log_path = _start_llama_server(server_bin, gguf_path)
+    proc, server_version, log_path = _start_llama_server(server_bin, gguf_path)
 
     try:
         vram_loaded = _query_nvidia_smi_vram_mb()
@@ -296,52 +296,74 @@ def _run_model_smoke_gate2(
         probe_pair = by_calc[pair_calc][:2]
 
         probe_results: dict[str, Any] = {}
-        with OpenAICompatibleAdapter(base_url=base_url, model=artifact.repo_id) as adapter:
-            for include_ml in (True, False):
-                label = "with_maxLength" if include_ml else "without_maxLength"
+        # Run without_maxLength FIRST (fast GBNF baseline), then test with_maxLength (45s cap)
+        # so llama.cpp json-schema-to-grammar maxLength blowups are recorded without aborting.
+        for include_ml, probe_timeout in ((False, 120.0), (True, 45.0)):
+            label = "with_maxLength" if include_ml else "without_maxLength"
+            with OpenAICompatibleAdapter(
+                base_url=base_url, model=artifact.repo_id, timeout_sec=probe_timeout
+            ) as probe_adapter:
                 eng = ParacelsusEngine(
-                    adapter,
+                    probe_adapter,
                     model_id=artifact.repo_id,
                     max_repair_turns=0,
                     include_max_length=include_ml,
                     gguf_sha256=gguf_sha256,
                 )
                 runs = []
-                for idx, item in enumerate(probe_pair):
-                    out = eng.run_case(
-                        case_id=f"probe_{label}_{idx}_{item['row_number']}",
-                        calculator_id=item["calculator_id"],
-                        patient_note=item["patient_note"],
-                        question=item["question"],
-                        temporal_mode="admission_baseline",
-                        missing_criterion_policy="benchmark_zero_fill",
-                        mode="eval",
+                try:
+                    for idx, item in enumerate(probe_pair):
+                        out = eng.run_case(
+                            case_id=f"probe_{label}_{idx}_{item['row_number']}",
+                            calculator_id=item["calculator_id"],
+                            patient_note=item["patient_note"],
+                            question=item["question"],
+                            temporal_mode="admission_baseline",
+                            missing_criterion_policy="benchmark_zero_fill",
+                            mode="eval",
+                        )
+                        t0 = out.turns[0]
+                        thought_hits = t0.raw_response_text.count("<|channel>thought")
+                        if thought_hits > 0:
+                            raise AssertionError(
+                                f"Found <|channel>thought in raw output ({label})"
+                            )
+                        key_order = _assert_eval_key_order(t0.raw_response_text)
+                        runs.append(
+                            {
+                                "row_number": item["row_number"],
+                                "calculator_id": item["calculator_id"],
+                                "key_order": key_order,
+                                "thought_hits": thought_hits,
+                                "valid_json": t0.valid_json,
+                                "prompt_tokens": t0.metrics.prompt_tokens,
+                                "completion_tokens": t0.metrics.completion_tokens,
+                                "cached_tokens": t0.metrics.cached_tokens,
+                                "prefill_ms": round(t0.metrics.prefill_ms, 2),
+                                "decode_ms": round(t0.metrics.decode_ms, 2),
+                                "decode_tok_s": round(t0.metrics.decode_tok_s, 2),
+                                "outcome": out.outcome,
+                                "calculated_answer": out.calculated_answer,
+                                "z_model_calculated_answer": out.z_model_calculated_answer,
+                            }
+                        )
+                    probe_results[label] = runs
+                except Exception as exc:
+                    if not include_ml:
+                        raise
+                    print(
+                        f"[worker][{artifact.key}] probe '{label}' failed ({exc!r}); "
+                        "falling back to include_max_length=False.",
+                        flush=True,
                     )
-                    t0 = out.turns[0]
-                    thought_hits = t0.raw_response_text.count("<|channel>thought")
-                    if thought_hits > 0:
-                        raise AssertionError(f"Found <|channel>thought in raw output ({label})")
-                    key_order = _assert_eval_key_order(t0.raw_response_text)
-                    runs.append(
-                        {
-                            "row_number": item["row_number"],
-                            "calculator_id": item["calculator_id"],
-                            "key_order": key_order,
-                            "thought_hits": thought_hits,
-                            "valid_json": t0.valid_json,
-                            "prompt_tokens": t0.metrics.prompt_tokens,
-                            "completion_tokens": t0.metrics.completion_tokens,
-                            "cached_tokens": t0.metrics.cached_tokens,
-                            "prefill_ms": round(t0.metrics.prefill_ms, 2),
-                            "decode_ms": round(t0.metrics.decode_ms, 2),
-                            "decode_tok_s": round(t0.metrics.decode_tok_s, 2),
-                            "outcome": out.outcome,
-                            "calculated_answer": out.calculated_answer,
-                            "z_model_calculated_answer": out.z_model_calculated_answer,
-                        }
-                    )
-                probe_results[label] = runs
+                    probe_results[label] = {
+                        "error": repr(exc),
+                        "timeout_sec": probe_timeout,
+                    }
 
+        with OpenAICompatibleAdapter(
+            base_url=base_url, model=artifact.repo_id, timeout_sec=180.0
+        ) as adapter:
             # Select stratified subset (or full 36 dev cases) for live Repair + temporal_mode smoke
             selected: list[dict[str, Any]] = []
             if max_cases >= len(dev_cases):
@@ -356,10 +378,14 @@ def _run_model_smoke_gate2(
             if not resume and jsonl_path.exists():
                 jsonl_path.unlink()
 
-            # Use faster maxLength setting from probe if delta > 15%, else keep True
-            tok_with = probe_results["with_maxLength"][1]["decode_tok_s"]
-            tok_without = probe_results["without_maxLength"][1]["decode_tok_s"]
-            use_ml = not (tok_without > 0 and tok_with < tok_without * 0.85)
+            # Use faster maxLength setting from probe if delta > 15% or with_maxLength errored
+            ml_probe = probe_results.get("with_maxLength")
+            if isinstance(ml_probe, list) and len(ml_probe) >= 2:
+                tok_with = ml_probe[1]["decode_tok_s"]
+                tok_without = probe_results["without_maxLength"][1]["decode_tok_s"]
+                use_ml = not (tok_without > 0 and tok_with < tok_without * 0.85)
+            else:
+                use_ml = False
 
             engine = ParacelsusEngine(
                 adapter,
@@ -475,6 +501,11 @@ def _run_model_smoke_gate2(
             "dev_smoke_stats": stats,
             "jsonl_file": jsonl_path.name,
         }
+    except Exception:
+        if log_path.exists():
+            tail = log_path.read_text(encoding="utf-8", errors="replace")[-1500:]
+            print(f"[worker][{artifact.key}] llama-server log tail:\n{tail}", flush=True)
+        raise
     finally:
         proc.terminate()
         try:

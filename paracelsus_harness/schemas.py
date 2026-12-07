@@ -64,7 +64,12 @@ def _criterion_field_schema(policy: FieldPolicy) -> dict[str, Any]:
     }
 
 
-def _judgment_field_schema(policy: FieldPolicy) -> dict[str, Any]:
+def _judgment_field_schema(
+    policy: FieldPolicy, *, include_max_length: bool = True
+) -> dict[str, Any]:
+    rationale_schema: dict[str, Any] = {"type": "string"}
+    if include_max_length:
+        rationale_schema["maxLength"] = 200
     return {
         "type": "object",
         "additionalProperties": False,
@@ -78,10 +83,7 @@ def _judgment_field_schema(policy: FieldPolicy) -> dict[str, Any]:
                 "type": "array",
                 "items": {"type": "string"},
             },
-            "rationale": {
-                "type": "string",
-                "maxLength": 200,
-            },
+            "rationale": rationale_schema,
             "value": _value_schema(policy),
         },
     }
@@ -120,12 +122,15 @@ def build_extraction_schema(
         elif policy.field_kind == "clinical_criterion":
             param_properties[policy.name] = _criterion_field_schema(policy)
         elif policy.field_kind == "clinical_judgment":
-            param_properties[policy.name] = _judgment_field_schema(policy)
+            param_properties[policy.name] = _judgment_field_schema(
+                policy, include_max_length=include_max_length
+            )
         else:
             raise ValueError(f"Unsupported field_kind: {policy.field_kind}")
 
-    notes_schema: dict[str, Any] = {"type": "string", "minLength": 1}
+    notes_schema: dict[str, Any] = {"type": "string"}
     if include_max_length:
+        notes_schema["minLength"] = 1
         notes_schema["maxLength"] = 360
 
     root_properties: dict[str, Any] = {
