@@ -8,11 +8,17 @@
 - Resumable Colab L4 `M0..M3` ablation across `unsloth/*-UD-Q4_K_XL` (`Gemma 4` vs `MedGemma 2`).
 
 ## v0.2 (Planned)
-- **Evidence Workbench UI:** Two-column local FastAPI + React audit interface highlighting verified `norm_to_orig` evidence spans, gate verdicts, and `ABSTAIN` diagnostics.
+- **Evidence Workbench UI:** Two-column local FastAPI + React audit interface highlighting verified `norm_to_orig` evidence spans, gate verdicts, `ABSTAIN` diagnostics, **interactive follow-up prompts for `unmentioned_fields`** (re-running deterministic calculation as missing data is supplied), and a **mandatory startup acknowledgment modal** requiring confirmation that outputs are interpreted solely by a trained clinician-operator.
 - **Voice-to-Paracelsus (`via MedASR` / local ASR):** Dictated clinical notes transcribed to text before entering all 3 deterministic gates, catching ASR numeric/unit recognition errors (e.g., dropped decimals or missing units) via fail-closed `ABSTAIN`.
 - **Document Vision (Lab Slips & Structured Forms via `--mmproj`):** Multimodal extraction from photographed lab reports routed through Gate 2 (analyte-scoped units) and Gate 3 (physiology bounds) + deterministic calculators.
 - **Synthea / MIMIC-IV Demo Read-Only Text-to-SQL & FHIR:** FTS5 + FK schema pruning with strict read-only SQLite/DuckDB guardrails.
 - Expanded clinical calculator tiers beyond Tier-1.
+
+## v0.3 (Planned)
+- **Differential & Protocol Assistant (Clinician-Operator Mode):**
+  - Versioned local read-only clinical guideline index (**MOH Ukraine / WHO / ESC / NICE**) with `status: active | superseded`, order numbers, and effective dates — updated without retraining LLM weights.
+  - Strict `Gate 1` verbatim citation grounding for every protocol reference (fail-closed `ABSTAIN` when no active guideline supports a claim).
+  - Structured differential matrix (`Most Likely` / `Must-Not-Miss` / `Alternative`, grounded facts FOR/AGAINST, and targeted follow-up questions). Risk estimates come **strictly from validated clinical scales** (e.g., `HEART`, `Wells`, `CURB-65`) — **never** uncalibrated free-text LLM percentages.
 
 > **Explicit Non-Goal:** End-to-end diagnostic interpretation of raw 2D medical imaging (Radiology, Pathology, Dermatology, Ophthalmology) is out of scope for the verification harness, because no deterministic Python oracle exists to ground pixel-level diagnoses.
 

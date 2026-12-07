@@ -7,7 +7,8 @@ CALCULATOR_VERSION = "0.1.0"
 GUARD_VERSION = "0.1.0"
 PROMPT_VERSION = "0.1.0"
 REGULATORY_DISCLAIMER = (
-    "NON-DIAGNOSTIC / RESEARCH-ONLY (HAI-DEF): Not for clinical decision-making."
+    "NON-DIAGNOSTIC / RESEARCH-ONLY (HAI-DEF): Not for clinical decision-making; "
+    "outputs may be interpreted only by a qualified, trained clinician-operator."
 )
 
 __all__ = [
