@@ -77,6 +77,7 @@ def test_engine_targeted_repair_recovers_on_turn1() -> None:
     assert len(out.turns) == 2
     assert out.turns[0].repair_feedback_sent is not None
     assert "height" in out.turns[0].repair_feedback_sent
+    assert "Do NOT convert units yourself" in out.turns[0].repair_feedback_sent
     assert out.calculated_answer is not None
     assert round(float(out.calculated_answer), 2) == 24.69
 

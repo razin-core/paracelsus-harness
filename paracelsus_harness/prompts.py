@@ -140,7 +140,18 @@ def build_repair_feedback(violations: Sequence[GuardViolation]) -> str:
         if v.extracted_unit is not None:
             details.append(f"unit={v.extracted_unit!r}")
         header = " ".join(details)
-        blocks.append(f"- {header}\n  Reason: {v.message}")
+        hint = ""
+        if v.code in {"value_not_in_quote", "unit_not_in_quote"}:
+            hint = (
+                "\n  Fix: Do NOT convert units yourself; extract the exact number and unit "
+                "written verbatim in raw_quote."
+            )
+        elif v.code == "quote_not_found":
+            hint = (
+                "\n  Fix: Copy an unbroken verbatim substring from the Patient Note without "
+                "ellipsis ('...') or paraphrasing (or use status='not_mentioned' if absent)."
+            )
+        blocks.append(f"- {header}\n  Reason: {v.message}{hint}")
     blocks.append(
         "Return corrected JSON matching the exact schema. If a required value is truly absent "
         "from the Patient Note, set status='not_mentioned', raw_quote=null, value=null."
