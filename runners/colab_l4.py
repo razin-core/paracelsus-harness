@@ -150,8 +150,8 @@ def _install_llama_server(bin_dir: Path) -> Path:
 
 
 def _download_gguf(artifact: ModelArtifact, cache_dir: Path) -> tuple[Path, str]:
-    """Download single pinned UD-Q4_K_XL GGUF with hf_transfer (no mmproj, no drivemount)."""
-    os.environ["HF_HUB_ENABLE_HF_TRANSFER"] = "1"
+    """Download pinned UD-Q4_K_XL GGUF with Xet high performance (no mmproj, no drivemount)."""
+    os.environ["HF_XET_HIGH_PERFORMANCE"] = "1"
     from huggingface_hub import hf_hub_download
 
     print(
@@ -174,7 +174,7 @@ def _download_gguf(artifact: ModelArtifact, cache_dir: Path) -> tuple[Path, str]
 
 
 def _start_llama_server(
-    server_bin: Path, gguf_path: Path, port: int = 8080, ctx_size: int = 8192
+    server_bin: Path, gguf_path: Path, port: int = 18080, ctx_size: int = 8192
 ) -> tuple[subprocess.Popen[str], str, Path]:
     """Launch llama-server with Paracelsus canonical flags and wait until /health is 200."""
     import httpx
@@ -204,6 +204,8 @@ def _start_llama_server(
         "99",
         "--ctx-size",
         str(ctx_size),
+        "-fa",
+        "on",
         "-ctk",
         "q8_0",
         "-ctv",
@@ -284,7 +286,7 @@ def _run_model_smoke_gate2(
 
     try:
         vram_loaded = _query_nvidia_smi_vram_mb()
-        base_url = "http://127.0.0.1:8080"
+        base_url = "http://127.0.0.1:18080"
 
         # Pick 2 consecutive cases of the same calculator for KV-cache & maxLength A/B probe
         by_calc: dict[str, list[dict[str, Any]]] = {}
@@ -597,14 +599,20 @@ def _cmd_orchestrate(args: argparse.Namespace) -> int:
             tar.add(repo_root / "runners" / "colab_l4.py", arcname="runners/colab_l4.py")
             tar.add(dev_jsonl, arcname="dev_cases.jsonl")
 
-        print(
-            f"[orchestrate] Provisioning Colab {args.gpu} session '{session}'...",
-            flush=True,
-        )
-        subprocess.run(
-            [COLAB_BIN, "--auth=oauth2", "new", "-s", session, "--gpu", args.gpu],
-            check=True,
-        )
+        if args.reuse_session:
+            print(
+                f"[orchestrate] Reusing existing Colab session '{session}'...",
+                flush=True,
+            )
+        else:
+            print(
+                f"[orchestrate] Provisioning Colab {args.gpu} session '{session}'...",
+                flush=True,
+            )
+            subprocess.run(
+                [COLAB_BIN, "--auth=oauth2", "new", "-s", session, "--gpu", args.gpu],
+                check=True,
+            )
         try:
             print("[orchestrate] Uploading bundle to /content/...", flush=True)
             subprocess.run(
@@ -733,6 +741,11 @@ def main() -> int:
         "--a4b-cases", type=int, default=12, help="Dev cases for medgemma-2-26B-A4B."
     )
     p_orch.add_argument("--resume", action="store_true", help="Resume from existing JSONL.")
+    p_orch.add_argument(
+        "--reuse-session",
+        action="store_true",
+        help="Reuse an already-provisioned Colab session instead of calling colab new.",
+    )
 
     p_work = sub.add_parser("worker", help="Internal remote worker executed on Colab L4.")
     p_work.add_argument("--e4b-cases", type=int, default=36)
