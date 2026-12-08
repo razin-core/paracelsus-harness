@@ -211,7 +211,7 @@
       "canonical_unit": "bpm",
       "conversions": {
         "bpm": {
-          "aliases": ["beats per minute", "bpm", "/min", "beats/min"],
+          "aliases": ["beats per minute", "bpm", "/min", "beats/min", "beats/minute", "/minute"],
           "scale": 1.0,
           "offset": 0.0
         }
@@ -221,7 +221,7 @@
       "canonical_unit": "breaths/min",
       "conversions": {
         "breaths/min": {
-          "aliases": ["breaths per minute", "breaths/min", "/min", "rpm"],
+          "aliases": ["breaths per minute", "breaths/min", "/min", "rpm", "breaths/minute", "/minute"],
           "scale": 1.0,
           "offset": 0.0
         }

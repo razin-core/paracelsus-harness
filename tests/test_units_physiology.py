@@ -325,3 +325,183 @@ def test_replay_adapter_queue_and_keyed_modes() -> None:
     adapter.set_context("case_1", 0)
     assert adapter.complete([{"role": "user", "content": "x"}]).raw_text == "c1_t0"
     assert adapter.complete([{"role": "user", "content": "x"}]).raw_text == "c1_t1"
+
+
+@pytest.mark.parametrize(
+    ("analyte_id", "raw_unit", "val", "expected"),
+    [
+        ("creatinine", "mg dL⁻¹", 1.2, 1.2),
+        ("creatinine", "mg dL^-1", 1.2, 1.2),
+        ("creatinine", "µmol L⁻¹", 88.4, 88.4 * 0.011312),
+        ("sodium", "mEq L⁻¹", 140.0, 140.0),
+        ("calcium", "mmol L⁻¹", 2.5, 2.5 * 4.008),
+        ("albumin", "g dL⁻¹", 3.5, 3.5),
+        ("albumin", "g L⁻¹", 35.0, 3.5),
+        ("heart_rate", "beats/minute", 104.0, 104.0),
+        ("heart_rate", "/minute", 104.0, 104.0),
+        ("respiratory_rate", "breaths/minute", 32.0, 32.0),
+        ("respiratory_rate", "/minute", 32.0, 32.0),
+    ],
+)
+def test_si_negative_exponents_and_minute_aliases(
+    analyte_id: str, raw_unit: str, val: float, expected: float
+) -> None:
+    rule = resolve_unit_conversion(analyte_id, raw_unit)
+    assert rule is not None
+    assert rule.scale is not None
+    assert val * rule.scale + rule.offset == pytest.approx(expected, rel=1e-5)
+
+
+def test_si_negative_exponents_pass_gate1_and_gate2() -> None:
+    # Gate 1 + Gate 2 end-to-end on mg dL⁻¹, µmol L⁻¹, mEq L⁻¹, beats/minute, breaths/minute
+    spec_ca = get_calculator_spec("corrected_calcium")
+    res_ca = run_all_guards(
+        spec_ca,
+        "Serum calcium 9.2 mg dL⁻¹, albumin 32 g L⁻¹.",
+        {
+            "calcium": {
+                "status": "present",
+                "raw_quote": "9.2 mg dL⁻¹",
+                "value": 9.2,
+                "unit": "mg dL⁻¹",
+            },
+            "albumin": {
+                "status": "present",
+                "raw_quote": "32 g L⁻¹",
+                "value": 32.0,
+                "unit": "g L⁻¹",
+            },
+        },
+    )
+    assert res_ca.passed is True
+    assert res_ca.normalized_params["calcium"] == pytest.approx(9.2)
+    assert res_ca.normalized_params["albumin"] == pytest.approx(3.2)
+
+    spec_ckd = get_calculator_spec("ckd_epi_2021_cr")
+    res_ckd = run_all_guards(
+        spec_ckd,
+        "58yo male, serum creatinine 100 µmol L⁻¹.",
+        {
+            "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+            "age": {"status": "present", "raw_quote": "58yo", "value": 58.0, "unit": "years"},
+            "creatinine": {
+                "status": "present",
+                "raw_quote": "100 µmol L⁻¹",
+                "value": 100.0,
+                "unit": "µmol L⁻¹",
+            },
+        },
+    )
+    assert res_ckd.passed is True
+    assert res_ckd.normalized_params["creatinine"] == pytest.approx(100.0 * 0.011312)
+
+    spec_ag = get_calculator_spec("anion_gap")
+    res_ag = run_all_guards(
+        spec_ag,
+        "Na 140 mEq L⁻¹, Cl 102 mEq L⁻¹, HCO3 24 mEq L⁻¹.",
+        {
+            "sodium": {
+                "status": "present",
+                "raw_quote": "140 mEq L⁻¹",
+                "value": 140.0,
+                "unit": "mEq L⁻¹",
+            },
+            "chloride": {
+                "status": "present",
+                "raw_quote": "102 mEq L⁻¹",
+                "value": 102.0,
+                "unit": "mEq L⁻¹",
+            },
+            "bicarbonate": {
+                "status": "present",
+                "raw_quote": "24 mEq L⁻¹",
+                "value": 24.0,
+                "unit": "mEq L⁻¹",
+            },
+        },
+    )
+    assert res_ag.passed is True
+
+    spec_curb = get_calculator_spec("curb_65")
+    res_curb = run_all_guards(
+        spec_curb,
+        "70yo alert. BUN 18 mg dL⁻¹, RR 32 breaths/minute, BP 120/75 mmHg.",
+        {
+            "confusion": {"status": "absent", "raw_quote": "alert", "value": False},
+            "bun": {
+                "status": "present",
+                "raw_quote": "BUN 18 mg dL⁻¹",
+                "value": 18.0,
+                "unit": "mg dL⁻¹",
+            },
+            "respiratory_rate": {
+                "status": "present",
+                "raw_quote": "RR 32 breaths/minute",
+                "value": 32.0,
+                "unit": "breaths/minute",
+            },
+            "sbp": {
+                "status": "present",
+                "raw_quote": "BP 120/75 mmHg",
+                "value": 120.0,
+                "unit": "mmHg",
+            },
+            "dbp": {
+                "status": "present",
+                "raw_quote": "BP 120/75 mmHg",
+                "value": 75.0,
+                "unit": "mmHg",
+            },
+            "age": {"status": "present", "raw_quote": "70yo", "value": 70.0, "unit": "years"},
+        },
+    )
+    assert res_curb.passed is True
+
+    spec_pe = get_calculator_spec("wells_pe")
+    res_pe = run_all_guards(
+        spec_pe,
+        "HR 112 beats/minute.",
+        {
+            "heart_rate": {
+                "status": "present",
+                "raw_quote": "HR 112 beats/minute",
+                "value": 112.0,
+                "unit": "beats/minute",
+            },
+            "clinical_dvt_signs": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "pe_most_likely": {
+                "status": "not_mentioned",
+                "raw_quotes": [],
+                "rationale": "not stated",
+                "value": None,
+            },
+            "immobilization_3d": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "surgery_4w": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "prior_pe": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "prior_dvt": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "hemoptysis": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "malignancy": {"status": "not_mentioned", "raw_quote": None, "value": None},
+        },
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert res_pe.passed is True
+    assert res_pe.normalized_params["heart_rate"] == pytest.approx(112.0)
+
+
+def test_repair_feedback_hint_for_absent_without_quote() -> None:
+    from paracelsus_harness.models import GuardViolation
+    from paracelsus_harness.prompts import build_repair_feedback
+
+    violation = GuardViolation(
+        gate="grounding_guard",
+        field_name="chf",
+        code="quote_not_found",
+        message="Field 'chf' with status='absent' requires verbatim quote(s).",
+        extracted_value=False,
+        raw_quote=None,
+    )
+    feedback = build_repair_feedback([violation])
+    assert (
+        "If the criterion is not explicitly negated in the Patient Note, "
+        "set status='not_mentioned', value=null, and raw_quote=null / raw_quotes=[]."
+    ) in feedback

@@ -12,6 +12,7 @@ from paracelsus_harness.guards.units import (
     compute_guard_status,
     extract_compound_height_parts,
     get_unit_aliases,
+    normalize_si_negative_exponents,
     normalize_unit_token,
 )
 from paracelsus_harness.models import (
@@ -282,13 +283,14 @@ def _check_numeric_unit_in_quote(
 ) -> bool:
     """Return True if extracted unit is grounded in norm_quote (or exempt)."""
     norm_unit = normalize_unit_token(raw_unit)
+    quote_for_unit = normalize_si_negative_exponents(norm_quote)
 
     if policy.analyte_id == "height" and norm_unit == "ft_in":
         return extract_compound_height_parts(norm_quote) is not None
 
     if policy.analyte_id == "bun" and norm_unit == "mg/dl_urea":
-        return _UREA_WORD_RE.search(norm_quote) is not None and _alias_in_quote(
-            norm_quote, "mg/dl"
+        return _UREA_WORD_RE.search(quote_for_unit) is not None and _alias_in_quote(
+            quote_for_unit, "mg/dl"
         )
 
     if policy.analyte_id == "inr" and norm_unit in {"", "dimensionless", "ratio", "1", "none"}:
@@ -304,7 +306,7 @@ def _check_numeric_unit_in_quote(
     if not aliases:
         # Unrecognized unit is caught deterministically by Gate 2.
         return True
-    return any(_alias_in_quote(norm_quote, alias) for alias in aliases)
+    return any(_alias_in_quote(quote_for_unit, alias) for alias in aliases)
 
 
 def _validate_numeric_field(

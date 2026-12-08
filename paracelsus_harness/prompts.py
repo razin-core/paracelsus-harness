@@ -147,10 +147,16 @@ def build_repair_feedback(violations: Sequence[GuardViolation]) -> str:
                 "written verbatim in raw_quote."
             )
         elif v.code == "quote_not_found":
-            hint = (
-                "\n  Fix: Copy an unbroken verbatim substring from the Patient Note without "
-                "ellipsis ('...') or paraphrasing (or use status='not_mentioned' if absent)."
-            )
+            if "status='absent'" in v.message:
+                hint = (
+                    "\n  Fix: If the criterion is not explicitly negated in the Patient Note, "
+                    "set status='not_mentioned', value=null, and raw_quote=null / raw_quotes=[]."
+                )
+            else:
+                hint = (
+                    "\n  Fix: Copy an unbroken verbatim substring from the Patient Note without "
+                    "ellipsis ('...') or paraphrasing (or use status='not_mentioned' if absent)."
+                )
         blocks.append(f"- {header}\n  Reason: {v.message}{hint}")
     blocks.append(
         "Return corrected JSON matching the exact schema. If a required value is truly absent "

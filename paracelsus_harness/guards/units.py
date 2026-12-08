@@ -40,6 +40,10 @@ COMPOUND_HEIGHT_RE = re.compile(
 
 _UREA_TOKEN_RE = re.compile(r"\burea\b", re.IGNORECASE)
 _NITROGEN_OR_BUN_RE = re.compile(r"\b(?:nitrogen|bun)\b", re.IGNORECASE)
+_SI_NEG_EXP_RE = re.compile(
+    r"(?:(?<=[a-z%])[\s·*]+|(?<=\s)|(?<=^))(dl|l|min|minute)\^?-1(?![a-z0-9])",
+    re.IGNORECASE,
+)
 
 ABSTAIN_VIOLATION_CODES: frozenset[str] = frozenset(
     {
@@ -70,6 +74,16 @@ def load_units_spec() -> dict[str, Any]:
     return data
 
 
+def normalize_si_negative_exponents(text: str) -> str:
+    """Normalize SI negative-exponent denominators (e.g. 'mg dL⁻¹', 'µmol L^-1') to '/dl', '/l'."""
+    normalized = (
+        text.replace("\u207b", "-")
+        .replace("\u2212", "-")
+        .replace("\u00b9", "1")
+    )
+    return _SI_NEG_EXP_RE.sub(lambda m: f"/{m.group(1).casefold()}", normalized)
+
+
 def normalize_unit_token(unit: str | None) -> str:
     """Normalize a unit token for deterministic alias lookup."""
     if unit is None:
@@ -79,6 +93,7 @@ def normalize_unit_token(unit: str | None) -> str:
     text = text.replace("\u00b5", "u").replace("\u03bc", "u")
     text = text.casefold()
     text = text.replace("mcmol", "umol").replace("mcg", "ug")
+    text = normalize_si_negative_exponents(text)
     text = re.sub(r"\s+", " ", text).strip()
     return text
 
