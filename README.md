@@ -60,12 +60,25 @@ Evaluated on the frozen prompt-blind Tier-1 holdout slice (`12` calculators × `
 | `gemma-4-26B-A4B-it` | **M2** | 240 | 73.3% (67.4–78.5%) | 78.8% | **93.1%** | **5.4%** (3.2–9.0%) | — | 5148 | 16.89 GB |
 | `gemma-4-26B-A4B-it` | **M3** | 240 | **82.9%** (77.6–87.2%) | 94.6% | 87.7% | **11.7%** (8.2–16.3%) | **+8** (23/-15) | 5379 | 16.89 GB |
 
+> **Table notes:**
+> - **Repair Net `+X (R/-F)`:** `R` = cases recovered from `ABSTAIN → Correct` on Turn 1–2; `-F` = safety regressions (`ABSTAIN → False Answer`), not broken `M2` correct answers.
+> - **`M0` token budget note:** In `v0.1.0`, `M0` ran with `max_tokens=512`; `100%` of unparsed `M0` responses hit the 512-token cap before emitting `Answer:`. Even under an optimistic upper bound (recovering all unparsed cases at `M0`'s own Accuracy-on-Answered), `M0` reaches at most `~54–60%` (`E4B`) and `~69–73%` (`26B-A4B`), well below `M3` (`77.9%` / `82.9–83.3%`). An `M0@1024` re-run is queued for `v0.1.1`.
+> - **Why `M1 < M0`:** `M0` allows free-text chain-of-thought before `Answer:`, whereas `M1` forces a single-token self-calculated number inside constrained JSON (`--reasoning-budget 0`) without Python execution — confirming that structured output *without* deterministic execution degrades clinical math.
+
 ### Key Findings
 
-1. **A 4B model with Paracelsus (`77.9%`) outperforms an unverified 26B MoE (`63.7–65.0%`) by `+13–14 pp`** while cutting False-Answer Rate in half (`12.9%` vs `28.3%`) at `4 GB` vs `17 GB` VRAM.
-2. **Consistent `M0 → M3` gains across all 4 models:** `+17.9` to `+31.7 pp` in Overall Accuracy and `2–3×` reduction in False-Answer Rate (`medgemma-2-26B-A4B`: `63.7% → 83.3%`, `FAR 28.3% → 12.1%`).
-3. **Explicit safety–coverage dial (`M2` vs `M3`):** `M2` (`K=0`) holds `FAR` at **`5.4–7.5%`** with **`89.9–93.1%`** Accuracy-on-Answered; enabling Targeted Repair (`M3`, `K=2`) yields a positive `repair_net_effect` on all 4 models (`+10`, `+15`, `+6`, `+8`), raising Coverage to `90.8–95.4%` with a transparent `FAR` trade-off (`~5.5% → ~12%`).
-4. **Domain tuning (`MedGemma 2` vs `Gemma 4`):** `MedGemma 2` achieves stronger Repair recovery (`+10/+15` vs `+6/+8`) and lower `E4B` FAR (`12.9%` vs `15.8%`), while deterministic verification equalizes `Overall Accuracy` across both families (`77.9%` on `E4B`, `83.3%` vs `82.9%` on `26B-A4B`).
+1. **A 4B model with Paracelsus (`77.9%`) outperforms an unverified 26B MoE (`63.7–65.0%`) by `+13–14 pp`** while cutting False-Answer Rate in half (`12.9%` vs `28.3%`) at `4.3×` less VRAM (`3.96 GB` vs `16.89 GB`).
+2. **Consistent `M0 → M3` gains across all 4 models:** `+17.9` to `+31.7 pp` in Overall Accuracy (non-overlapping 95% Wilson CIs) and `2.1–2.7×` reduction in False-Answer Rate (`medgemma-2-26B-A4B`: `63.7% → 83.3%`, `FAR 28.3% → 12.1%`).
+3. **Selectable Pareto safety profile (`M2` vs `M3`):**
+   - **Safety-first (`M2`, `--max-repair-turns 0`):** holds `FAR` at **`5.4–7.5%`** with **`89.9–93.1%`** Accuracy-on-Answered and fast `p95` (`10.6–17.0 s`).
+   - **High-coverage (`M3`, `--max-repair-turns 2`):** positive `repair_net_effect` on all 4 models (`+10`, `+15`, `+6`, `+8`), raising Coverage to `90.8–95.4%` and Overall Accuracy by `+10–12 pp`, at the cost of `~2×` `FAR` (`11.7–15.8%`) and `p95` latency.
+4. **Domain tuning (`MedGemma 2` vs `Gemma 4`):** Inside Paracelsus, deterministic formulas and unit/physiology gates absorb most of the pretraining gap (`77.9%` vs `77.9%` on `E4B`; `83.3%` vs `82.9%` on `26B-A4B`). `MedGemma 2` retains an edge in Repair net effect (`+10/+15` vs `+6/+8`) and lower `E4B` FAR (`12.9%` vs `15.8%`).
+
+### Per-Scale Error Analysis (`M3`, `MedGemma 2`)
+
+- **All 7 quantitative formula calculators (`BMI`, `BSA Mosteller`, `Corrected Calcium`, `MELD-Na 2016`, `CKD-EPI 2021`, `Cockcroft-Gault`, `Anion Gap` — `140` holdout cases):** both `MedGemma 2 E4B` and `26B-A4B` achieve **`135 / 140` (`96.4%` Overall Acc)**, **`100.0%` Accuracy-on-Answered**, and **`0 / 140` (`0.0%`) False-Answer Rate** (`5` clean `ABSTAIN`). On threshold-based `CURB-65`, `26B-A4B` reaches **`19 / 20`, `0` FAR**.
+- **Residual FAR localization (`29 / 29` on `26B-A4B`):** `100%` of false answers occur on the 4 subjective clinical-judgment score scales — `HEART Score` (`15/29`, `5/20` correct due to subjective history/ECG suspicion tiers), `CHA2DS2-VASc` (`6/29`, `14/20`), `Wells DVT` (`6/29`, `11/20`), and `Wells PE` (`2/29`, `16/20`).
+- **JSON validity:** `100.0%` (`0` invalid JSON turns) across `medgemma-2-26B-A4B`, `gemma-4-E4B`, and `gemma-4-26B-A4B`; `medgemma-2-E4B` hit the `2048`-token cap on 3 `cockcroft_gault_crcl` notes (all safely caught by the harness).
 
 ## License
 

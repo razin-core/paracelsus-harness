@@ -17,6 +17,7 @@ def summarize_m123_jsonl(
     *,
     jsonl_path: Path,
     cases_by_id: dict[str, BenchmarkCase],
+    peak_ram_mb: float | None = None,
 ) -> dict[str, EvalMetrics]:
     """Derive M1 (z_answer), M2 (Turn 0 only), and M3 (full Repair K=2) from one trace file."""
     m1_recs: list[CaseEvalRecord] = []
@@ -67,6 +68,7 @@ def summarize_m123_jsonl(
                 total_latency_ms=t0_lat,
                 prefill_ms=t0_prefill,
                 decode_tok_s=t0_tok_s,
+                peak_ram_mb=peak_ram_mb,
             )
         )
 
@@ -100,6 +102,7 @@ def summarize_m123_jsonl(
                 total_latency_ms=t0_lat,
                 prefill_ms=t0_prefill,
                 decode_tok_s=t0_tok_s,
+                peak_ram_mb=peak_ram_mb,
             )
         )
 
@@ -116,6 +119,9 @@ def summarize_m123_jsonl(
         )
         recovered = bool(was_candidate and m3_answered and m3_correct)
         regressed = bool(was_candidate and m3_answered and not m3_correct)
+        all_prefill_ms = sum(t.metrics.prefill_ms for t in out.turns)
+        tok_rates = [t.metrics.decode_tok_s for t in out.turns if t.metrics.decode_tok_s > 0]
+        mean_turn_tok_s = (sum(tok_rates) / len(tok_rates)) if tok_rates else t0_tok_s
         m3_recs.append(
             CaseEvalRecord(
                 case_id=out.case_id,
@@ -123,8 +129,9 @@ def summarize_m123_jsonl(
                 is_correct=m3_correct,
                 valid_json=final_valid_json,
                 total_latency_ms=total_lat,
-                prefill_ms=t0_prefill,
-                decode_tok_s=t0_tok_s,
+                prefill_ms=all_prefill_ms,
+                decode_tok_s=mean_turn_tok_s,
+                peak_ram_mb=peak_ram_mb,
                 was_repair_candidate=was_candidate,
                 repair_recovered_correct=recovered,
                 repair_regressed=regressed,
@@ -163,6 +170,7 @@ def summarize_m0_jsonl(
     model_id: str,
     llama_server_version: str | None = None,
     gguf_sha256: str | None = None,
+    peak_ram_mb: float | None = None,
 ) -> EvalMetrics:
     """Aggregate raw zero-shot M0 JSONL records into EvalMetrics."""
     records: list[CaseEvalRecord] = []
@@ -192,6 +200,7 @@ def summarize_m0_jsonl(
                 total_latency_ms=float(row.get("total_latency_ms", 0.0)),
                 prefill_ms=float(row.get("prefill_ms", 0.0)),
                 decode_tok_s=float(row.get("decode_tok_s", 0.0)),
+                peak_ram_mb=peak_ram_mb,
                 m0_unparsed=not answered,
             )
         )

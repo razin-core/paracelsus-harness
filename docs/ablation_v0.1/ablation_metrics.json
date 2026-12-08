@@ -2,7 +2,7 @@
   {
     "model_id": "unsloth/medgemma-2-E4B-it-GGUF",
     "ablation_mode": "M0",
-    "llama_server_version": "version: 1.1.1-dev (build 13043, commit 6606b17dd)",
+    "llama_server_version": "b13043-6606b17dd",
     "gguf_sha256": "a197e29718b3195847f858c85063a519758ecaf4a1e4ecf549843c05c2b4e551",
     "n_total": 240,
     "n_answered": 205,
@@ -33,7 +33,7 @@
     "latency_p95_ms": 9893.483618400569,
     "mean_prefill_ms": 172.78525833333333,
     "mean_decode_tok_s": 53.15831377695134,
-    "peak_ram_mb": null
+    "peak_ram_mb": 3962.0
   },
   {
     "model_id": "unsloth/medgemma-2-E4B-it-GGUF",
@@ -69,7 +69,7 @@
     "latency_p95_ms": 17001.03625619981,
     "mean_prefill_ms": 192.12005416666668,
     "mean_decode_tok_s": 48.873613023118864,
-    "peak_ram_mb": null
+    "peak_ram_mb": 3962.0
   },
   {
     "model_id": "unsloth/medgemma-2-E4B-it-GGUF",
@@ -105,7 +105,7 @@
     "latency_p95_ms": 17001.03625619981,
     "mean_prefill_ms": 192.12005416666668,
     "mean_decode_tok_s": 48.873613023118864,
-    "peak_ram_mb": null
+    "peak_ram_mb": 3962.0
   },
   {
     "model_id": "unsloth/medgemma-2-E4B-it-GGUF",
@@ -139,14 +139,14 @@
     "valid_json_pct": 99.58333333333333,
     "latency_p50_ms": 7724.136045499904,
     "latency_p95_ms": 36107.25275239975,
-    "mean_prefill_ms": 192.12005416666668,
-    "mean_decode_tok_s": 48.873613023118864,
-    "peak_ram_mb": null
+    "mean_prefill_ms": 278.8745416666667,
+    "mean_decode_tok_s": 49.13397797037672,
+    "peak_ram_mb": 3962.0
   },
   {
     "model_id": "unsloth/medgemma-2-26B-A4B-it-GGUF",
     "ablation_mode": "M0",
-    "llama_server_version": "version: 1.1.1-dev (build 13043, commit 6606b17dd)",
+    "llama_server_version": "b13043-6606b17dd",
     "gguf_sha256": "9744ed7f62c5e371355a0ffebb990e23d21c2736faa0ee7a5affa9de50c63956",
     "n_total": 240,
     "n_answered": 221,
@@ -177,7 +177,7 @@
     "latency_p95_ms": 10344.516565500362,
     "mean_prefill_ms": 443.98194166666667,
     "mean_decode_tok_s": 53.335443348450745,
-    "peak_ram_mb": null
+    "peak_ram_mb": 16894.0
   },
   {
     "model_id": "unsloth/medgemma-2-26B-A4B-it-GGUF",
@@ -213,7 +213,7 @@
     "latency_p95_ms": 11355.187728549436,
     "mean_prefill_ms": 592.2824,
     "mean_decode_tok_s": 48.81508276893916,
-    "peak_ram_mb": null
+    "peak_ram_mb": 16894.0
   },
   {
     "model_id": "unsloth/medgemma-2-26B-A4B-it-GGUF",
@@ -249,7 +249,7 @@
     "latency_p95_ms": 11355.187728549436,
     "mean_prefill_ms": 592.2824,
     "mean_decode_tok_s": 48.81508276893916,
-    "peak_ram_mb": null
+    "peak_ram_mb": 16894.0
   },
   {
     "model_id": "unsloth/medgemma-2-26B-A4B-it-GGUF",
@@ -283,14 +283,14 @@
     "valid_json_pct": 100.0,
     "latency_p50_ms": 5795.76516599991,
     "latency_p95_ms": 21865.784756299487,
-    "mean_prefill_ms": 592.2824,
-    "mean_decode_tok_s": 48.81508276893916,
-    "peak_ram_mb": null
+    "mean_prefill_ms": 750.8695541666667,
+    "mean_decode_tok_s": 49.26372213066728,
+    "peak_ram_mb": 16894.0
   },
   {
     "model_id": "unsloth/gemma-4-E4B-it-GGUF",
     "ablation_mode": "M0",
-    "llama_server_version": "version: 1.1.1-dev (build 13043, commit 6606b17dd)",
+    "llama_server_version": "b13043-6606b17dd",
     "gguf_sha256": "3cf61de12daa015ee0f7b68e7b7c541405bf220e1e942bad8b47cab827d7df80",
     "n_total": 240,
     "n_answered": 207,
@@ -321,7 +321,7 @@
     "latency_p95_ms": 9007.460804600123,
     "mean_prefill_ms": 162.8243875,
     "mean_decode_tok_s": 58.71875191131657,
-    "peak_ram_mb": null
+    "peak_ram_mb": 3534.0
   },
   {
     "model_id": "unsloth/gemma-4-E4B-it-GGUF",
@@ -357,7 +357,7 @@
     "latency_p95_ms": 14784.655333649607,
     "mean_prefill_ms": 229.070225,
     "mean_decode_tok_s": 53.01293268482008,
-    "peak_ram_mb": null
+    "peak_ram_mb": 3534.0
   },
   {
     "model_id": "unsloth/gemma-4-E4B-it-GGUF",
@@ -393,7 +393,7 @@
     "latency_p95_ms": 14784.655333649607,
     "mean_prefill_ms": 229.070225,
     "mean_decode_tok_s": 53.01293268482008,
-    "peak_ram_mb": null
+    "peak_ram_mb": 3534.0
   },
   {
     "model_id": "unsloth/gemma-4-E4B-it-GGUF",
@@ -427,14 +427,14 @@
     "valid_json_pct": 100.0,
     "latency_p50_ms": 6817.156436501136,
     "latency_p95_ms": 27703.6505121986,
-    "mean_prefill_ms": 229.070225,
-    "mean_decode_tok_s": 53.01293268482008,
-    "peak_ram_mb": null
+    "mean_prefill_ms": 298.3517333333333,
+    "mean_decode_tok_s": 53.42383786537759,
+    "peak_ram_mb": 3534.0
   },
   {
     "model_id": "unsloth/gemma-4-26B-A4B-it-GGUF",
     "ablation_mode": "M0",
-    "llama_server_version": "version: 1.1.1-dev (build 13043, commit 6606b17dd)",
+    "llama_server_version": "b13043-6606b17dd",
     "gguf_sha256": "ef728c8e0c337fd1067b947af006e38a9ef2419e56feced4fd29b4bf0636e30c",
     "n_total": 240,
     "n_answered": 215,
@@ -465,7 +465,7 @@
     "latency_p95_ms": 10313.72831359995,
     "mean_prefill_ms": 432.7052208333333,
     "mean_decode_tok_s": 53.65254227963827,
-    "peak_ram_mb": null
+    "peak_ram_mb": 16894.0
   },
   {
     "model_id": "unsloth/gemma-4-26B-A4B-it-GGUF",
@@ -501,7 +501,7 @@
     "latency_p95_ms": 10646.209412201002,
     "mean_prefill_ms": 578.6109166666666,
     "mean_decode_tok_s": 49.31293153004929,
-    "peak_ram_mb": null
+    "peak_ram_mb": 16894.0
   },
   {
     "model_id": "unsloth/gemma-4-26B-A4B-it-GGUF",
@@ -537,7 +537,7 @@
     "latency_p95_ms": 10646.209412201002,
     "mean_prefill_ms": 578.6109166666666,
     "mean_decode_tok_s": 49.31293153004929,
-    "peak_ram_mb": null
+    "peak_ram_mb": 16894.0
   },
   {
     "model_id": "unsloth/gemma-4-26B-A4B-it-GGUF",
@@ -571,8 +571,8 @@
     "valid_json_pct": 100.0,
     "latency_p50_ms": 5379.433879999851,
     "latency_p95_ms": 20271.1276936011,
-    "mean_prefill_ms": 578.6109166666666,
-    "mean_decode_tok_s": 49.31293153004929,
-    "peak_ram_mb": null
+    "mean_prefill_ms": 710.7880916666667,
+    "mean_decode_tok_s": 49.710086049894784,
+    "peak_ram_mb": 16894.0
   }
 ]

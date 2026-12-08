@@ -814,6 +814,8 @@ def _run_model_ablation(
     out_dir: Path,
     resume: bool,
     run_m0: bool,
+    run_m123: bool = True,
+    m0_max_tokens: int = 1024,
     ctx_size: int = 8192,
 ) -> dict[str, Any]:
     """Run resumable M1/M2/M3 (+ optional M0) ablation for one pinned GGUF on Colab GPU."""
@@ -838,12 +840,12 @@ def _run_model_ablation(
     m0_path = out_dir / f"ablation_{slug}_m0.jsonl"
 
     if not resume:
-        if m123_path.exists():
+        if run_m123 and m123_path.exists():
             m123_path.unlink()
         if run_m0 and m0_path.exists():
             m0_path.unlink()
 
-    completed_m123 = _load_completed_case_ids(m123_path) if resume else set()
+    completed_m123 = _load_completed_case_ids(m123_path) if (resume and run_m123) else set()
     completed_m0 = _load_completed_case_ids(m0_path) if (resume and run_m0) else set()
 
     # Sort by calculator_id for maximum KV-cache prefix reuse across consecutive cases
@@ -863,30 +865,31 @@ def _run_model_ablation(
                 gguf_sha256=gguf_sha256,
             )
 
-            processed = 0
-            for idx, case in enumerate(ordered_cases, start=1):
-                cid = str(case["row_number"])
-                if cid in completed_m123:
-                    continue
-                out = engine.run_case(
-                    case_id=cid,
-                    calculator_id=case["calculator_id"],
-                    patient_note=case["patient_note"],
-                    question=case.get("question"),
-                    temporal_mode="admission_baseline",
-                    missing_criterion_policy="benchmark_zero_fill",
-                    mode="eval",
-                )
-                append_trace_jsonl(out, m123_path)
-                processed += 1
-                if processed % CHECKPOINT_EVERY_N == 0:
-                    print(f"CHECKPOINT_SYNC_FILE:{m123_path.name}", flush=True)
-                if processed % 10 == 0 or idx == len(ordered_cases):
-                    print(
-                        f"[worker][{artifact.key}][M123] {idx}/{len(ordered_cases)} "
-                        f"last={cid} outcome={out.outcome} turns={len(out.turns)}",
-                        flush=True,
+            if run_m123:
+                processed = 0
+                for idx, case in enumerate(ordered_cases, start=1):
+                    cid = str(case["row_number"])
+                    if cid in completed_m123:
+                        continue
+                    out = engine.run_case(
+                        case_id=cid,
+                        calculator_id=case["calculator_id"],
+                        patient_note=case["patient_note"],
+                        question=case.get("question"),
+                        temporal_mode="admission_baseline",
+                        missing_criterion_policy="benchmark_zero_fill",
+                        mode="eval",
                     )
+                    append_trace_jsonl(out, m123_path)
+                    processed += 1
+                    if processed % CHECKPOINT_EVERY_N == 0:
+                        print(f"CHECKPOINT_SYNC_FILE:{m123_path.name}", flush=True)
+                    if processed % 10 == 0 or idx == len(ordered_cases):
+                        print(
+                            f"[worker][{artifact.key}][M123] {idx}/{len(ordered_cases)} "
+                            f"last={cid} outcome={out.outcome} turns={len(out.turns)}",
+                            flush=True,
+                        )
 
             if run_m0:
                 m0_processed = 0
@@ -903,7 +906,7 @@ def _run_model_ablation(
                         [{"role": "user", "content": prompt}],
                         json_schema=None,
                         temperature=0.0,
-                        max_tokens=512,
+                        max_tokens=m0_max_tokens,
                     )
                     parsed_ans = parse_m0_answer(resp.raw_text)
                     row = {
@@ -997,6 +1000,8 @@ def _cmd_worker_ablation(args: argparse.Namespace) -> int:
             out_dir=out_dir,
             resume=args.resume,
             run_m0=not args.skip_m0,
+            run_m123=not args.only_m0,
+            m0_max_tokens=args.m0_max_tokens,
         )
         manifest["models"][model_key] = res
         (out_dir / "ablation_manifest.json").write_text(
@@ -1082,9 +1087,11 @@ def _cmd_ablation(args: argparse.Namespace) -> int:
                 "-C /content/paracelsus_work && "
                 "pip -q install --upgrade pydantic httpx typer huggingface_hub hf_transfer && "
                 f"python3 -u /content/paracelsus_work/runners/colab_l4.py worker-ablation "
-                f"--split {args.split} --models {args.models}"
+                f"--split {args.split} --models {args.models} "
+                f"--m0-max-tokens {args.m0_max_tokens}"
                 + (" --resume" if args.resume else "")
                 + (" --skip-m0" if args.skip_m0 else "")
+                + (" --only-m0" if args.only_m0 else "")
             )
             ssh_proc = subprocess.Popen(
                 [
@@ -1126,10 +1133,11 @@ def _cmd_ablation(args: argparse.Namespace) -> int:
             if rc != 0:
                 raise subprocess.CalledProcessError(rc, "colab ssh worker-ablation")
 
+            suffixes = ("m0",) if args.only_m0 else ("m123", "m0")
             for fname in ["ablation_manifest.json"] + [
                 f"ablation_{k.lower().replace('-', '_')}_{sfx}.jsonl"
                 for k in model_keys
-                for sfx in ("m123", "m0")
+                for sfx in suffixes
             ]:
                 subprocess.run(
                     [
@@ -1179,20 +1187,34 @@ def _cmd_ablation(args: argparse.Namespace) -> int:
     for k in model_keys:
         slug = k.lower().replace("-", "_")
         meta = manifest_data.get("models", {}).get(k, {})
+        vram_mb = meta.get("vram_after_run", {}).get("memory_used_mb")
+        peak_vram = float(vram_mb) if isinstance(vram_mb, (int, float)) else None
         m0_file = local_out / f"ablation_{slug}_m0.jsonl"
         m123_file = local_out / f"ablation_{slug}_m123.jsonl"
+        m123 = (
+            summarize_m123_jsonl(
+                jsonl_path=m123_file, cases_by_id=cases_by_id, peak_ram_mb=peak_vram
+            )
+            if m123_file.exists()
+            else None
+        )
+        unified_server_ver = (
+            m123["M3"].llama_server_version
+            if m123 is not None and m123["M3"].llama_server_version
+            else meta.get("llama_server_version")
+        )
         if m0_file.exists():
             all_metrics.append(
                 summarize_m0_jsonl(
                     jsonl_path=m0_file,
                     cases_by_id=cases_by_id,
                     model_id=PINNED_MODELS[k].repo_id,
-                    llama_server_version=meta.get("llama_server_version"),
+                    llama_server_version=unified_server_ver,
                     gguf_sha256=meta.get("gguf_sha256"),
+                    peak_ram_mb=peak_vram,
                 )
             )
-        if m123_file.exists():
-            m123 = summarize_m123_jsonl(jsonl_path=m123_file, cases_by_id=cases_by_id)
+        if m123 is not None:
             all_metrics.extend([m123["M1"], m123["M2"], m123["M3"]])
 
     if all_metrics:
@@ -1266,12 +1288,16 @@ def main() -> int:
     p_abl.add_argument("--resume", action="store_true")
     p_abl.add_argument("--reuse-session", action="store_true")
     p_abl.add_argument("--skip-m0", action="store_true", help="Skip raw zero-shot M0 pass.")
+    p_abl.add_argument("--only-m0", action="store_true", help="Run only M0 pass (keep M123).")
+    p_abl.add_argument("--m0-max-tokens", type=int, default=1024, help="Max tokens for M0.")
 
     p_wabl = sub.add_parser("worker-ablation", help="Internal Phase 3 remote worker.")
     p_wabl.add_argument("--split", choices=["dev", "holdout"], default="holdout")
     p_wabl.add_argument("--models", default="all")
     p_wabl.add_argument("--resume", action="store_true")
     p_wabl.add_argument("--skip-m0", action="store_true")
+    p_wabl.add_argument("--only-m0", action="store_true")
+    p_wabl.add_argument("--m0-max-tokens", type=int, default=1024)
 
     args = parser.parse_args()
     if args.cmd == "dry-run":
