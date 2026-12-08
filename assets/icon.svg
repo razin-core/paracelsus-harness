@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128" role="img" aria-label="Paracelsus icon">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0D131B"/>
+      <stop offset="100%" stop-color="#090D12"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#5EEAD4"/>
+      <stop offset="100%" stop-color="#14B8A6"/>
+    </linearGradient>
+    <!-- Single unbroken Asclepius snake path -->
+    <path id="snake-body" d="M 52 34 C 52 24, 78 24, 78 39 C 78 52, 50 53, 50 66 C 50 79, 78 80, 78 92 C 78 102, 64 106, 56 105"/>
+    <!-- Punch gap in rod where snake crosses IN FRONT (y~39? no: top curve front at y~29, middle-low front at y~79) -->
+    <mask id="rod-mask">
+      <rect width="128" height="128" fill="#ffffff"/>
+      <!-- Front crossing 1 (upper) -->
+      <path d="M 54 27 C 60 25, 70 25, 74 30" fill="none" stroke="#000000" stroke-width="11" stroke-linecap="round"/>
+      <!-- Front crossing 2 (lower) -->
+      <path d="M 54 75 C 60 79, 70 81, 74 86" fill="none" stroke="#000000" stroke-width="11" stroke-linecap="round"/>
+    </mask>
+    <!-- Punch gap in snake where rod crosses IN FRONT (middle crossing y~52..58) -->
+    <mask id="snake-mask">
+      <rect width="128" height="128" fill="#ffffff"/>
+      <line x1="64" y1="45" x2="64" y2="62" stroke="#000000" stroke-width="13" stroke-linecap="round"/>
+    </mask>
+  </defs>
+
+  <rect width="128" height="128" rx="24" fill="url(#bg)"/>
+  <rect x="2" y="2" width="124" height="124" rx="22" fill="none" stroke="#1E293B" stroke-width="2"/>
+
+  <!-- Left JSON curly brace { -->
+  <path d="M 37 26 C 27 26, 25 32, 25 41 L 25 53 C 25 60, 21 63, 16 64 C 21 65, 25 68, 25 75 L 25 87 C 25 96, 27 102, 37 102"
+        fill="none" stroke="#E2E8F0" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Right JSON curly brace } -->
+  <path d="M 91 26 C 101 26, 103 32, 103 41 L 103 53 C 103 60, 107 63, 112 64 C 107 65, 103 68, 103 75 L 103 87 C 103 96, 101 102, 91 102"
+        fill="none" stroke="#E2E8F0" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Rod of Asclepius (staff) with masked front crossings -->
+  <g mask="url(#rod-mask)">
+    <line x1="64" y1="20" x2="64" y2="108" stroke="#94A3B8" stroke-width="6" stroke-linecap="round"/>
+    <circle cx="64" cy="20" r="5" fill="#CBD5E1"/>
+  </g>
+
+  <!-- Continuous unbroken Asclepius snake -->
+  <use href="#snake-body" mask="url(#snake-mask)" fill="none" stroke="url(#accent)" stroke-width="5.5" stroke-linecap="round"/>
+  <!-- Snake head -->
+  <circle cx="52" cy="34" r="4.2" fill="#5EEAD4"/>
+</svg>

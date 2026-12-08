@@ -588,15 +588,22 @@ def _cmd_worker(args: argparse.Namespace) -> int:
     return 0
 
 
-def _export_dev_cases_jsonl(repo_root: Path, dest: Path) -> int:
+def _export_split_cases_jsonl(repo_root: Path, dest: Path, split: str) -> int:
     sys.path.insert(0, str(repo_root))
-    from paracelsus_harness.eval.dataset import load_dev_cases
+    from paracelsus_harness.eval.dataset import load_dev_cases, load_holdout_cases
 
-    cases = load_dev_cases(
-        train_csv=repo_root / "data" / "medcalc_bench_verified" / "train_data.csv",
-        manifest_path=repo_root / "specs" / "dataset_manifest.json",
-        include_note=True,
-    )
+    if split == "holdout":
+        cases = load_holdout_cases(
+            test_csv=repo_root / "data" / "medcalc_bench_verified" / "test_data.csv",
+            manifest_path=repo_root / "specs" / "dataset_manifest.json",
+            include_note=True,
+        )
+    else:
+        cases = load_dev_cases(
+            train_csv=repo_root / "data" / "medcalc_bench_verified" / "train_data.csv",
+            manifest_path=repo_root / "specs" / "dataset_manifest.json",
+            include_note=True,
+        )
     with dest.open("w", encoding="utf-8") as f:
         for c in cases:
             f.write(
@@ -617,6 +624,10 @@ def _export_dev_cases_jsonl(repo_root: Path, dest: Path) -> int:
                 + "\n"
             )
     return len(cases)
+
+
+def _export_dev_cases_jsonl(repo_root: Path, dest: Path) -> int:
+    return _export_split_cases_jsonl(repo_root, dest, "dev")
 
 
 def _cmd_orchestrate(args: argparse.Namespace) -> int:
@@ -757,6 +768,416 @@ def _cmd_orchestrate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _parse_model_list(raw: str) -> list[str]:
+    if raw.strip().lower() == "all":
+        return list(PINNED_MODELS.keys())
+    selected = [m.strip() for m in raw.split(",") if m.strip()]
+    unknown = [m for m in selected if m not in PINNED_MODELS]
+    if unknown:
+        raise ValueError(f"Unknown model key(s): {unknown}. Valid: {list(PINNED_MODELS.keys())}")
+    return selected
+
+
+def _run_model_ablation(
+    *,
+    artifact: ModelArtifact,
+    server_bin: Path,
+    cases: list[dict[str, Any]],
+    out_dir: Path,
+    resume: bool,
+    run_m0: bool,
+    ctx_size: int = 8192,
+) -> dict[str, Any]:
+    """Run resumable M1/M2/M3 (+ optional M0) ablation for one pinned GGUF on Colab GPU."""
+    from paracelsus_harness.adapters.openai_compat import OpenAICompatibleAdapter
+    from paracelsus_harness.engine import ParacelsusEngine, append_trace_jsonl
+    from paracelsus_harness.eval.grader import parse_m0_answer
+    from paracelsus_harness.prompts import build_m0_prompt
+
+    models_dir = Path("/content/models")
+    gguf_path = _download_gguf(artifact, models_dir)
+    gguf_sha256 = _sha256_file(gguf_path)
+
+    port = 18080
+    proc, server_version, log_path = _start_llama_server(
+        server_bin, gguf_path, port=port, ctx_size=ctx_size
+    )
+    vram_loaded = _query_nvidia_smi_vram_mb()
+    slug = artifact.key.lower().replace("-", "_")
+    m123_path = out_dir / f"ablation_{slug}_m123.jsonl"
+    m0_path = out_dir / f"ablation_{slug}_m0.jsonl"
+
+    if not resume:
+        if m123_path.exists():
+            m123_path.unlink()
+        if run_m0 and m0_path.exists():
+            m0_path.unlink()
+
+    completed_m123 = _load_completed_case_ids(m123_path) if resume else set()
+    completed_m0 = _load_completed_case_ids(m0_path) if (resume and run_m0) else set()
+
+    # Sort by calculator_id for maximum KV-cache prefix reuse across consecutive cases
+    ordered_cases = sorted(cases, key=lambda c: (str(c["calculator_id"]), int(c["row_number"])))
+
+    try:
+        with OpenAICompatibleAdapter(
+            base_url=f"http://127.0.0.1:{port}",
+            model=artifact.repo_id,
+            timeout_sec=180.0,
+        ) as adapter:
+            engine = ParacelsusEngine(
+                adapter,
+                model_id=artifact.repo_id,
+                max_repair_turns=2,
+                include_max_length=False,
+                gguf_sha256=gguf_sha256,
+            )
+
+            processed = 0
+            for idx, case in enumerate(ordered_cases, start=1):
+                cid = str(case["row_number"])
+                if cid in completed_m123:
+                    continue
+                out = engine.run_case(
+                    case_id=cid,
+                    calculator_id=case["calculator_id"],
+                    patient_note=case["patient_note"],
+                    question=case.get("question"),
+                    temporal_mode="admission_baseline",
+                    missing_criterion_policy="benchmark_zero_fill",
+                    mode="eval",
+                )
+                append_trace_jsonl(out, m123_path)
+                processed += 1
+                if processed % CHECKPOINT_EVERY_N == 0:
+                    print(f"CHECKPOINT_SYNC_FILE:{m123_path.name}", flush=True)
+                if processed % 10 == 0 or idx == len(ordered_cases):
+                    print(
+                        f"[worker][{artifact.key}][M123] {idx}/{len(ordered_cases)} "
+                        f"last={cid} outcome={out.outcome} turns={len(out.turns)}",
+                        flush=True,
+                    )
+
+            if run_m0:
+                m0_processed = 0
+                for idx, case in enumerate(ordered_cases, start=1):
+                    cid = str(case["row_number"])
+                    if cid in completed_m0:
+                        continue
+                    prompt = build_m0_prompt(
+                        case["calculator_id"],
+                        case["patient_note"],
+                        question=case.get("question"),
+                    )
+                    resp = adapter.complete(
+                        [{"role": "user", "content": prompt}],
+                        json_schema=None,
+                        temperature=0.0,
+                        max_tokens=512,
+                    )
+                    parsed_ans = parse_m0_answer(resp.raw_text)
+                    row = {
+                        "case_id": cid,
+                        "calculator_id": case["calculator_id"],
+                        "model_id": artifact.repo_id,
+                        "raw_text": resp.raw_text,
+                        "parsed_answer": parsed_ans,
+                        "total_latency_ms": resp.metrics.total_latency_ms,
+                        "prefill_ms": resp.metrics.prefill_ms,
+                        "decode_tok_s": resp.metrics.decode_tok_s,
+                    }
+                    with m0_path.open("a", encoding="utf-8") as f:
+                        f.write(json.dumps(row, ensure_ascii=False) + "\n")
+                        f.flush()
+                        os.fsync(f.fileno())
+                    m0_processed += 1
+                    if m0_processed % CHECKPOINT_EVERY_N == 0:
+                        print(f"CHECKPOINT_SYNC_FILE:{m0_path.name}", flush=True)
+                    if m0_processed % 25 == 0 or idx == len(ordered_cases):
+                        print(
+                            f"[worker][{artifact.key}][M0] {idx}/{len(ordered_cases)} "
+                            f"last={cid} parsed={parsed_ans}",
+                            flush=True,
+                        )
+
+        vram_peak = _query_nvidia_smi_vram_mb()
+        return {
+            "model_key": artifact.key,
+            "repo_id": artifact.repo_id,
+            "commit_sha": artifact.commit_sha,
+            "filename": artifact.filename,
+            "gguf_sha256": gguf_sha256,
+            "llama_server_version": server_version,
+            "vram_after_load": vram_loaded,
+            "vram_after_run": vram_peak,
+            "m123_jsonl": m123_path.name,
+            "m0_jsonl": m0_path.name if run_m0 else None,
+        }
+    except Exception:
+        if log_path.exists():
+            tail = log_path.read_text(encoding="utf-8", errors="replace")[-1500:]
+            print(f"[worker][{artifact.key}] llama-server log tail:\n{tail}", flush=True)
+        raise
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        if gguf_path.exists():
+            try:
+                gguf_path.unlink()
+            except OSError:
+                pass
+
+
+def _cmd_worker_ablation(args: argparse.Namespace) -> int:
+    work_dir = Path("/content/paracelsus_work")
+    out_dir = Path("/content/runs/ablation")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    sys.path.insert(0, str(work_dir))
+
+    cases = [
+        json.loads(line)
+        for line in (work_dir / "ablation_cases.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    model_keys = _parse_model_list(args.models)
+    print(
+        f"[worker] Loaded {len(cases)} cases for ablation models={model_keys} "
+        f"run_m0={not args.skip_m0}",
+        flush=True,
+    )
+
+    server_bin = _install_llama_server(Path("/content/llama_bin"))
+    manifest: dict[str, Any] = {
+        "phase": "Phase 3 (M0..M3 Holdout Ablation)",
+        "split": args.split,
+        "llama_cpp_release": LLAMA_CPP_RELEASE_TAG,
+        "gpu_initial": _query_nvidia_smi_vram_mb(),
+        "models": {},
+    }
+
+    for model_key in model_keys:
+        artifact = PINNED_MODELS[model_key]
+        res = _run_model_ablation(
+            artifact=artifact,
+            server_bin=server_bin,
+            cases=cases,
+            out_dir=out_dir,
+            resume=args.resume,
+            run_m0=not args.skip_m0,
+        )
+        manifest["models"][model_key] = res
+        (out_dir / "ablation_manifest.json").write_text(
+            json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
+        )
+        print("CHECKPOINT_SYNC_FILE:ablation_manifest.json", flush=True)
+
+    print("[worker] Phase 3 ablation complete.", flush=True)
+    return 0
+
+
+def _cmd_ablation(args: argparse.Namespace) -> int:
+    repo_root = Path(__file__).resolve().parent.parent
+    local_out = repo_root / "runs" / f"ablation_{args.split}"
+    local_out.mkdir(parents=True, exist_ok=True)
+    session = args.session
+    model_keys = _parse_model_list(args.models)
+
+    def _stop_session() -> None:
+        print(f"[ablation] Stopping Colab session '{session}'...", flush=True)
+        subprocess.run([COLAB_BIN, "--auth=oauth2", "stop", "-s", session], check=False)
+
+    def _handle_sig(signum: int, _frame: Any) -> None:
+        _stop_session()
+        sys.exit(128 + signum)
+
+    signal.signal(signal.SIGINT, _handle_sig)
+    signal.signal(signal.SIGTERM, _handle_sig)
+
+    with tempfile.TemporaryDirectory(prefix="paracelsus_ablation_") as tmp:
+        tmp_path = Path(tmp)
+        cases_jsonl = tmp_path / "ablation_cases.jsonl"
+        n_cases = _export_split_cases_jsonl(repo_root, cases_jsonl, args.split)
+        print(f"[ablation] Exported {n_cases} {args.split} cases for {model_keys}.", flush=True)
+
+        bundle_path = tmp_path / "paracelsus_ablation_bundle.tar.gz"
+        with tarfile.open(bundle_path, "w:gz") as tar:
+            tar.add(repo_root / "paracelsus_harness", arcname="paracelsus_harness")
+            tar.add(repo_root / "specs", arcname="specs")
+            tar.add(repo_root / "runners" / "colab_l4.py", arcname="runners/colab_l4.py")
+            tar.add(cases_jsonl, arcname="ablation_cases.jsonl")
+
+        if not args.reuse_session:
+            print(f"[ablation] Provisioning Colab {args.gpu} session '{session}'...", flush=True)
+            subprocess.run(
+                [COLAB_BIN, "--auth=oauth2", "new", "-s", session, "--gpu", args.gpu],
+                check=True,
+            )
+        try:
+            subprocess.run(
+                [
+                    COLAB_BIN,
+                    "--auth=oauth2",
+                    "upload",
+                    "-s",
+                    session,
+                    str(bundle_path),
+                    "/content/paracelsus_ablation_bundle.tar.gz",
+                ],
+                check=True,
+            )
+
+            # If resuming, push any existing local JSONLs back to /content/runs/ablation/
+            if args.resume:
+                for existing in local_out.glob("ablation_*.jsonl"):
+                    subprocess.run(
+                        [
+                            COLAB_BIN,
+                            "--auth=oauth2",
+                            "upload",
+                            "-s",
+                            session,
+                            str(existing),
+                            f"/content/runs/ablation/{existing.name}",
+                        ],
+                        check=False,
+                    )
+
+            remote_cmd = (
+                "set -euo pipefail; "
+                "mkdir -p /content/paracelsus_work /content/runs/ablation && "
+                "tar -xzf /content/paracelsus_ablation_bundle.tar.gz "
+                "-C /content/paracelsus_work && "
+                "pip -q install --upgrade pydantic httpx typer huggingface_hub hf_transfer && "
+                f"python3 -u /content/paracelsus_work/runners/colab_l4.py worker-ablation "
+                f"--split {args.split} --models {args.models}"
+                + (" --resume" if args.resume else "")
+                + (" --skip-m0" if args.skip_m0 else "")
+            )
+            ssh_proc = subprocess.Popen(
+                [
+                    COLAB_BIN,
+                    "--auth=oauth2",
+                    "ssh",
+                    "-s",
+                    session,
+                    "-i",
+                    COLAB_SSH_KEY,
+                    "--",
+                    "bash",
+                    "-lc",
+                    remote_cmd,
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+            )
+            assert ssh_proc.stdout is not None
+            for line in ssh_proc.stdout:
+                print(line, end="", flush=True)
+                stripped = line.strip()
+                if stripped.startswith("CHECKPOINT_SYNC_FILE:"):
+                    ckpt_name = stripped.split(":", 1)[1].strip()
+                    subprocess.run(
+                        [
+                            COLAB_BIN,
+                            "--auth=oauth2",
+                            "download",
+                            "-s",
+                            session,
+                            f"/content/runs/ablation/{ckpt_name}",
+                            str(local_out / ckpt_name),
+                        ],
+                        check=False,
+                    )
+            rc = ssh_proc.wait()
+            if rc != 0:
+                raise subprocess.CalledProcessError(rc, "colab ssh worker-ablation")
+
+            for fname in ["ablation_manifest.json"] + [
+                f"ablation_{k.lower().replace('-', '_')}_{sfx}.jsonl"
+                for k in model_keys
+                for sfx in ("m123", "m0")
+            ]:
+                subprocess.run(
+                    [
+                        COLAB_BIN,
+                        "--auth=oauth2",
+                        "download",
+                        "-s",
+                        session,
+                        f"/content/runs/ablation/{fname}",
+                        str(local_out / fname),
+                    ],
+                    check=False,
+                )
+        finally:
+            _stop_session()
+
+    # Aggregate offline metrics + Markdown table locally
+    sys.path.insert(0, str(repo_root))
+    from paracelsus_harness.eval.dataset import load_dev_cases, load_holdout_cases
+    from paracelsus_harness.eval.report import (
+        format_ablation_markdown,
+        summarize_m0_jsonl,
+        summarize_m123_jsonl,
+    )
+
+    loaded_cases = (
+        load_holdout_cases(
+            test_csv=repo_root / "data" / "medcalc_bench_verified" / "test_data.csv",
+            manifest_path=repo_root / "specs" / "dataset_manifest.json",
+            include_note=False,
+        )
+        if args.split == "holdout"
+        else load_dev_cases(
+            train_csv=repo_root / "data" / "medcalc_bench_verified" / "train_data.csv",
+            manifest_path=repo_root / "specs" / "dataset_manifest.json",
+            include_note=False,
+        )
+    )
+    cases_by_id = {str(c.row_number): c for c in loaded_cases}
+    manifest_data = (
+        json.loads((local_out / "ablation_manifest.json").read_text(encoding="utf-8"))
+        if (local_out / "ablation_manifest.json").exists()
+        else {}
+    )
+
+    all_metrics = []
+    for k in model_keys:
+        slug = k.lower().replace("-", "_")
+        meta = manifest_data.get("models", {}).get(k, {})
+        m0_file = local_out / f"ablation_{slug}_m0.jsonl"
+        m123_file = local_out / f"ablation_{slug}_m123.jsonl"
+        if m0_file.exists():
+            all_metrics.append(
+                summarize_m0_jsonl(
+                    jsonl_path=m0_file,
+                    cases_by_id=cases_by_id,
+                    model_id=PINNED_MODELS[k].repo_id,
+                    llama_server_version=meta.get("llama_server_version"),
+                    gguf_sha256=meta.get("gguf_sha256"),
+                )
+            )
+        if m123_file.exists():
+            m123 = summarize_m123_jsonl(jsonl_path=m123_file, cases_by_id=cases_by_id)
+            all_metrics.extend([m123["M1"], m123["M2"], m123["M3"]])
+
+    if all_metrics:
+        md_table = format_ablation_markdown(all_metrics)
+        (local_out / "ablation_table.md").write_text(md_table + "\n", encoding="utf-8")
+        (local_out / "ablation_metrics.json").write_text(
+            json.dumps([m.model_dump() for m in all_metrics], indent=2) + "\n",
+            encoding="utf-8",
+        )
+        print("\n" + md_table + "\n", flush=True)
+
+    subprocess.run([COLAB_BIN, "--auth=oauth2", "sessions"], check=False)
+    return 0
+
+
 def _cmd_dry_run(_args: argparse.Namespace) -> int:
     summary = {
         "runner": "runners/colab_l4.py",
@@ -805,6 +1226,23 @@ def main() -> int:
     p_work.add_argument("--a4b-cases", type=int, default=12)
     p_work.add_argument("--resume", action="store_true")
 
+    p_abl = sub.add_parser(
+        "ablation", help="Run Phase 3 resumable M0..M3 ablation across 4 pinned models on Colab."
+    )
+    p_abl.add_argument("--session", default="paracelsus-ablation", help="Colab session name.")
+    p_abl.add_argument("--gpu", default="L4", help="Colab GPU accelerator (L4, A100, T4).")
+    p_abl.add_argument("--split", choices=["dev", "holdout"], default="holdout")
+    p_abl.add_argument("--models", default="all", help="Comma-separated model keys or 'all'.")
+    p_abl.add_argument("--resume", action="store_true")
+    p_abl.add_argument("--reuse-session", action="store_true")
+    p_abl.add_argument("--skip-m0", action="store_true", help="Skip raw zero-shot M0 pass.")
+
+    p_wabl = sub.add_parser("worker-ablation", help="Internal Phase 3 remote worker.")
+    p_wabl.add_argument("--split", choices=["dev", "holdout"], default="holdout")
+    p_wabl.add_argument("--models", default="all")
+    p_wabl.add_argument("--resume", action="store_true")
+    p_wabl.add_argument("--skip-m0", action="store_true")
+
     args = parser.parse_args()
     if args.cmd == "dry-run":
         return _cmd_dry_run(args)
@@ -812,6 +1250,10 @@ def main() -> int:
         return _cmd_orchestrate(args)
     if args.cmd == "worker":
         return _cmd_worker(args)
+    if args.cmd == "ablation":
+        return _cmd_ablation(args)
+    if args.cmd == "worker-ablation":
+        return _cmd_worker_ablation(args)
     return 2
 
 

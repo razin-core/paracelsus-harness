@@ -1,0 +1,139 @@
+"""Offline tests for M0/M1/M2/M3 ablation report aggregation and Markdown formatting."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from paracelsus_harness.adapters.replay import ReplayAdapter
+from paracelsus_harness.engine import ParacelsusEngine, append_trace_jsonl
+from paracelsus_harness.eval.dataset import BenchmarkCase
+from paracelsus_harness.eval.report import (
+    format_ablation_markdown,
+    summarize_m0_jsonl,
+    summarize_m123_jsonl,
+)
+
+
+def _bmi_eval_payload(
+    weight_val: float,
+    weight_unit: str,
+    weight_quote: str,
+    height_val: float,
+    height_unit: str,
+    height_quote: str,
+    z_answer: float | None,
+) -> str:
+    return json.dumps(
+        {
+            "extraction_notes": "Admission vitals.",
+            "parameters": {
+                "weight": {
+                    "status": "present",
+                    "raw_quote": weight_quote,
+                    "value": weight_val,
+                    "unit": weight_unit,
+                },
+                "height": {
+                    "status": "present",
+                    "raw_quote": height_quote,
+                    "value": height_val,
+                    "unit": height_unit,
+                },
+            },
+            "z_model_calculated_answer": z_answer,
+        }
+    )
+
+
+def test_summarize_m123_and_m0_and_markdown(tmp_path: Path) -> None:
+    note = "Patient weighs 80 kg and height is 1.80 m."
+    case1 = BenchmarkCase(
+        row_number=1,
+        medcalc_id=6,
+        calculator_id="bmi",
+        calculator_name="Body Mass Index (BMI)",
+        note_id="n1",
+        question="Compute BMI.",
+        patient_note=note,
+        ground_truth=24.69136,
+        lower_limit=23.45679,
+        upper_limit=25.92593,
+        relevant_entities={},
+        note_sha256="abc",
+    )
+    case2 = BenchmarkCase(
+        row_number=2,
+        medcalc_id=6,
+        calculator_id="bmi",
+        calculator_name="Body Mass Index (BMI)",
+        note_id="n2",
+        question="Compute BMI.",
+        patient_note=note,
+        ground_truth=24.69136,
+        lower_limit=23.45679,
+        upper_limit=25.92593,
+        relevant_entities={},
+        note_sha256="def",
+    )
+
+    # Case 1: Turn 0 fails unit_not_in_quote, Turn 1 recovers -> M1 wrong, M2 ABSTAIN, M3 EXACT
+    # Case 2: Turn 0 passes immediately -> M1 wrong (12.0), M2 EXACT, M3 EXACT
+    adapter = ReplayAdapter(
+        responses=[
+            _bmi_eval_payload(80.0, "kg", "80 kg", 1.80, "cm", "1.80 m", 99.0),
+            _bmi_eval_payload(80.0, "kg", "80 kg", 1.80, "m", "1.80 m", 99.0),
+            _bmi_eval_payload(80.0, "kg", "80 kg", 1.80, "m", "1.80 m", 12.0),
+        ]
+    )
+    engine = ParacelsusEngine(adapter, model_id="medgemma-2-E4B", max_repair_turns=2)
+
+    m123_path = tmp_path / "m123.jsonl"
+    for c in (case1, case2):
+        out = engine.run_case(
+            case_id=str(c.row_number),
+            calculator_id=c.calculator_id,
+            patient_note=c.patient_note or "",
+            question=c.question,
+            mode="eval",
+        )
+        append_trace_jsonl(out, m123_path)
+
+    cases_by_id = {"1": case1, "2": case2}
+    res = summarize_m123_jsonl(jsonl_path=m123_path, cases_by_id=cases_by_id)
+
+    assert res["M1"].n_total == 2
+    assert res["M1"].n_correct == 0
+    assert res["M1"].n_false_answers == 2
+
+    assert res["M2"].n_answered == 1
+    assert res["M2"].n_correct == 1
+    assert res["M2"].n_abstain == 1
+
+    assert res["M3"].n_answered == 2
+    assert res["M3"].n_correct == 2
+    assert res["M3"].false_answer_rate == 0.0
+    assert res["M3"].repair_recovered_correct == 1
+    assert res["M3"].repair_regression_count == 0
+    assert res["M3"].repair_net_effect == 1
+
+    m0_path = tmp_path / "m0.jsonl"
+    m0_path.write_text(
+        json.dumps({"case_id": "1", "parsed_answer": 24.7, "total_latency_ms": 100.0})
+        + "\n"
+        + json.dumps({"case_id": "2", "parsed_answer": None, "total_latency_ms": 120.0})
+        + "\n",
+        encoding="utf-8",
+    )
+    m0 = summarize_m0_jsonl(
+        jsonl_path=m0_path,
+        cases_by_id=cases_by_id,
+        model_id="medgemma-2-E4B",
+    )
+    assert m0.n_correct == 1
+    assert m0.m0_unparsed_pct == 50.0
+
+    md = format_ablation_markdown([m0, res["M1"], res["M2"], res["M3"]])
+    assert "| `medgemma-2-E4B` | **M3** |" in md
+    assert "+1 (1/-0)" in md
+    assert "unparsed 50.0%" in md
