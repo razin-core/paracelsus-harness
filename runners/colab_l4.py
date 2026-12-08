@@ -127,24 +127,50 @@ def _install_llama_server(bin_dir: Path) -> Path:
     actual_server = found[0]
     actual_dir = actual_server.parent
 
-    # Check if libcudart.so.12 is resolvable; fetch cudart bundle if missing
+    # Check shared libs on BOTH llama-server and dlopen'd libggml-cuda.so
     env = os.environ.copy()
     env["LD_LIBRARY_PATH"] = f"{actual_dir}:{env.get('LD_LIBRARY_PATH', '')}"
-    ldd_out = subprocess.run(
-        ["ldd", str(actual_server)], capture_output=True, text=True, env=env, check=False
-    ).stdout
-    if "not found" in ldd_out:
+    targets = [actual_server]
+    cuda_so = actual_dir / "libggml-cuda.so"
+    if cuda_so.exists():
+        targets.append(cuda_so)
+    ldd_combined = ""
+    for t in targets:
+        ldd_combined += subprocess.run(
+            ["ldd", str(t)], capture_output=True, text=True, env=env, check=False
+        ).stdout
+    if "not found" in ldd_combined:
         print(
-            f"[worker] Missing shared libs detected; downloading {LLAMA_CPP_CUDART_ASSET}...",
+            f"[worker] Missing CUDA shared libs detected; downloading {LLAMA_CPP_CUDART_ASSET}...",
             flush=True,
         )
         cudart_tar = bin_dir / LLAMA_CPP_CUDART_ASSET
+        cudart_tmp = bin_dir / "_cudart_extract"
+        cudart_tmp.mkdir(parents=True, exist_ok=True)
         subprocess.run(
             ["curl", "-fsSL", f"{base_url}/{LLAMA_CPP_CUDART_ASSET}", "-o", str(cudart_tar)],
             check=True,
         )
-        subprocess.run(["tar", "-xzf", str(cudart_tar), "-C", str(actual_dir)], check=True)
+        subprocess.run(["tar", "-xzf", str(cudart_tar), "-C", str(cudart_tmp)], check=True)
         cudart_tar.unlink(missing_ok=True)
+        for lib_file in cudart_tmp.rglob("*.so*"):
+            dest = actual_dir / lib_file.name
+            if not dest.exists():
+                shutil.move(str(lib_file), str(dest))
+        shutil.rmtree(cudart_tmp, ignore_errors=True)
+
+    # Verify CUDA backend is visible to llama-server before loading any model
+    dev_proc = subprocess.run(
+        [str(actual_server), "--list-devices"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    dev_out = (dev_proc.stdout + "\n" + dev_proc.stderr).strip()
+    print(f"[worker] llama-server --list-devices:\n{dev_out}", flush=True)
+    if "CUDA" not in dev_out:
+        raise RuntimeError(f"CUDA backend not available in llama-server!\n{dev_out}")
 
     return actual_server
 
@@ -286,6 +312,9 @@ def _run_model_smoke_gate2(
 
     try:
         vram_loaded = _query_nvidia_smi_vram_mb()
+        print(f"[worker][{artifact.key}] VRAM after load: {vram_loaded}", flush=True)
+        if vram_loaded.get("memory_used_mb", 0) < 1500:
+            raise RuntimeError(f"GPU offload failed (VRAM too low): {vram_loaded}")
         base_url = "http://127.0.0.1:18080"
 
         # Pick 2 consecutive cases of the same calculator for KV-cache & maxLength A/B probe
@@ -741,7 +770,7 @@ def _cmd_orchestrate(args: argparse.Namespace) -> int:
             rc = ssh_proc.wait()
             if rc != 0:
                 raise subprocess.CalledProcessError(rc, "colab ssh worker")
-
+        finally:
             print("[orchestrate] Downloading traces and smoke_manifest.json...", flush=True)
             for fname in (
                 "smoke_manifest.json",
@@ -760,7 +789,6 @@ def _cmd_orchestrate(args: argparse.Namespace) -> int:
                     ],
                     check=False,
                 )
-        finally:
             _stop_session()
 
     print("[orchestrate] Verifying active Colab sessions:", flush=True)
@@ -794,15 +822,17 @@ def _run_model_ablation(
     from paracelsus_harness.eval.grader import parse_m0_answer
     from paracelsus_harness.prompts import build_m0_prompt
 
-    models_dir = Path("/content/models")
-    gguf_path = _download_gguf(artifact, models_dir)
-    gguf_sha256 = _sha256_file(gguf_path)
+    models_dir = Path("/content/hf_cache")
+    gguf_path, gguf_sha256 = _download_gguf(artifact, models_dir)
 
     port = 18080
     proc, server_version, log_path = _start_llama_server(
         server_bin, gguf_path, port=port, ctx_size=ctx_size
     )
     vram_loaded = _query_nvidia_smi_vram_mb()
+    print(f"[worker][{artifact.key}] VRAM after load: {vram_loaded}", flush=True)
+    if vram_loaded.get("memory_used_mb", 0) < 1500:
+        raise RuntimeError(f"GPU offload failed (VRAM too low): {vram_loaded}")
     slug = artifact.key.lower().replace("-", "_")
     m123_path = out_dir / f"ablation_{slug}_m123.jsonl"
     m0_path = out_dir / f"ablation_{slug}_m0.jsonl"
