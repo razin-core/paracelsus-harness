@@ -13,7 +13,7 @@ Deterministic clinical parameter extraction and verification harness for evaluat
 1. **LLM Extraction Only:** The model extracts verbatim quotes (`raw_quote` / `raw_quotes`) and raw values/units via GBNF-constrained JSON Schema (`extraction_notes -> parameters -> [z_model_calculated_answer in eval mode]`). The model never performs final arithmetic or unit conversion.
 2. **Three Deterministic Gates:**
    - **Gate 1 (`grounding_guard`):** NFKC + whitespace-collapsed normalization with exact `norm_to_orig` character offsets back to the unnormalized `Patient Note`, numeric & unit-in-quote verification (`ft_in` compound height, `mg/dL_urea` token checks), temporal mode filtering, negation filter, per-field `allow_family_history`, and 4-state `CriterionStatus`.
-   - **Gate 2 (`unit_guard`):** Strict `(analyte_id, unit_from, unit_to)` conversion from `specs/units.json`, `parse_compound_height_to_cm`, and `BUN` vs `Urea` protection.
+   - **Gate 2 (`unit_guard`):** Strict `(analyte_id, unit_from, unit_to)` conversion from `paracelsus_harness/specs/units.json`, `parse_compound_height_to_cm`, and `BUN` vs `Urea` protection.
    - **Gate 3 (`physiology_guard`):** Two-tier bounds (`hard_impossible_bounds` vs `critical_clinical_flags`), age-group profiles (`adult` / `pediatric` / `all_ages`), `sbp > dbp` invariant, and `population_warning` / `population_mismatch_strict` for `age < 18`.
 3. **Targeted Repair (`K=2`) & Fail-Closed `ABSTAIN`:** Default `missing_criterion_policy="strict_clinical"` in `engine.py` and `paracelsus run`; explicit `--missing-policy benchmark_zero_fill` required in `paracelsus eval`.
 

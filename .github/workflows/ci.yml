@@ -40,3 +40,17 @@ jobs:
 
       - name: CLI smoke (doctor)
         run: uv run paracelsus doctor
+
+      - name: Wheel build & isolated install smoke
+        run: |
+          rm -rf dist /tmp/wheel_smoke
+          uv build --wheel
+          uv venv /tmp/wheel_smoke
+          uv pip install --python /tmp/wheel_smoke/bin/python dist/*.whl
+          (cd /tmp && /tmp/wheel_smoke/bin/paracelsus doctor | /tmp/wheel_smoke/bin/python -c "
+          import json, sys
+          data = json.load(sys.stdin)
+          specs = data.get('specs_present', {})
+          assert specs and all(specs.values()), f'Missing packaged specs: {specs}'
+          print('Wheel smoke OK:', specs)
+          ")

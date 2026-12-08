@@ -3,18 +3,15 @@
 from __future__ import annotations
 
 import functools
-import json
 import re
 import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from paracelsus_harness.calculators.registry import CalculatorSpec
 from paracelsus_harness.models import GateStatus, GuardResult, GuardViolation
-
-_SPECS_PATH = Path(__file__).resolve().parents[2] / "specs" / "units.json"
+from paracelsus_harness.specs import load_spec_json
 
 _QUOTE_APOSTROPHE_TRANS = str.maketrans(
     {
@@ -68,9 +65,8 @@ class UnitConversion:
 
 @functools.lru_cache(maxsize=1)
 def load_units_spec() -> dict[str, Any]:
-    """Load and cache declarative unit conversions from specs/units.json."""
-    with _SPECS_PATH.open("r", encoding="utf-8") as handle:
-        data: dict[str, Any] = json.load(handle)
+    """Load and cache declarative unit conversions from paracelsus_harness/specs/units.json."""
+    data: dict[str, Any] = load_spec_json("units.json")
     return data
 
 

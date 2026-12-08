@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import functools
-import json
-from pathlib import Path
 from typing import Any
 
 from paracelsus_harness.calculators.registry import CalculatorSpec
@@ -16,15 +14,13 @@ from paracelsus_harness.models import (
     GuardViolation,
     MissingCriterionPolicy,
 )
-
-_BOUNDS_PATH = Path(__file__).resolve().parents[2] / "specs" / "physiology_bounds.json"
+from paracelsus_harness.specs import load_spec_json
 
 
 @functools.lru_cache(maxsize=1)
 def load_physiology_bounds() -> dict[str, Any]:
-    """Load and cache physiological bounds from specs/physiology_bounds.json."""
-    with _BOUNDS_PATH.open("r", encoding="utf-8") as handle:
-        data: dict[str, Any] = json.load(handle)
+    """Load and cache physiological bounds from paracelsus_harness/specs/physiology_bounds.json."""
+    data: dict[str, Any] = load_spec_json("physiology_bounds.json")
     return data
 
 

@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -11,10 +9,9 @@ import pytest
 from paracelsus_harness.calculators.dispatch import compute_calculator
 from paracelsus_harness.calculators.registry import get_calculator_spec
 from paracelsus_harness.guards.pipeline import run_all_guards
+from paracelsus_harness.specs import load_spec_json
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
-CONFORMANCE_PATH = REPO_ROOT / "specs" / "conformance_tests.json"
-VECTORS: list[dict[str, Any]] = json.loads(CONFORMANCE_PATH.read_text(encoding="utf-8"))
+VECTORS: list[dict[str, Any]] = load_spec_json("conformance_tests.json")
 
 
 def test_conformance_suite_has_minimum_60_vectors() -> None:

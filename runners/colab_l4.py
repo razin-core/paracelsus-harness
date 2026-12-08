@@ -621,16 +621,17 @@ def _export_split_cases_jsonl(repo_root: Path, dest: Path, split: str) -> int:
     sys.path.insert(0, str(repo_root))
     from paracelsus_harness.eval.dataset import load_dev_cases, load_holdout_cases
 
+    manifest_path = repo_root / "paracelsus_harness" / "specs" / "dataset_manifest.json"
     if split == "holdout":
         cases = load_holdout_cases(
             test_csv=repo_root / "data" / "medcalc_bench_verified" / "test_data.csv",
-            manifest_path=repo_root / "specs" / "dataset_manifest.json",
+            manifest_path=manifest_path,
             include_note=True,
         )
     else:
         cases = load_dev_cases(
             train_csv=repo_root / "data" / "medcalc_bench_verified" / "train_data.csv",
-            manifest_path=repo_root / "specs" / "dataset_manifest.json",
+            manifest_path=manifest_path,
             include_note=True,
         )
     with dest.open("w", encoding="utf-8") as f:
@@ -688,7 +689,6 @@ def _cmd_orchestrate(args: argparse.Namespace) -> int:
         bundle_path = tmp_path / "paracelsus_bundle.tar.gz"
         with tarfile.open(bundle_path, "w:gz") as tar:
             tar.add(repo_root / "paracelsus_harness", arcname="paracelsus_harness")
-            tar.add(repo_root / "specs", arcname="specs")
             tar.add(repo_root / "runners" / "colab_l4.py", arcname="runners/colab_l4.py")
             tar.add(dev_jsonl, arcname="dev_cases.jsonl")
 
@@ -1040,7 +1040,6 @@ def _cmd_ablation(args: argparse.Namespace) -> int:
         bundle_path = tmp_path / "paracelsus_ablation_bundle.tar.gz"
         with tarfile.open(bundle_path, "w:gz") as tar:
             tar.add(repo_root / "paracelsus_harness", arcname="paracelsus_harness")
-            tar.add(repo_root / "specs", arcname="specs")
             tar.add(repo_root / "runners" / "colab_l4.py", arcname="runners/colab_l4.py")
             tar.add(cases_jsonl, arcname="ablation_cases.jsonl")
 
@@ -1163,16 +1162,17 @@ def _cmd_ablation(args: argparse.Namespace) -> int:
         summarize_m123_jsonl,
     )
 
+    manifest_path = repo_root / "paracelsus_harness" / "specs" / "dataset_manifest.json"
     loaded_cases = (
         load_holdout_cases(
             test_csv=repo_root / "data" / "medcalc_bench_verified" / "test_data.csv",
-            manifest_path=repo_root / "specs" / "dataset_manifest.json",
+            manifest_path=manifest_path,
             include_note=False,
         )
         if args.split == "holdout"
         else load_dev_cases(
             train_csv=repo_root / "data" / "medcalc_bench_verified" / "train_data.csv",
-            manifest_path=repo_root / "specs" / "dataset_manifest.json",
+            manifest_path=manifest_path,
             include_note=False,
         )
     )

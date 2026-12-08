@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import time
 from types import TracebackType
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse
 
 import httpx
@@ -12,7 +12,9 @@ import httpx
 from paracelsus_harness.adapters.base import AdapterResponse
 from paracelsus_harness.models import TurnMetrics
 
+BackendProfile = Literal["llama_server", "openai_strict"]
 _MAX_RESPONSE_BYTES = 2 * 1024 * 1024  # 2 MiB hard upper bound on response body
+_RETRYABLE_STATUS_CODES = frozenset({502, 503, 504})
 
 
 def _validate_base_url(base_url: str) -> str:
@@ -40,16 +42,28 @@ class OpenAICompatibleAdapter:
         api_key: str | None = None,
         timeout_sec: float = 120.0,
         cache_prompt: bool = True,
+        backend_profile: BackendProfile = "llama_server",
+        max_retries: int = 3,
+        retry_backoff_sec: float = 0.25,
         client: httpx.Client | None = None,
     ) -> None:
         if not model.strip():
             raise ValueError("model must be a non-empty string.")
         if timeout_sec <= 0:
             raise ValueError("timeout_sec must be strictly positive.")
+        if backend_profile not in {"llama_server", "openai_strict"}:
+            raise ValueError(f"Unsupported backend_profile: {backend_profile!r}")
+        if max_retries < 1:
+            raise ValueError("max_retries must be >= 1.")
+        if retry_backoff_sec < 0:
+            raise ValueError("retry_backoff_sec must be >= 0.")
 
         self.base_url = _validate_base_url(base_url)
         self.model = model
         self.cache_prompt = cache_prompt
+        self.backend_profile: BackendProfile = backend_profile
+        self.max_retries = max_retries
+        self.retry_backoff_sec = retry_backoff_sec
         self._owns_client = client is None
         headers: dict[str, str] = {"Content-Type": "application/json"}
         if api_key is not None and api_key.strip():
@@ -95,9 +109,10 @@ class OpenAICompatibleAdapter:
             "messages": messages,
             "temperature": temperature,
             "max_tokens": max_tokens,
-            "cache_prompt": self.cache_prompt,
-            "chat_template_kwargs": {"enable_thinking": False},
         }
+        if self.backend_profile == "llama_server":
+            payload["cache_prompt"] = self.cache_prompt
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
         if json_schema is not None:
             payload["response_format"] = {
                 "type": "json_schema",
@@ -109,9 +124,27 @@ class OpenAICompatibleAdapter:
             }
 
         endpoint = f"{self.base_url}/v1/chat/completions"
-        t0 = time.perf_counter()
-        response = self._client.post(endpoint, json=payload)
-        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        response: httpx.Response | None = None
+        elapsed_ms = 0.0
+        for attempt in range(self.max_retries):
+            t0 = time.perf_counter()
+            try:
+                response = self._client.post(endpoint, json=payload)
+                elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            except httpx.TransportError:
+                if attempt + 1 >= self.max_retries:
+                    raise
+                if self.retry_backoff_sec > 0:
+                    time.sleep(self.retry_backoff_sec * (2**attempt))
+                continue
+
+            if response.status_code in _RETRYABLE_STATUS_CODES and attempt + 1 < self.max_retries:
+                if self.retry_backoff_sec > 0:
+                    time.sleep(self.retry_backoff_sec * (2**attempt))
+                continue
+            break
+
+        assert response is not None
         response.raise_for_status()
 
         if len(response.content) > _MAX_RESPONSE_BYTES:

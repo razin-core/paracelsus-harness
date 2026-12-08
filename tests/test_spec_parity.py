@@ -14,8 +14,8 @@ from paracelsus_harness.eval.grader import grade_prediction
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TEST_CSV = REPO_ROOT / "data" / "medcalc_bench_verified" / "test_data.csv"
-MANIFEST_PATH = REPO_ROOT / "specs" / "dataset_manifest.json"
-UNITS_SPEC_PATH = REPO_ROOT / "specs" / "units.json"
+MANIFEST_PATH = REPO_ROOT / "paracelsus_harness" / "specs" / "dataset_manifest.json"
+UNITS_SPEC_PATH = REPO_ROOT / "paracelsus_harness" / "specs" / "units.json"
 
 
 def _normalize_unit_key(raw_unit: str) -> str:

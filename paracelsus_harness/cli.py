@@ -22,6 +22,7 @@ from paracelsus_harness.models import (
     MissingCriterionPolicy,
     TemporalMode,
 )
+from paracelsus_harness.specs import get_spec_resource
 
 app = typer.Typer(
     name="paracelsus",
@@ -29,7 +30,7 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 
-_DEFAULT_MANIFEST = Path("specs/dataset_manifest.json")
+_DEFAULT_MANIFEST = Path(__file__).resolve().parent / "specs" / "dataset_manifest.json"
 _DEFAULT_DATA_DIR = Path("data/medcalc_bench_verified")
 
 
@@ -342,9 +343,8 @@ def doctor_cmd(
         except httpx.HTTPError as exc:
             endpoint_status = f"unreachable ({type(exc).__name__})"
 
-    specs_dir = Path(__file__).resolve().parent.parent / "specs"
     required_specs = ["units.json", "physiology_bounds.json", "conformance_tests.json"]
-    specs_present = {name: (specs_dir / name).exists() for name in required_specs}
+    specs_present = {name: get_spec_resource(name).is_file() for name in required_specs}
 
     report = {
         "paracelsus_version": __version__,

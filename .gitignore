@@ -10,3 +10,5 @@ build/
 data/
 runs/
 .env
+.agents/
+.specify/

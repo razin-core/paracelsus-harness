@@ -505,3 +505,89 @@ def test_repair_feedback_hint_for_absent_without_quote() -> None:
         "If the criterion is not explicitly negated in the Patient Note, "
         "set status='not_mentioned', value=null, and raw_quote=null / raw_quotes=[]."
     ) in feedback
+
+
+def test_openai_compatible_adapter_openai_strict_profile_omits_llama_extensions() -> None:
+    captured_payload: dict[str, object] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal captured_payload
+        captured_payload = json.loads(request.content.decode("utf-8"))
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": '{"ok": true}'}}],
+                "usage": {"prompt_tokens": 120, "completion_tokens": 25},
+            },
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    adapter = OpenAICompatibleAdapter(
+        "https://api.example.com",
+        "gpt-4o-mini",
+        backend_profile="openai_strict",
+        client=client,
+    )
+    resp = adapter.complete(
+        [{"role": "user", "content": "hi"}],
+        json_schema={"type": "object"},
+        schema_name="bmi",
+    )
+    assert resp.raw_text == '{"ok": true}'
+    assert "cache_prompt" not in captured_payload
+    assert "chat_template_kwargs" not in captured_payload
+    assert captured_payload["model"] == "gpt-4o-mini"
+    assert captured_payload["temperature"] == 0.0
+    assert "response_format" in captured_payload
+
+
+def test_openai_compatible_adapter_retries_transient_503_and_succeeds() -> None:
+    attempts = 0
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts < 3:
+            return httpx.Response(503, text="Service Unavailable")
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": '{"recovered": true}'}}]},
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    adapter = OpenAICompatibleAdapter(
+        "http://127.0.0.1:8080",
+        "medgemma-2-E4B",
+        max_retries=3,
+        retry_backoff_sec=0.0,
+        client=client,
+    )
+    resp = adapter.complete([{"role": "user", "content": "hi"}])
+    assert attempts == 3
+    assert resp.raw_text == '{"recovered": true}'
+
+
+def test_openai_compatible_adapter_retries_transport_error() -> None:
+    attempts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise httpx.ConnectError("transient network drop", request=request)
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"content": '{"ok": 1}'}}]},
+        )
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    adapter = OpenAICompatibleAdapter(
+        "http://127.0.0.1:8080",
+        "medgemma-2-E4B",
+        max_retries=3,
+        retry_backoff_sec=0.0,
+        client=client,
+    )
+    resp = adapter.complete([{"role": "user", "content": "hi"}])
+    assert attempts == 2
+    assert resp.raw_text == '{"ok": 1}'

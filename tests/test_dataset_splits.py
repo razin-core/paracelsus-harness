@@ -14,12 +14,12 @@ from paracelsus_harness.eval.dataset import (
 )
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-MANIFEST_PATH = REPO_ROOT / "specs" / "dataset_manifest.json"
+MANIFEST_PATH = REPO_ROOT / "paracelsus_harness" / "specs" / "dataset_manifest.json"
 DATA_DIR = REPO_ROOT / "data" / "medcalc_bench_verified"
 
 
 def test_manifest_counts_and_sha() -> None:
-    assert MANIFEST_PATH.exists(), "specs/dataset_manifest.json must be frozen"
+    assert MANIFEST_PATH.exists(), "paracelsus_harness/specs/dataset_manifest.json must be frozen"
     manifest = json.loads(MANIFEST_PATH.read_text(encoding="utf-8"))
     assert manifest["dataset_sha"] == MEDCALC_DATASET_SHA
     assert manifest["dev"]["count"] == 36
