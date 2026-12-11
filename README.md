@@ -4,6 +4,9 @@
 
 # Paracelsus (`paracelsus-harness`)
 
+[![CI](https://github.com/razin-core/paracelsus-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/razin-core/paracelsus-harness/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
+
 > **NON-DIAGNOSTIC / RESEARCH-ONLY (`HAI-DEF`):** This software is intended solely for research evaluation of clinical language models and deterministic verification of structured parameter extraction. It is **not** a medical device and must **not** be used for diagnosis, therapy selection, or clinical decision-making. All outputs may be interpreted **only by a qualified, trained clinician-operator** of the harness (human-in-the-loop).
 
 Deterministic clinical parameter extraction and verification harness for evaluating open-weight medical LLMs (`Gemma 4` vs `MedGemma 2`) on the Tier-1 slice of `nsk7153/MedCalc-Bench-Verified` (12 calculators, 240 prompt-blind holdout cases).
@@ -32,7 +35,20 @@ uv run pytest -q
 uv run paracelsus doctor
 ```
 
+### Optional In-Process Backend (`LiteRT-LM`)
+
+For local in-process execution of `.litertlm` models (`MedGemma 2 E4B`, `Gemma 4 E4B`) without a separate HTTP server, install the optional `litert` extra (`litert-lm>=0.20.0`, core dependencies unchanged):
+
+```bash
+uv sync --extra litert
+uv run paracelsus run --backend litert --litert-device gpu --model path/to/medgemma-2-e4b-it.litertlm -c bmi --note "Weight 80 kg, height 180 cm."
+```
+
+> **Note:** `26B-A4B MoE` models remain on `llama-server` (`--backend openai`, default). Check availability with `uv run paracelsus doctor` (`litert_lm_available`).
+
 ## Ablation Results (`M0..M3`, Prompt-Blind Holdout `N = 240`)
+
+See [docs/EVALUATION_PROTOCOL.md](docs/EVALUATION_PROTOCOL.md) for the full evaluation protocol (`spec_parity` vs. `prompt-blind holdout`, `M2` safety-first vs. `M3` coverage-oriented profiles, and known limitations).
 
 Evaluated on the frozen prompt-blind Tier-1 holdout slice (`12` calculators × `20` cases = `240`) of `nsk7153/MedCalc-Bench-Verified` (`58fc3de5`) on a single **NVIDIA L4 (24 GB)** running `llama-server b13043` (`-c 8192 -fa on -ctk q8_0 -ctv q8_0 --parallel 1 --reasoning-budget 0`) across 4 pinned `unsloth/*-UD-Q4_K_XL` GGUF artifacts (see [docs/ablation_v0.1/ablation_manifest.json](docs/ablation_v0.1/ablation_manifest.json) for full `SHA-256` digests and VRAM telemetry).
 
@@ -61,6 +77,7 @@ Evaluated on the frozen prompt-blind Tier-1 holdout slice (`12` calculators × `
 | `gemma-4-26B-A4B-it` | **M3** | 240 | **82.9%** (77.6–87.2%) | 94.6% | 87.7% | **11.7%** (8.2–16.3%) | **+8** (23/-15) | 5379 | 16.89 GB |
 
 > **Table notes:**
+> - **Guard version provenance:** The `M1–M3` ablation table above was produced with `guard_version = 0.1.0` (`v0.1.0` / `v0.1.1`). Edge-case guard hardenings in `v0.1.2` (`guard_version = 0.1.1`) were validated offline on unit/conformance tests and saved `dev` traces; GPU holdout ablation was not re-run.
 > - **Repair Net `+X (R/-F)`:** `R` = cases recovered from `ABSTAIN → Correct` on Turn 1–2; `-F` = safety regressions (`ABSTAIN → False Answer`), not broken `M2` correct answers.
 > - **`M0` token budget (`max_tokens=1024`):** `0.0–1.7%` unparsed across all 4 models (`100%` coverage on both `26B-A4B` models), eliminating truncation bias from `v0.1.0`'s `512`-token cap.
 > - **Why `M1 < M0`:** `M0` allows free-text chain-of-thought before `Answer:`, whereas `M1` forces a single-token self-calculated number inside constrained JSON (`--reasoning-budget 0`) without Python execution — confirming that structured output *without* deterministic execution degrades clinical math.

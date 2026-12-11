@@ -4,7 +4,7 @@
 - Deterministic 3-gate verification harness (`Grounding -> Analyte-Scoped Units -> Two-Tier Physiology`) with `Targeted Repair (K=2)` and fail-closed `ABSTAIN`.
 - 12 versioned Tier-1 calculators (`MedCalc-Bench-Verified`, 240/240 `spec_parity`).
 - Language-agnostic declarative specs (`paracelsus_harness/specs/units.json`, `paracelsus_harness/specs/physiology_bounds.json`, `paracelsus_harness/specs/conformance_tests.json`).
-- Offline `ReplayAdapter` + OpenAI-compatible `llama-server` adapter (`enable_thinking=False`, `cache_prompt=True`).
+- Offline `ReplayAdapter` + OpenAI-compatible `llama-server` adapter (`enable_thinking=False`, `cache_prompt=True`) + optional in-process `LiteRTAdapter` (`--extra litert`, bridge to `v0.2` in-process runtime, multimodality, and Android Edge Port).
 - Resumable Colab L4 `M0..M3` ablation across `unsloth/*-UD-Q4_K_XL` (`Gemma 4` vs `MedGemma 2`).
 
 ## v0.2 (Planned)
