@@ -6,7 +6,7 @@ import math
 from dataclasses import dataclass
 from typing import Literal
 
-from paracelsus_harness.models import EvalMetrics
+from paracelsus_harness.models import EvalMetrics, RepairTransitions
 
 WILSON_Z_95 = 1.959963984540054
 
@@ -57,6 +57,9 @@ class CaseEvalRecord:
     was_repair_candidate: bool = False
     repair_recovered_correct: bool = False
     repair_regressed: bool = False
+    calculator_id: str | None = None
+    m2_answered: bool | None = None
+    m2_is_correct: bool | None = None
 
 
 def compute_eval_metrics(
@@ -88,6 +91,55 @@ def compute_eval_metrics(
     )
     repair_regression_rate = (
         repair_regressions / max(1, repair_candidates) if repair_candidates else 0.0
+    )
+
+    abstain_to_correct = 0
+    abstain_to_false_answer = 0
+    correct_to_false_answer = 0
+    false_answer_to_correct = 0
+    abstain_to_abstain = 0
+    regressions_by_calc: dict[str, int] = {}
+
+    for r in records:
+        if not r.was_repair_candidate and r.m2_answered is None:
+            continue
+        if r.m2_answered is None:
+            m2_state = "abstain"
+        elif not r.m2_answered:
+            m2_state = "abstain"
+        elif r.m2_is_correct:
+            m2_state = "correct"
+        else:
+            m2_state = "false_answer"
+
+        if not r.answered:
+            m3_state = "abstain"
+        elif r.is_correct:
+            m3_state = "correct"
+        else:
+            m3_state = "false_answer"
+
+        if m2_state == "abstain" and m3_state == "correct":
+            abstain_to_correct += 1
+        elif m2_state == "abstain" and m3_state == "false_answer":
+            abstain_to_false_answer += 1
+            if r.calculator_id is not None:
+                regressions_by_calc[r.calculator_id] = (
+                    regressions_by_calc.get(r.calculator_id, 0) + 1
+                )
+        elif m2_state == "correct" and m3_state == "false_answer":
+            correct_to_false_answer += 1
+        elif m2_state == "false_answer" and m3_state == "correct":
+            false_answer_to_correct += 1
+        elif m2_state == "abstain" and m3_state == "abstain":
+            abstain_to_abstain += 1
+
+    repair_transitions = RepairTransitions(
+        abstain_to_correct=abstain_to_correct,
+        abstain_to_false_answer=abstain_to_false_answer,
+        correct_to_false_answer=correct_to_false_answer,
+        false_answer_to_correct=false_answer_to_correct,
+        abstain_to_abstain=abstain_to_abstain,
     )
 
     m0_unparsed_pct = (
@@ -124,6 +176,8 @@ def compute_eval_metrics(
         repair_net_effect=repair_net_effect,
         repair_recovery_rate=repair_recovery_rate,
         repair_regression_rate=repair_regression_rate,
+        repair_transitions=repair_transitions,
+        repair_regressions_by_calculator=dict(sorted(regressions_by_calc.items())),
         m0_unparsed_pct=m0_unparsed_pct,
         valid_json_pct=valid_json_pct,
         latency_p50_ms=percentile(latencies, 50.0),

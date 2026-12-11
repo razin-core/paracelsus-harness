@@ -217,6 +217,18 @@ class EngineOutput(BaseModel):
     turns: list[TurnTrace]
 
 
+class RepairTransitions(BaseModel):
+    """Outcome transition matrix between M2 (Turn 0 only) and M3 (after Targeted Repair)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    abstain_to_correct: int = 0
+    abstain_to_false_answer: int = 0
+    correct_to_false_answer: int = 0
+    false_answer_to_correct: int = 0
+    abstain_to_abstain: int = 0
+
+
 class EvalMetrics(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -241,6 +253,8 @@ class EvalMetrics(BaseModel):
     repair_net_effect: int = 0
     repair_recovery_rate: float = 0.0
     repair_regression_rate: float = 0.0
+    repair_transitions: RepairTransitions = Field(default_factory=RepairTransitions)
+    repair_regressions_by_calculator: dict[str, int] = Field(default_factory=dict)
     m0_unparsed_pct: float = 0.0
     valid_json_pct: float
     latency_p50_ms: float

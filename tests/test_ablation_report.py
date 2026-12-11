@@ -116,6 +116,9 @@ def test_summarize_m123_and_m0_and_markdown(tmp_path: Path) -> None:
     assert res["M3"].repair_recovered_correct == 1
     assert res["M3"].repair_regression_count == 0
     assert res["M3"].repair_net_effect == 1
+    assert res["M3"].repair_transitions.abstain_to_correct == 1
+    assert res["M3"].repair_transitions.abstain_to_false_answer == 0
+    assert res["M3"].repair_regressions_by_calculator == {}
 
     m0_path = tmp_path / "m0.jsonl"
     m0_path.write_text(

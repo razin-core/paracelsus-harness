@@ -135,6 +135,9 @@ def summarize_m123_jsonl(
                 was_repair_candidate=was_candidate,
                 repair_recovered_correct=recovered,
                 repair_regressed=regressed,
+                calculator_id=out.calculator_id,
+                m2_answered=m2_answered,
+                m2_is_correct=m2_correct,
             )
         )
 

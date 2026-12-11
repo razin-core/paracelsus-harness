@@ -92,5 +92,45 @@ def test_compute_eval_metrics_repair_net_effect_and_provenance() -> None:
     assert metrics.repair_recovered_correct == 1
     assert metrics.repair_regression_count == 1
     assert metrics.repair_net_effect == 0
+    assert metrics.repair_transitions.abstain_to_correct == 1
+    assert metrics.repair_transitions.abstain_to_false_answer == 1
+    assert metrics.repair_transitions.abstain_to_abstain == 0
     assert metrics.llama_server_version == "b5000"
     assert metrics.gguf_sha256 == "abc123"
+
+
+def test_repair_transitions_and_regressions_by_calculator() -> None:
+    records = [
+        CaseEvalRecord(
+            "r1", True, True, True, 100.0, 20.0, 40.0,
+            was_repair_candidate=True, repair_recovered_correct=True,
+            calculator_id="bmi", m2_answered=False, m2_is_correct=False,
+        ),
+        CaseEvalRecord(
+            "r2", True, False, True, 110.0, 20.0, 40.0,
+            was_repair_candidate=True, repair_regressed=True,
+            calculator_id="heart_score", m2_answered=False, m2_is_correct=False,
+        ),
+        CaseEvalRecord(
+            "r3", False, False, True, 120.0, 20.0, 40.0,
+            was_repair_candidate=True,
+            calculator_id="wells_pe", m2_answered=False, m2_is_correct=False,
+        ),
+        CaseEvalRecord(
+            "r4", True, False, True, 130.0, 20.0, 40.0,
+            was_repair_candidate=False,
+            calculator_id="cha2ds2_vasc", m2_answered=True, m2_is_correct=True,
+        ),
+        CaseEvalRecord(
+            "r5", True, True, True, 140.0, 20.0, 40.0,
+            was_repair_candidate=False,
+            calculator_id="curb_65", m2_answered=True, m2_is_correct=False,
+        ),
+    ]
+    metrics = compute_eval_metrics(model_id="m", ablation_mode="M3", records=records)
+    assert metrics.repair_transitions.abstain_to_correct == 1
+    assert metrics.repair_transitions.abstain_to_false_answer == 1
+    assert metrics.repair_transitions.abstain_to_abstain == 1
+    assert metrics.repair_transitions.correct_to_false_answer == 1
+    assert metrics.repair_transitions.false_answer_to_correct == 1
+    assert metrics.repair_regressions_by_calculator == {"heart_score": 1}
