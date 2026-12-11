@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Annotated, Literal, cast
 
@@ -11,6 +13,8 @@ import httpx
 import typer
 
 from paracelsus_harness import REGULATORY_DISCLAIMER, __version__
+from paracelsus_harness.adapters.base import ModelAdapter
+from paracelsus_harness.adapters.litert_lm import LiteRTAdapter, LiteRTBackendName
 from paracelsus_harness.adapters.openai_compat import OpenAICompatibleAdapter
 from paracelsus_harness.calculators.registry import list_calculator_slugs
 from paracelsus_harness.engine import ParacelsusEngine, append_trace_jsonl
@@ -45,6 +49,27 @@ def _detect_total_ram_gb() -> float | None:
     return None
 
 
+def _build_adapter(
+    *,
+    backend: str,
+    base_url: str,
+    model: str,
+    litert_device: str,
+) -> AbstractContextManager[ModelAdapter]:
+    if backend == "openai":
+        return OpenAICompatibleAdapter(base_url=base_url, model=model)
+    if backend == "litert":
+        if litert_device not in {"cpu", "gpu", "npu"}:
+            typer.echo(f"Error: invalid --litert-device: {litert_device!r}", err=True)
+            raise typer.Exit(code=2)
+        return LiteRTAdapter(
+            model_path=model,
+            backend=cast(LiteRTBackendName, litert_device),
+        )
+    typer.echo(f"Error: invalid --backend: {backend!r} (expected 'openai' or 'litert').", err=True)
+    raise typer.Exit(code=2)
+
+
 @app.command("run")
 def run_cmd(
     calculator: Annotated[
@@ -57,12 +82,25 @@ def run_cmd(
             "--note-file", exists=True, dir_okay=False, help="Path to Patient Note text file."
         ),
     ] = None,
+    backend: Annotated[
+        str,
+        typer.Option("--backend", help="Inference backend: openai (default) or litert."),
+    ] = "openai",
+    litert_device: Annotated[
+        str,
+        typer.Option("--litert-device", help="LiteRT-LM hardware device: cpu, gpu, or npu."),
+    ] = "gpu",
     base_url: Annotated[
         str,
         typer.Option("--base-url", help="OpenAI-compatible llama-server base URL."),
     ] = "http://127.0.0.1:8080",
     model: Annotated[
-        str, typer.Option("--model", "-m", help="Model identifier.")
+        str,
+        typer.Option(
+            "--model",
+            "-m",
+            help="Model identifier (or path to .litertlm file when --backend litert).",
+        ),
     ] = "unsloth/medgemma-2-E4B-it-GGUF",
     temporal_mode: Annotated[
         str,
@@ -104,7 +142,12 @@ def run_cmd(
 
     patient_note = note if note is not None else note_file.read_text(encoding="utf-8")  # type: ignore[union-attr]
 
-    with OpenAICompatibleAdapter(base_url=base_url, model=model) as adapter:
+    with _build_adapter(
+        backend=backend,
+        base_url=base_url,
+        model=model,
+        litert_device=litert_device,
+    ) as adapter:
         engine = ParacelsusEngine(
             adapter=adapter,
             model_id=model,
@@ -153,11 +196,24 @@ def eval_cmd(
         str,
         typer.Option("--ablation-mode", help="Ablation mode label for --report (M0|M1|M2|M3)."),
     ] = "M3",
+    backend: Annotated[
+        str,
+        typer.Option("--backend", help="Inference backend: openai (default) or litert."),
+    ] = "openai",
+    litert_device: Annotated[
+        str,
+        typer.Option("--litert-device", help="LiteRT-LM hardware device: cpu, gpu, or npu."),
+    ] = "gpu",
     base_url: Annotated[
         str, typer.Option("--base-url", help="OpenAI-compatible endpoint URL.")
     ] = "http://127.0.0.1:8080",
     model: Annotated[
-        str, typer.Option("--model", "-m", help="Model identifier.")
+        str,
+        typer.Option(
+            "--model",
+            "-m",
+            help="Model identifier (or path to .litertlm file when --backend litert).",
+        ),
     ] = "unsloth/medgemma-2-E4B-it-GGUF",
     data_dir: Annotated[
         Path, typer.Option("--data-dir", help="MedCalc CSV directory.")
@@ -207,7 +263,12 @@ def eval_cmd(
         typer.echo(f"Error: invalid --split {split!r}; expected 'dev' or 'holdout'.", err=True)
         raise typer.Exit(code=2)
 
-    with OpenAICompatibleAdapter(base_url=base_url, model=model) as adapter:
+    with _build_adapter(
+        backend=backend,
+        base_url=base_url,
+        model=model,
+        litert_device=litert_device,
+    ) as adapter:
         engine = ParacelsusEngine(
             adapter=adapter,
             model_id=model,
@@ -354,6 +415,7 @@ def doctor_cmd(
         "recommended_profile": profile,
         "ram_warning": ram_warning,
         "specs_present": specs_present,
+        "litert_lm_available": importlib.util.find_spec("litert_lm") is not None,
         "endpoint_status": endpoint_status,
     }
     typer.echo(json.dumps(report, indent=2))

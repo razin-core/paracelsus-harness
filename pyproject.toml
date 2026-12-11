@@ -18,6 +18,11 @@ dependencies = [
     "typer>=0.12,<1.0",
 ]
 
+[project.optional-dependencies]
+litert = [
+    "litert-lm>=0.20.0",
+]
+
 [project.scripts]
 paracelsus = "paracelsus_harness.cli:app"
 
@@ -45,4 +50,7 @@ warn_unused_configs = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-q -m 'not litert_live'"
+markers = [
+    "litert_live: marks live LiteRT-LM inference tests (excluded from default CI)",
+]

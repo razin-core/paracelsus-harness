@@ -1,0 +1,246 @@
+"""Mock and optional live tests for LiteRTAdapter (Block C)."""
+
+from __future__ import annotations
+
+import dataclasses
+import enum
+import importlib.util
+import json
+import os
+import types
+from typing import Any
+
+import pytest
+from typer.testing import CliRunner
+
+from paracelsus_harness.adapters.base import ModelAdapter
+from paracelsus_harness.adapters.litert_lm import LiteRTAdapter
+from paracelsus_harness.calculators.registry import list_calculator_slugs
+from paracelsus_harness.cli import app
+from paracelsus_harness.engine import ParacelsusEngine
+
+
+def _make_fake_litert_module() -> types.ModuleType:
+    mod = types.ModuleType("litert_lm")
+    mod.__version__ = "0.20.1"  # type: ignore[attr-defined]
+
+    class _ConstraintProvider(enum.IntEnum):
+        LL_GUIDANCE = 1
+
+    @dataclasses.dataclass
+    class _ThinkingConfig:
+        enable_thinking: bool = True
+        thinking_token_budget: int = -1
+
+    @dataclasses.dataclass
+    class _SamplerConfig:
+        temperature: float | None = None
+
+    @dataclasses.dataclass
+    class _ConstrainedDecodingConfig:
+        enable: bool = True
+        provider: Any = None
+
+    @dataclasses.dataclass
+    class _ResponseFormat:
+        schema: dict[str, Any] | str
+
+        @classmethod
+        def json(cls, schema: dict[str, Any] | str) -> _ResponseFormat:
+            return cls(schema=schema)
+
+    class _Backend:
+        class CPU:
+            pass
+
+        class GPU:
+            pass
+
+        class NPU:
+            pass
+
+    mod.LiteRtLmConstraintProviderType = _ConstraintProvider  # type: ignore[attr-defined]
+    mod.ThinkingConfig = _ThinkingConfig  # type: ignore[attr-defined]
+    mod.SamplerConfig = _SamplerConfig  # type: ignore[attr-defined]
+    mod.ConstrainedDecodingConfig = _ConstrainedDecodingConfig  # type: ignore[attr-defined]
+    mod.ResponseFormat = _ResponseFormat  # type: ignore[attr-defined]
+    mod.Backend = _Backend  # type: ignore[attr-defined]
+    return mod
+
+
+class _FakeBenchmarkInfo:
+    time_to_first_token_in_second = 0.05
+    last_prefill_token_count = 200
+    last_prefill_tokens_per_second = 4000.0
+    last_decode_token_count = 40
+    last_decode_tokens_per_second = 80.0
+
+
+class _FakeConversation:
+    def __init__(self, responses: list[str], create_kwargs: dict[str, Any]) -> None:
+        self._responses = responses
+        self.create_kwargs = create_kwargs
+        self.sent_messages: list[tuple[str, dict[str, Any]]] = []
+        self.closed = False
+
+    def send_message(self, message: str, **kwargs: Any) -> dict[str, Any]:
+        self.sent_messages.append((message, kwargs))
+        text = self._responses.pop(0)
+        return {"role": "assistant", "content": [{"type": "text", "text": text}]}
+
+    def get_benchmark_info(self) -> _FakeBenchmarkInfo:
+        return _FakeBenchmarkInfo()
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _FakeEngine:
+    def __init__(self, responses: list[str]) -> None:
+        self._responses = list(responses)
+        self.conversations: list[_FakeConversation] = []
+        self.closed = False
+
+    def create_conversation(self, **kwargs: Any) -> _FakeConversation:
+        conv = _FakeConversation(self._responses, kwargs)
+        self.conversations.append(conv)
+        return conv
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _bmi_json(height_val: float, height_unit: str) -> str:
+    return json.dumps(
+        {
+            "extraction_notes": "Admission vitals.",
+            "parameters": {
+                "weight": {
+                    "status": "present",
+                    "raw_quote": "80 kg",
+                    "value": 80.0,
+                    "unit": "kg",
+                },
+                "height": {
+                    "status": "present",
+                    "raw_quote": "1.80 m",
+                    "value": height_val,
+                    "unit": height_unit,
+                },
+            },
+        }
+    )
+
+
+def test_litert_adapter_reuses_conversation_on_repair_and_isolates_cases() -> None:
+    fake_mod = _make_fake_litert_module()
+    fake_engine = _FakeEngine(
+        [
+            _bmi_json(1.80, "cm"),  # Case 1 Turn 0 -> fails unit_not_in_quote
+            _bmi_json(1.80, "m"),  # Case 1 Turn 1 -> recovers via same Conversation
+            _bmi_json(1.80, "m"),  # Case 2 Turn 0 -> must open fresh Conversation
+        ]
+    )
+
+    with LiteRTAdapter(
+        "medgemma-2-e4b-it.litertlm",
+        backend="gpu",
+        enable_thinking=False,
+        engine=fake_engine,
+        litert_module=fake_mod,
+    ) as adapter:
+        assert isinstance(adapter, ModelAdapter)
+        engine = ParacelsusEngine(adapter, model_id="medgemma-2-e4b-it.litertlm")
+
+        out1 = engine.run_case(
+            case_id="case_1",
+            calculator_id="bmi",
+            patient_note="Patient weighs 80 kg and height is 1.80 m.",
+        )
+        assert out1.outcome == "ANSWERED"
+        assert len(out1.turns) == 2
+        assert len(fake_engine.conversations) == 1
+
+        conv1 = fake_engine.conversations[0]
+        assert conv1.closed is False
+        assert len(conv1.sent_messages) == 2
+        assert "Patient Note:" in conv1.sent_messages[0][0]
+        assert "Verification failed" in conv1.sent_messages[1][0]
+        assert conv1.create_kwargs["thinking_config"].enable_thinking is False
+        assert conv1.create_kwargs["thinking_config"].thinking_token_budget == 0
+        assert conv1.create_kwargs["sampler_config"].temperature == 0.0
+        assert conv1.create_kwargs["constrained_decoding_config"].enable is True
+        assert (
+            conv1.create_kwargs["constrained_decoding_config"].provider
+            == fake_mod.LiteRtLmConstraintProviderType.LL_GUIDANCE
+        )
+        assert isinstance(conv1.sent_messages[0][1]["response_format"], fake_mod.ResponseFormat)
+        assert out1.turns[0].metrics.prompt_tokens == 200
+        assert out1.turns[0].metrics.decode_tok_s == 80.0
+        assert out1.provenance.llama_server_version == "litert-lm/0.20.1"
+
+        out2 = engine.run_case(
+            case_id="case_2",
+            calculator_id="bmi",
+            patient_note="Patient weighs 80 kg and height is 1.80 m.",
+        )
+        assert out2.outcome == "ANSWERED"
+        assert conv1.closed is True
+        assert len(fake_engine.conversations) == 2
+        assert len(fake_engine.conversations[1].sent_messages) == 1
+
+    # Context manager closes active conversation, does not close injected engine
+    assert fake_engine.conversations[1].closed is True
+    assert fake_engine.closed is False
+
+
+def test_litert_adapter_validation_and_missing_extra_import_error(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(ValueError, match=r"\.litertlm"):
+        LiteRTAdapter("model.gguf", engine=_FakeEngine([]))
+
+    with pytest.raises(FileNotFoundError):
+        LiteRTAdapter(tmp_path / "missing.litertlm")
+
+    dummy_file = tmp_path / "dummy.litertlm"
+    dummy_file.write_bytes(b"stub")
+
+    def _raise_import_error(name: str) -> Any:
+        raise ImportError(f"No module named {name!r}")
+
+    monkeypatch.setattr("importlib.import_module", _raise_import_error)
+    with pytest.raises(ImportError, match="uv sync --extra litert"):
+        LiteRTAdapter(dummy_file)
+
+
+def test_cli_doctor_reports_litert_availability() -> None:
+    runner = CliRunner()
+    res = runner.invoke(app, ["doctor"])
+    assert res.exit_code == 0
+    payload = json.loads(res.stdout)
+    assert "litert_lm_available" in payload
+    assert payload["litert_lm_available"] is (importlib.util.find_spec("litert_lm") is not None)
+
+
+@pytest.mark.litert_live
+def test_litert_live_smoke_all_12_schemas() -> None:
+    model_path = os.environ.get("PARACELSUS_LITERT_MODEL")
+    if not model_path or importlib.util.find_spec("litert_lm") is None:
+        pytest.skip("Set PARACELSUS_LITERT_MODEL and install --extra litert to run live smoke.")
+
+    with LiteRTAdapter(model_path, backend="cpu", enable_thinking=False) as adapter:
+        engine = ParacelsusEngine(
+            adapter,
+            model_id=model_path,
+            max_repair_turns=0,
+            include_max_length=False,
+        )
+        for slug in list_calculator_slugs():
+            out = engine.run_case(
+                case_id=f"live_{slug}",
+                calculator_id=slug,
+                patient_note="65yo male, weight 80 kg, height 175 cm, Cr 1.1 mg/dL, Na 140 mEq/L.",
+                missing_criterion_policy="benchmark_zero_fill",
+            )
+            assert out.turns[0].valid_json is True
