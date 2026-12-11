@@ -167,3 +167,16 @@ def test_cli_doctor_reports_profile_and_specs() -> None:
     assert payload["specs_present"]["physiology_bounds.json"] is True
     assert payload["specs_present"]["conformance_tests.json"] is True
     assert "NON-DIAGNOSTIC" in payload["regulatory_disclaimer"]
+
+
+def test_parse_model_json_rejects_nan_and_infinity() -> None:
+    from paracelsus_harness.engine import _parse_model_json
+
+    for bad_raw in (
+        '{"extraction_notes": "x", "parameters": {"a": NaN}}',
+        '{"extraction_notes": "x", "parameters": {"a": Infinity}}',
+        '{"extraction_notes": "x", "parameters": {"a": -Infinity}}',
+    ):
+        valid, parsed = _parse_model_json(bad_raw)
+        assert valid is False
+        assert parsed is None

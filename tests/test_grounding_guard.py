@@ -427,3 +427,181 @@ def test_four_state_status_and_strict_vs_zero_fill() -> None:
     assert "pe_most_likely" in res_zf.unmentioned_fields
     assert res_zf.normalized_params["pe_most_likely"] is False
     assert all(f.flag_code == "documented_assumption" for f in res_zf.clinical_flags)
+
+
+def _cha2ds2_base(note: str, **overrides: dict[str, object]) -> dict[str, object]:
+    params: dict[str, object] = {
+        "age": {"status": "present", "raw_quote": "68yo", "value": 68.0, "unit": "years"},
+        "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+        "chf": {"status": "not_mentioned", "raw_quote": None, "value": None},
+        "hypertension": {"status": "not_mentioned", "raw_quote": None, "value": None},
+        "stroke_tia_te": {"status": "not_mentioned", "raw_quote": None, "value": None},
+        "vascular_disease": {"status": "not_mentioned", "raw_quote": None, "value": None},
+        "diabetes": {"status": "not_mentioned", "raw_quote": None, "value": None},
+    }
+    params.update(overrides)
+    return params
+
+
+def test_long_ros_negation_and_post_quote_negation_and_non_prefix() -> None:
+    spec = get_calculator_spec("cha2ds2_vasc")
+
+    # 1. Long ROS list >35 chars
+    note_ros = (
+        "68yo male. Denies chest pain, SOB, palpitations, syncope, orthopnea, PND, "
+        "edema, or stroke."
+    )
+    res_ros = run_grounding_guard(
+        spec,
+        note_ros,
+        _cha2ds2_base(
+            note_ros,
+            stroke_tia_te={"status": "present", "raw_quote": "stroke", "value": True},
+        ),
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert res_ros.passed is False
+    assert any(
+        v.field_name == "stroke_tia_te" and v.code == "negated_criterion_marked_true"
+        for v in res_ros.violations
+    )
+
+    # 2. Long "negative for" enumeration
+    note_neg = "68yo male. Past medical history negative for hypertension, diabetes, and CHF."
+    res_neg = run_grounding_guard(
+        spec,
+        note_neg,
+        _cha2ds2_base(
+            note_neg,
+            chf={"status": "present", "raw_quote": "CHF", "value": True},
+        ),
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert res_neg.passed is False
+    assert any(
+        v.field_name == "chf" and v.code == "negated_criterion_marked_true"
+        for v in res_neg.violations
+    )
+
+    # 3. Post-quote negation ("History of CHF was ruled out on echo.")
+    note_post = "68yo male. History of CHF was ruled out on echo."
+    res_post = run_grounding_guard(
+        spec,
+        note_post,
+        _cha2ds2_base(
+            note_post,
+            chf={"status": "present", "raw_quote": "History of CHF", "value": True},
+        ),
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert res_post.passed is False
+    assert any(
+        v.field_name == "chf" and v.code == "negated_criterion_marked_true"
+        for v in res_post.violations
+    )
+
+    # 4. Prefix "non-diabetic" blocks diabetes=True, but does NOT block HTN=True after comma
+    note_non = "68yo male, non-diabetic, with HTN."
+    res_non_dm = run_grounding_guard(
+        spec,
+        note_non,
+        _cha2ds2_base(
+            note_non,
+            diabetes={"status": "present", "raw_quote": "diabetic", "value": True},
+        ),
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert res_non_dm.passed is False
+    assert any(
+        v.field_name == "diabetes" and v.code == "negated_criterion_marked_true"
+        for v in res_non_dm.violations
+    )
+
+    res_non_htn = run_grounding_guard(
+        spec,
+        note_non,
+        _cha2ds2_base(
+            note_non,
+            hypertension={"status": "present", "raw_quote": "HTN", "value": True},
+        ),
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert res_non_htn.passed is True
+    assert res_non_htn.normalized_params["hypertension"] is True
+
+
+def test_negation_window_no_false_positives_on_positive_clauses_and_double_negation() -> None:
+    spec = get_calculator_spec("cha2ds2_vasc")
+
+    # "no acute distress, history of diabetes" must NOT reject diabetes=True
+    note_nad = "68yo male in no acute distress, history of diabetes and hypertension."
+    res_nad = run_grounding_guard(
+        spec,
+        note_nad,
+        _cha2ds2_base(
+            note_nad,
+            diabetes={"status": "present", "raw_quote": "diabetes", "value": True},
+            hypertension={"status": "present", "raw_quote": "hypertension", "value": True},
+        ),
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert res_nad.passed is True
+    assert res_nad.normalized_params["diabetes"] is True
+    assert res_nad.normalized_params["hypertension"] is True
+
+    # Double negation: "does not deny history of stroke" must NOT reject stroke_tia_te=True
+    note_double = "68yo male who does not deny history of stroke."
+    res_double = run_grounding_guard(
+        spec,
+        note_double,
+        _cha2ds2_base(
+            note_double,
+            stroke_tia_te={"status": "present", "raw_quote": "history of stroke", "value": True},
+        ),
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert res_double.passed is True
+    assert res_double.normalized_params["stroke_tia_te"] is True
+
+    # Contrastive override: "except for diabetes"
+    note_except = "68yo male. Denies all chronic illnesses except for diabetes."
+    res_except = run_grounding_guard(
+        spec,
+        note_except,
+        _cha2ds2_base(
+            note_except,
+            diabetes={"status": "present", "raw_quote": "diabetes", "value": True},
+        ),
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert res_except.passed is True
+    assert res_except.normalized_params["diabetes"] is True
+
+
+def test_invisible_ocr_chars_stripped_with_monotonic_offsets() -> None:
+    note = "58yo male. Crea\u00adtinine 1.\u200b2\ufeff mg/dL."
+    norm, mapping = normalize_with_mapping(note)
+    assert "creatinine 1.2 mg/dl" in norm
+    assert len(norm) == len(mapping)
+    assert mapping == sorted(mapping)
+
+    spec = get_calculator_spec("ckd_epi_2021_cr")
+    res = run_grounding_guard(
+        spec,
+        note,
+        {
+            "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+            "age": {"status": "present", "raw_quote": "58yo", "value": 58.0, "unit": "years"},
+            "creatinine": {
+                "status": "present",
+                "raw_quote": "Creatinine 1.2 mg/dL",
+                "value": 1.2,
+                "unit": "mg/dL",
+            },
+        },
+    )
+    assert res.passed is True
+    cr_span = next(s for s in res.verified_spans if s.field_name == "creatinine")
+    sliced = note[cr_span.start_offset : cr_span.end_offset]
+    assert sliced.startswith("Crea")
+    assert sliced.endswith("mg/dL")

@@ -66,6 +66,8 @@ _ARCHIVAL_MARKERS: tuple[str, ...] = (
     "last year",
 )
 
+_INVISIBLE_CHARS: frozenset[str] = frozenset({"\u00ad", "\u200b", "\u200c", "\u200d", "\ufeff"})
+
 _NEGATION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bno\s+"),
     re.compile(r"\bdenies\b"),
@@ -77,6 +79,32 @@ _NEGATION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\babsence of\b"),
     re.compile(r"\bunremarkable for\b"),
     re.compile(r"\bnever\b"),
+    re.compile(r"\bnon-"),
+)
+
+_NEGATION_OVERRIDE_RE = re.compile(
+    r"(?:\bbut\s+positive\s+for\b"
+    r"|\bhowever\s*,?\s*(?:positive\s+for|has|with|history\s+of)\b"
+    r"|\bexcept\s+for\b"
+    r"|,\s*(?:with|history\s+of|pmh|past\s+medical\s+history|diagnosed\s+with|known|"
+    r"significant\s+for|notable\s+for|positive\s+for|has)\b)",
+    re.IGNORECASE,
+)
+
+_BENIGN_NO_PHRASE_RE = re.compile(
+    r"^no\s+(?:acute|apparent)\s+distress\b|^no\s+distress\b",
+    re.IGNORECASE,
+)
+
+_DOUBLE_NEGATION_PREFIX_RE = re.compile(r"(?:\bnot|n't)\s+$", re.IGNORECASE)
+
+_POST_NEGATION_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"\bwas\s+ruled\s+out\b"),
+    re.compile(r"\bruled\s+out\b"),
+    re.compile(r"\bis\s+negative\b"),
+    re.compile(r"\bwas\s+negative\b"),
+    re.compile(r"\bexcluded\b"),
+    re.compile(r"\babsent\b"),
 )
 
 _FAMILY_HISTORY_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -124,6 +152,8 @@ def normalize_with_mapping(text: str) -> tuple[str, list[int]]:
     stage1_orig: list[int] = []
 
     for orig_idx, ch in enumerate(text):
+        if ch in _INVISIBLE_CHARS:
+            continue
         pre_mapped = _QUOTE_APOSTROPHE_MAP.get(ch, ch)
         nfkc = unicodedata.normalize("NFKC", pre_mapped)
         for sub_ch in nfkc:
@@ -239,7 +269,7 @@ def _has_analyte_numeric_mention(text_slice: str, analyte_id: str | None) -> boo
     return False
 
 
-def _left_sentence_window(text: str, span_start: int, max_chars: int = 35) -> str:
+def _left_sentence_window(text: str, span_start: int, max_chars: int = 160) -> str:
     left_limit = max(0, span_start - max_chars)
     segment = text[left_limit:span_start]
     for i in range(len(segment) - 1, -1, -1):
@@ -248,11 +278,55 @@ def _left_sentence_window(text: str, span_start: int, max_chars: int = 35) -> st
     return segment
 
 
-def _has_negation_without_override(segment: str) -> bool:
+def _right_sentence_window(text: str, span_end: int, max_chars: int = 40) -> str:
+    right_limit = min(len(text), span_end + max_chars)
+    segment = text[span_end:right_limit]
+    for i, ch in enumerate(segment):
+        if ch in _SENTENCE_BOUNDARY_CHARS:
+            return segment[:i]
+    return segment
+
+
+def _has_negation_without_override(segment: str, *, norm_quote: str = "") -> bool:
     for pat in _NEGATION_PATTERNS:
         for match in pat.finditer(segment):
+            matched_text = match.group(0)
+            before = segment[: match.start()]
             after = segment[match.end() :]
-            if "but positive for" not in after:
+
+            # Prefix "non-" negates only the directly attached term (e.g. "non-diabetic").
+            if matched_text == "non-":
+                if norm_quote:
+                    quote_start = len(segment) - len(norm_quote)
+                    between = segment[match.end() : quote_start]
+                    if match.end() < quote_start and re.search(r"[\s,;]", between):
+                        continue
+                elif re.search(r"[\s,;]", after):
+                    continue
+                return True
+
+            # Preserve double negation ("does not deny" / "has not denied").
+            if matched_text in {"denies", "denied"} and _DOUBLE_NEGATION_PREFIX_RE.search(before):
+                continue
+
+            # Ignore routine exam phrase "no acute/apparent distress" before unrelated history.
+            if matched_text.startswith("no") and _BENIGN_NO_PHRASE_RE.match(
+                segment[match.start() :]
+            ):
+                if norm_quote and "distress" not in norm_quote:
+                    continue
+
+            if not _NEGATION_OVERRIDE_RE.search(after):
+                return True
+    return False
+
+
+def _has_post_negation(right_window: str) -> bool:
+    for pat in _POST_NEGATION_PATTERNS:
+        match = pat.search(right_window)
+        if match is not None:
+            before = right_window[: match.start()]
+            if not re.search(r"\b(?:but|however)\b", before):
                 return True
     return False
 
@@ -693,11 +767,17 @@ def _validate_criterion_or_judgment(
     # status == "present"
     for norm_start, norm_end, _, _, q in found_spans:
         norm_quote = norm_note[norm_start:norm_end]
-        left_window = _left_sentence_window(norm_note, norm_start, max_chars=35)
+        left_window = _left_sentence_window(norm_note, norm_start, max_chars=160)
+        right_window = _right_sentence_window(norm_note, norm_end, max_chars=40)
         combined = f"{left_window}{norm_quote}"
+        family_left = _left_sentence_window(norm_note, norm_start, max_chars=35)
+        family_combined = f"{family_left}{norm_quote}"
 
         if policy.value_type == "bool" and raw_value is True:
-            if _has_negation_without_override(combined):
+            negated = _has_negation_without_override(
+                combined, norm_quote=norm_quote
+            ) or _has_post_negation(right_window)
+            if negated:
                 violations.append(
                     GuardViolation(
                         gate="grounding_guard",
@@ -705,7 +785,7 @@ def _validate_criterion_or_judgment(
                         code="negated_criterion_marked_true",
                         message=(
                             f"Criterion '{policy.name}' marked True despite negation marker "
-                            "in quote or preceding sentence context."
+                            "in quote or surrounding sentence context."
                         ),
                         extracted_value=raw_value,
                         raw_quote=q,
@@ -714,7 +794,7 @@ def _validate_criterion_or_judgment(
                 return
 
         if not policy.allow_family_history and raw_value is not False:
-            if _has_family_history_marker(combined):
+            if _has_family_history_marker(family_combined):
                 violations.append(
                     GuardViolation(
                         gate="grounding_guard",

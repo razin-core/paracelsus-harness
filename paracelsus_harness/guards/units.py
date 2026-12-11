@@ -26,7 +26,7 @@ _QUOTE_APOSTROPHE_TRANS = str.maketrans(
 )
 
 COMPOUND_HEIGHT_RE = re.compile(
-    r"(?<!\d)(?P<feet>\d+(?:\.\d+)?)\s*"
+    r"(?<![\d\-\u2212])(?P<feet>\d+(?:\.\d+)?)\s*"
     r"(?:"
     r"'\s*(?P<inches_prime>\d+(?:\.\d+)?)\s*(?:\"|in\.?|inches|inch)?"
     r"|"
@@ -106,7 +106,11 @@ def extract_compound_height_parts(raw_quote: str) -> tuple[float, float] | None:
     inches_str = match.group("inches_prime") or match.group("inches_word")
     if feet_str is None or inches_str is None:
         return None
-    return float(feet_str), float(inches_str)
+    feet = float(feet_str)
+    inches = float(inches_str)
+    if feet < 0.0 or not (0.0 <= inches < 12.0):
+        return None
+    return feet, inches
 
 
 def parse_compound_height_to_cm(raw_quote: str) -> float:

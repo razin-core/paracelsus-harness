@@ -51,10 +51,14 @@ def compute_input_hash(calculator_slug: str, patient_note: str) -> str:
     return hashlib.sha256(payload).hexdigest()
 
 
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"Non-standard JSON constant not allowed: {token!r}")
+
+
 def _parse_model_json(raw_text: str) -> tuple[bool, dict[str, Any] | None]:
     try:
-        parsed = json.loads(raw_text)
-    except json.JSONDecodeError:
+        parsed = json.loads(raw_text, parse_constant=_reject_json_constant)
+    except (json.JSONDecodeError, ValueError):
         return False, None
     if not isinstance(parsed, dict):
         return False, None

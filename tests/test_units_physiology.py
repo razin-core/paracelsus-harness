@@ -591,3 +591,27 @@ def test_openai_compatible_adapter_retries_transport_error() -> None:
     resp = adapter.complete([{"role": "user", "content": "hi"}])
     assert attempts == 2
     assert resp.raw_text == '{"ok": 1}'
+
+
+@pytest.mark.parametrize("bad_quote", ["5'12\"", "5'15\"", "-5'10\"", "-5 ft 10 in"])
+def test_parse_compound_height_rejects_invalid_feet_or_inches(bad_quote: str) -> None:
+    with pytest.raises(ValueError):
+        parse_compound_height_to_cm(bad_quote)
+
+
+def test_run_all_guards_rejects_invalid_compound_height_inches() -> None:
+    spec = get_calculator_spec("bmi")
+    res = run_all_guards(
+        spec,
+        "Weight 75 kg, Height 5'15\".",
+        {
+            "weight": {"status": "present", "raw_quote": "75 kg", "value": 75.0, "unit": "kg"},
+            "height": {
+                "status": "present",
+                "raw_quote": "Height 5'15\"",
+                "value": None,
+                "unit": "ft_in",
+            },
+        },
+    )
+    assert res.passed is False
