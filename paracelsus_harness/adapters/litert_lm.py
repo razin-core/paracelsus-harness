@@ -251,6 +251,7 @@ class LiteRTAdapter:
                 "system_message": system_prompt,
                 "thinking_config": thinking_cfg,
                 "sampler_config": sampler_cfg,
+                "max_output_tokens": max_tokens,
             }
             if constrained_cfg is not None:
                 create_kwargs["constrained_decoding_config"] = constrained_cfg
@@ -268,7 +269,20 @@ class LiteRTAdapter:
             send_kwargs["response_format"] = mod.ResponseFormat.json(json_schema)
 
         t0 = time.perf_counter()
-        raw_message = self._conversation.send_message(user_payload, **send_kwargs)
+        try:
+            raw_message = self._conversation.send_message(user_payload, **send_kwargs)
+        except RuntimeError as exc:
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            err_msg = str(exc)
+            if "RESOURCE_EXHAUSTED" in err_msg or "context window is full" in err_msg.lower():
+                metrics = _extract_turn_metrics(self._conversation, elapsed_ms)
+                self._close_conversation()
+                return AdapterResponse(
+                    raw_text="",
+                    metrics=metrics,
+                    llama_server_version=self._runtime_version,
+                )
+            raise
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
         raw_text = _extract_message_text(raw_message)

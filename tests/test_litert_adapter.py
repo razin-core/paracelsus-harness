@@ -169,6 +169,7 @@ def test_litert_adapter_reuses_conversation_on_repair_and_isolates_cases() -> No
         assert conv1.create_kwargs["thinking_config"].enable_thinking is False
         assert conv1.create_kwargs["thinking_config"].thinking_token_budget == 0
         assert conv1.create_kwargs["sampler_config"].temperature == 0.0
+        assert conv1.create_kwargs["max_output_tokens"] == 2048
         assert conv1.create_kwargs["constrained_decoding_config"].enable is True
         assert (
             conv1.create_kwargs["constrained_decoding_config"].provider
@@ -212,6 +213,70 @@ def test_litert_adapter_validation_and_missing_extra_import_error(
     monkeypatch.setattr("importlib.import_module", _raise_import_error)
     with pytest.raises(ImportError, match="uv sync --extra litert"):
         LiteRTAdapter(dummy_file)
+
+
+def test_litert_adapter_handles_resource_exhausted_fail_closed() -> None:
+    fake_mod = _make_fake_litert_module()
+
+    class _ExhaustedConversation:
+        def __init__(self, create_kwargs: dict[str, Any]) -> None:
+            self.create_kwargs = create_kwargs
+            self.closed = False
+
+        def send_message(self, _message: str, **_kwargs: Any) -> dict[str, Any]:
+            raise RuntimeError(
+                "litert_lm_conversation_send_message failed with status RESOURCE_EXHAUSTED (8): "
+                "RESOURCE_EXHAUSTED: Max number of tokens reached, the context window is full."
+            )
+
+        def get_benchmark_info(self) -> _FakeBenchmarkInfo:
+            return _FakeBenchmarkInfo()
+
+        def close(self) -> None:
+            self.closed = True
+
+    class _ExhaustedEngine:
+        def __init__(self) -> None:
+            self.conversations: list[_ExhaustedConversation] = []
+
+        def create_conversation(self, **kwargs: Any) -> _ExhaustedConversation:
+            conv = _ExhaustedConversation(kwargs)
+            self.conversations.append(conv)
+            return conv
+
+    fake_engine = _ExhaustedEngine()
+    with LiteRTAdapter(
+        "medgemma-2-e4b-it.litertlm",
+        backend="cpu",
+        enable_thinking=False,
+        engine=fake_engine,
+        litert_module=fake_mod,
+    ) as adapter:
+        resp = adapter.complete(
+            [{"role": "system", "content": "sys"}, {"role": "user", "content": "note"}],
+            json_schema={"type": "object"},
+            max_tokens=512,
+        )
+        assert resp.raw_text == ""
+        assert resp.metrics.total_latency_ms >= 0.0
+        assert len(fake_engine.conversations) == 1
+        assert fake_engine.conversations[0].closed is True
+        assert fake_engine.conversations[0].create_kwargs["max_output_tokens"] == 512
+
+        # End-to-end through ParacelsusEngine -> fail-closed ABSTAIN without uncaught exception
+        engine = ParacelsusEngine(
+            adapter, model_id="medgemma-2-e4b-it.litertlm", max_repair_turns=0
+        )
+        out = engine.run_case(
+            case_id="row_8_overflow",
+            calculator_id="bmi",
+            patient_note="Weight 80 kg, height 180 cm.",
+            max_tokens=512,
+        )
+        assert out.outcome == "ABSTAIN"
+        assert out.calculated_answer is None
+        assert out.turns[0].valid_json is False
+        assert fake_engine.conversations[-1].closed is True
 
 
 def test_cli_doctor_reports_litert_availability() -> None:
