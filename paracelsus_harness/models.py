@@ -245,6 +245,10 @@ class EvalMetrics(BaseModel):
     ablation_mode: Literal["M0", "M1", "M2", "M3"]
     llama_server_version: str | None = None
     gguf_sha256: str | None = None
+    guard_version: str | None = None
+    missing_criterion_policy: MissingCriterionPolicy | None = None
+    prompt_version: str | None = None
+    source_commit: str | None = None
     n_total: int
     n_answered: int
     n_abstain: int
@@ -256,6 +260,10 @@ class EvalMetrics(BaseModel):
     accuracy_on_answered: float
     false_answer_rate: float
     false_answer_rate_ci95: tuple[float, float]
+    false_discovery_rate: float = 0.0
+    false_discovery_rate_ci95: tuple[float, float] = (0.0, 0.0)
+    gate_trigger_counts: dict[str, int] = Field(default_factory=dict)
+    gate_false_reject_counts: dict[str, int] = Field(default_factory=dict)
     repair_candidates: int = 0
     repair_recovered_correct: int = 0
     repair_regression_count: int = 0
@@ -264,6 +272,7 @@ class EvalMetrics(BaseModel):
     repair_regression_rate: float = 0.0
     repair_transitions: RepairTransitions = Field(default_factory=RepairTransitions)
     repair_regressions_by_calculator: dict[str, int] = Field(default_factory=dict)
+    repair_regressions_by_final_status: dict[str, int] = Field(default_factory=dict)
     m0_unparsed_pct: float = 0.0
     valid_json_pct: float
     latency_p50_ms: float

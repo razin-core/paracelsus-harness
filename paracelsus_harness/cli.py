@@ -133,6 +133,13 @@ def run_cmd(
         Path | None,
         typer.Option("--output-jsonl", help="Optional path to append EngineOutput JSONL."),
     ] = None,
+    redact_traces: Annotated[
+        bool,
+        typer.Option(
+            "--redact-traces",
+            help="Replace verbatim raw_quote/raw_response_text with sha256+len in JSONL traces.",
+        ),
+    ] = False,
 ) -> None:
     """Run deterministic extraction, 3-gate verification, and calculation on a single note."""
     typer.echo(REGULATORY_DISCLAIMER, err=True)
@@ -177,7 +184,7 @@ def run_cmd(
         )
 
     if output_jsonl is not None:
-        append_trace_jsonl(result, output_jsonl)
+        append_trace_jsonl(result, output_jsonl, redact_quotes=redact_traces)
 
     typer.echo(result.model_dump_json(indent=2))
 
@@ -238,6 +245,13 @@ def eval_cmd(
     output_jsonl: Annotated[
         Path, typer.Option("--output-jsonl", help="Output JSONL path.")
     ] = Path("runs/eval_trace.jsonl"),
+    redact_traces: Annotated[
+        bool,
+        typer.Option(
+            "--redact-traces",
+            help="Replace verbatim raw_quote/raw_response_text with sha256+len in JSONL traces.",
+        ),
+    ] = False,
     max_repair_turns: Annotated[int, typer.Option("--max-repair-turns", min=0, max=5)] = 2,
 ) -> None:
     """Run benchmark evaluation or summarize a saved JSONL trace (--report)."""
@@ -299,7 +313,7 @@ def eval_cmd(
                 missing_criterion_policy=cast(MissingCriterionPolicy, missing_policy),
                 mode="eval",
             )
-            append_trace_jsonl(result, output_jsonl)
+            append_trace_jsonl(result, output_jsonl, redact_quotes=redact_traces)
 
     typer.echo(f"Completed {len(cases)} cases -> {output_jsonl}")
 

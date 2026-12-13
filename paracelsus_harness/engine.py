@@ -646,10 +646,45 @@ class ParacelsusEngine:
         )
 
 
-def append_trace_jsonl(output: EngineOutput, path: Path) -> None:
+def _redact_string(text: str) -> dict[str, Any]:
+    return {
+        "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        "len": len(text),
+    }
+
+
+def _redact_trace_obj(obj: Any) -> Any:
+    """Recursively replace verbatim note/model text fields with SHA-256 + length digests."""
+    if isinstance(obj, dict):
+        redacted: dict[str, Any] = {}
+        for k, v in obj.items():
+            if k in {"raw_quote", "raw_text", "raw_response_text"} and isinstance(v, str):
+                redacted[k] = _redact_string(v)
+            elif k == "raw_quotes" and isinstance(v, list):
+                redacted[k] = [
+                    _redact_string(item) if isinstance(item, str) else item for item in v
+                ]
+            else:
+                redacted[k] = _redact_trace_obj(v)
+        return redacted
+    if isinstance(obj, list):
+        return [_redact_trace_obj(item) for item in obj]
+    return obj
+
+
+def append_trace_jsonl(
+    output: EngineOutput,
+    path: Path,
+    *,
+    redact_quotes: bool = False,
+) -> None:
     """Append a single EngineOutput JSON line with flush + fsync for crash safety."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    line = output.model_dump_json() + "\n"
+    if redact_quotes:
+        payload = _redact_trace_obj(output.model_dump(mode="json"))
+        line = json.dumps(payload, ensure_ascii=False) + "\n"
+    else:
+        line = output.model_dump_json() + "\n"
     with path.open("a", encoding="utf-8") as handle:
         handle.write(line)
         handle.flush()

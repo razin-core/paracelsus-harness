@@ -361,3 +361,26 @@ def test_partial_freeze_blocks_unsolicited_overwrites_during_repair() -> None:
     # Frozen age=70 (+1) + htn (+1) = 2 (NOT 80 (+2) + chf (+1) + htn (+1) = 4)
     assert out.calculated_answer == 2
     assert "chf" in out.unmentioned_fields
+
+
+def test_append_trace_jsonl_redact_quotes(tmp_path: Path) -> None:
+    note = "Patient weighs 80 kg and height is 180 cm."
+    adapter = ReplayAdapter(
+        responses=[_bmi_payload(80.0, "kg", "80 kg", 180.0, "cm", "180 cm")]
+    )
+    out = ParacelsusEngine(adapter, model_id="m").run_case(
+        case_id="c_redact", calculator_id="bmi", patient_note=note
+    )
+    redacted_path = tmp_path / "redacted.jsonl"
+    append_trace_jsonl(out, redacted_path, redact_quotes=True)
+    raw_line = redacted_path.read_text(encoding="utf-8").strip()
+    assert "80 kg" not in raw_line
+    assert "180 cm" not in raw_line
+    parsed = json.loads(raw_line)
+    turn0 = parsed["turns"][0]
+    assert isinstance(turn0["raw_response_text"], dict)
+    assert "sha256" in turn0["raw_response_text"]
+    assert isinstance(turn0["raw_response_text"]["len"], int)
+    span0 = turn0["guard_result"]["verified_spans"][0]
+    assert isinstance(span0["raw_quote"], dict)
+    assert "sha256" in span0["raw_quote"]

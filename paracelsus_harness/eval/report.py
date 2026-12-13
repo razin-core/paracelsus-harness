@@ -10,7 +10,36 @@ from paracelsus_harness.calculators.dispatch import compute_calculator
 from paracelsus_harness.eval.dataset import BenchmarkCase
 from paracelsus_harness.eval.grader import grade_prediction
 from paracelsus_harness.eval.metrics import CaseEvalRecord, compute_eval_metrics
-from paracelsus_harness.models import EngineOutput, EvalMetrics
+from paracelsus_harness.models import EngineOutput, EvalMetrics, MissingCriterionPolicy
+
+
+def _tally_regression_final_statuses(
+    out: EngineOutput,
+    counts: dict[str, int],
+) -> None:
+    """Attribute an M3 repair regression (ABSTAIN -> False Answer) by final field status."""
+    last_turn = out.turns[-1] if out.turns else None
+    if (
+        last_turn is None
+        or not isinstance(last_turn.parsed_payload, dict)
+        or not isinstance(last_turn.parsed_payload.get("parameters"), dict)
+    ):
+        return
+    params: dict[str, Any] = last_turn.parsed_payload["parameters"]
+    t0 = out.turns[0] if out.turns else None
+    t0_violated = (
+        {v.field_name for v in t0.guard_result.violations} if t0 is not None else set()
+    )
+    inspected_fields = t0_violated if t0_violated else set(params.keys())
+    statuses_seen: set[str] = set()
+    for fname in inspected_fields:
+        entry = params.get(fname)
+        if isinstance(entry, dict) and isinstance(entry.get("status"), str):
+            st = entry["status"]
+            if st in {"present", "absent", "not_mentioned"}:
+                statuses_seen.add(st)
+    for st in statuses_seen:
+        counts[st] = counts.get(st, 0) + 1
 
 
 def summarize_m123_jsonl(
@@ -18,6 +47,7 @@ def summarize_m123_jsonl(
     jsonl_path: Path,
     cases_by_id: dict[str, BenchmarkCase],
     peak_ram_mb: float | None = None,
+    source_commit: str | None = None,
 ) -> dict[str, EvalMetrics]:
     """Derive M1 (z_answer), M2 (Turn 0 only), and M3 (full Repair K=2) from one trace file."""
     m1_recs: list[CaseEvalRecord] = []
@@ -27,12 +57,28 @@ def summarize_m123_jsonl(
     model_id = "unknown"
     llama_server_version: str | None = None
     gguf_sha256: str | None = None
+    guard_version: str | None = None
+    prompt_version: str | None = None
+    missing_policy: MissingCriterionPolicy | None = None
+    gate_triggers: dict[str, int] = {
+        "gate1_grounding": 0,
+        "gate2_units": 0,
+        "gate3_physiology": 0,
+    }
+    regressions_by_status: dict[str, int] = {
+        "present": 0,
+        "absent": 0,
+        "not_mentioned": 0,
+    }
 
     for raw_line in jsonl_path.read_text(encoding="utf-8").splitlines():
         if not raw_line.strip():
             continue
         out = EngineOutput.model_validate_json(raw_line)
         model_id = out.provenance.model_id
+        guard_version = out.provenance.guard_version
+        prompt_version = out.provenance.prompt_version
+        missing_policy = out.missing_criterion_policy
         if out.provenance.llama_server_version:
             llama_server_version = out.provenance.llama_server_version
         if out.provenance.gguf_sha256:
@@ -86,6 +132,14 @@ def summarize_m123_jsonl(
         else:
             m2_pred = None
             m2_answered = False
+            if turn0 is not None:
+                gates_hit = {v.gate for v in turn0.guard_result.violations}
+                if "grounding_guard" in gates_hit:
+                    gate_triggers["gate1_grounding"] += 1
+                if "unit_guard" in gates_hit:
+                    gate_triggers["gate2_units"] += 1
+                if "physiology_guard" in gates_hit:
+                    gate_triggers["gate3_physiology"] += 1
 
         m2_correct = grade_prediction(
             m2_pred,
@@ -119,6 +173,8 @@ def summarize_m123_jsonl(
         )
         recovered = bool(was_candidate and m3_answered and m3_correct)
         regressed = bool(was_candidate and m3_answered and not m3_correct)
+        if regressed:
+            _tally_regression_final_statuses(out, regressions_by_status)
         all_prefill_ms = sum(t.metrics.prefill_ms for t in out.turns)
         tok_rates = [t.metrics.decode_tok_s for t in out.turns if t.metrics.decode_tok_s > 0]
         mean_turn_tok_s = (sum(tok_rates) / len(tok_rates)) if tok_rates else t0_tok_s
@@ -148,6 +204,10 @@ def summarize_m123_jsonl(
             records=m1_recs,
             llama_server_version=llama_server_version,
             gguf_sha256=gguf_sha256,
+            guard_version=guard_version,
+            missing_criterion_policy=missing_policy,
+            prompt_version=prompt_version,
+            source_commit=source_commit,
         ),
         "M2": compute_eval_metrics(
             model_id=model_id,
@@ -155,6 +215,11 @@ def summarize_m123_jsonl(
             records=m2_recs,
             llama_server_version=llama_server_version,
             gguf_sha256=gguf_sha256,
+            guard_version=guard_version,
+            missing_criterion_policy=missing_policy,
+            prompt_version=prompt_version,
+            source_commit=source_commit,
+            gate_trigger_counts=gate_triggers,
         ),
         "M3": compute_eval_metrics(
             model_id=model_id,
@@ -162,6 +227,12 @@ def summarize_m123_jsonl(
             records=m3_recs,
             llama_server_version=llama_server_version,
             gguf_sha256=gguf_sha256,
+            guard_version=guard_version,
+            missing_criterion_policy=missing_policy,
+            prompt_version=prompt_version,
+            source_commit=source_commit,
+            gate_trigger_counts=gate_triggers,
+            repair_regressions_by_final_status=regressions_by_status,
         ),
     }
 
@@ -218,16 +289,17 @@ def summarize_m0_jsonl(
 
 
 def format_ablation_markdown(metrics_list: list[EvalMetrics]) -> str:
-    """Render a publication-ready Markdown table for README.md."""
+    """Render a publication-ready Markdown table with both FAR (all) and FDR (answered)."""
     header = (
         "| Model | Mode | N | Overall Acc (95% CI) | Coverage | Acc-on-Answered | "
-        "FAR (95% CI) | Repair Net | p50 (ms) |"
+        "FAR (all, 95% CI) | FDR (ans, 95% CI) | Repair Net | p50 (ms) |"
     )
-    sep = "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |"
+    sep = "| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |"
     lines = [header, sep]
     for m in metrics_list:
         acc_lo, acc_hi = m.overall_accuracy_ci95
         far_lo, far_hi = m.false_answer_rate_ci95
+        fdr_lo, fdr_hi = m.false_discovery_rate_ci95
         repair_cell = (
             f"+{m.repair_net_effect} ({m.repair_recovered_correct}/-{m.repair_regression_count})"
             if m.ablation_mode == "M3"
@@ -238,6 +310,7 @@ def format_ablation_markdown(metrics_list: list[EvalMetrics]) -> str:
             f"{m.overall_accuracy * 100:.1f}% ({acc_lo * 100:.1f}–{acc_hi * 100:.1f}%) | "
             f"{m.coverage * 100:.1f}% | {m.accuracy_on_answered * 100:.1f}% | "
             f"{m.false_answer_rate * 100:.1f}% ({far_lo * 100:.1f}–{far_hi * 100:.1f}%) | "
+            f"{m.false_discovery_rate * 100:.1f}% ({fdr_lo * 100:.1f}–{fdr_hi * 100:.1f}%) | "
             f"{repair_cell} | {m.latency_p50_ms:.0f} |"
         )
     return "\n".join(lines)

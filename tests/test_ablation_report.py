@@ -138,5 +138,18 @@ def test_summarize_m123_and_m0_and_markdown(tmp_path: Path) -> None:
 
     md = format_ablation_markdown([m0, res["M1"], res["M2"], res["M3"]])
     assert "| `medgemma-2-E4B` | **M3** |" in md
+    assert "FDR (ans, 95% CI)" in md
     assert "+1 (1/-0)" in md
     assert "unparsed 50.0%" in md
+    assert res["M2"].guard_version is not None
+    assert res["M2"].missing_criterion_policy == "strict_clinical"
+    assert res["M2"].gate_trigger_counts["gate1_grounding"] == 1
+
+    from paracelsus_harness.eval.gate_ablation import run_offline_gate_ablation
+
+    gate_report = run_offline_gate_ablation(jsonl_path=m123_path, cases_by_id=cases_by_id)
+    assert gate_report.n_total == 2
+    assert set(gate_report.stages.keys()) == {"M2_no_guards", "M2_G1", "M2_G1_G2", "M2_full"}
+    assert gate_report.stages["M2_full"].n_answered == 1
+    assert gate_report.stages["M2_full"].n_correct == 1
+    assert gate_report.gate_trigger_counts["gate1_grounding"] == 1

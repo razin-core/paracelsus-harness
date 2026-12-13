@@ -5,6 +5,7 @@
 - **Strict Prohibition of Real PHI in Cloud Runners:** Never transmit real patient clinical notes, Protected Health Information (PHI), or identifiable hospital records to Google Colab or any external cloud worker.
 - Any remote evaluation runner (`runners/colab_l4.py`, Phase 2/3) is strictly restricted to public, de-identified benchmark datasets (`nsk7153/MedCalc-Bench-Verified`).
 - Every output JSONL trace embeds a `provenance` block with `research_only: true` and a SHA-256 `input_hash` rather than raw credentials or PII.
+- **Unredacted Trace Sensitivity:** By default, JSONL traces produced by `append_trace_jsonl()` store verbatim `raw_quote` and `raw_response_text` excerpts from the input note. Treat unredacted JSONL traces as sensitive data; pass `--redact-traces` (`redact_quotes=True`) whenever storing or sharing traces so verbatim quotes and raw model text are replaced with `{"sha256": ..., "len": ...}` digests.
 
 ## 2. Regulatory Boundary (`HAI-DEF`)
 

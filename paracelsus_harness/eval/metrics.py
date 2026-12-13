@@ -6,7 +6,11 @@ import math
 from dataclasses import dataclass
 from typing import Literal
 
-from paracelsus_harness.models import EvalMetrics, RepairTransitions
+from paracelsus_harness.models import (
+    EvalMetrics,
+    MissingCriterionPolicy,
+    RepairTransitions,
+)
 
 WILSON_Z_95 = 1.959963984540054
 
@@ -69,6 +73,13 @@ def compute_eval_metrics(
     records: list[CaseEvalRecord],
     llama_server_version: str | None = None,
     gguf_sha256: str | None = None,
+    guard_version: str | None = None,
+    missing_criterion_policy: MissingCriterionPolicy | None = None,
+    prompt_version: str | None = None,
+    source_commit: str | None = None,
+    gate_trigger_counts: dict[str, int] | None = None,
+    gate_false_reject_counts: dict[str, int] | None = None,
+    repair_regressions_by_final_status: dict[str, int] | None = None,
 ) -> EvalMetrics:
     """Aggregate case-level records into EvalMetrics with Wilson CIs and repair net effect."""
     n_total = len(records)
@@ -81,6 +92,10 @@ def compute_eval_metrics(
     coverage = (n_answered / n_total) if n_total else 0.0
     accuracy_on_answered = (n_correct / n_answered) if n_answered else 0.0
     false_answer_rate = (n_false_answers / n_total) if n_total else 0.0
+    false_discovery_rate = (n_false_answers / n_answered) if n_answered else 0.0
+    false_discovery_rate_ci95 = (
+        wilson_ci95(n_false_answers, n_answered) if n_answered else (0.0, 0.0)
+    )
 
     repair_candidates = sum(1 for r in records if r.was_repair_candidate)
     repair_recovered = sum(1 for r in records if r.repair_recovered_correct)
@@ -159,6 +174,10 @@ def compute_eval_metrics(
         ablation_mode=ablation_mode,
         llama_server_version=llama_server_version,
         gguf_sha256=gguf_sha256,
+        guard_version=guard_version,
+        missing_criterion_policy=missing_criterion_policy,
+        prompt_version=prompt_version,
+        source_commit=source_commit,
         n_total=n_total,
         n_answered=n_answered,
         n_abstain=n_abstain,
@@ -170,6 +189,10 @@ def compute_eval_metrics(
         accuracy_on_answered=accuracy_on_answered,
         false_answer_rate=false_answer_rate,
         false_answer_rate_ci95=wilson_ci95(n_false_answers, n_total),
+        false_discovery_rate=false_discovery_rate,
+        false_discovery_rate_ci95=false_discovery_rate_ci95,
+        gate_trigger_counts=dict(gate_trigger_counts or {}),
+        gate_false_reject_counts=dict(gate_false_reject_counts or {}),
         repair_candidates=repair_candidates,
         repair_recovered_correct=repair_recovered,
         repair_regression_count=repair_regressions,
@@ -178,6 +201,7 @@ def compute_eval_metrics(
         repair_regression_rate=repair_regression_rate,
         repair_transitions=repair_transitions,
         repair_regressions_by_calculator=dict(sorted(regressions_by_calc.items())),
+        repair_regressions_by_final_status=dict(repair_regressions_by_final_status or {}),
         m0_unparsed_pct=m0_unparsed_pct,
         valid_json_pct=valid_json_pct,
         latency_p50_ms=percentile(latencies, 50.0),

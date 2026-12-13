@@ -134,3 +134,26 @@ def test_repair_transitions_and_regressions_by_calculator() -> None:
     assert metrics.repair_transitions.correct_to_false_answer == 1
     assert metrics.repair_transitions.false_answer_to_correct == 1
     assert metrics.repair_regressions_by_calculator == {"heart_score": 1}
+    assert metrics.false_discovery_rate == pytest.approx(2 / 4)
+    lo, hi = metrics.false_discovery_rate_ci95
+    assert 0.0 < lo < metrics.false_discovery_rate < hi < 1.0
+
+
+def test_eval_metrics_stamps_policy_and_guard_version() -> None:
+    m = compute_eval_metrics(
+        model_id="m",
+        ablation_mode="M2",
+        records=[],
+        guard_version="0.2.0",
+        missing_criterion_policy="strict_clinical",
+        prompt_version="0.1.0",
+        source_commit="deadbeef",
+        gate_trigger_counts={"gate1_grounding": 3, "gate2_units": 1, "gate3_physiology": 0},
+        gate_false_reject_counts={"gate1_grounding": 1, "gate2_units": 0, "gate3_physiology": 0},
+    )
+    assert m.false_discovery_rate == 0.0
+    assert m.false_discovery_rate_ci95 == (0.0, 0.0)
+    assert m.guard_version == "0.2.0"
+    assert m.missing_criterion_policy == "strict_clinical"
+    assert m.gate_trigger_counts["gate1_grounding"] == 3
+    assert m.gate_false_reject_counts["gate1_grounding"] == 1
