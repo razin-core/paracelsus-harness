@@ -274,7 +274,13 @@ class LiteRTAdapter:
         except RuntimeError as exc:
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             err_msg = str(exc)
-            if "RESOURCE_EXHAUSTED" in err_msg or "context window is full" in err_msg.lower():
+            err_lower = err_msg.lower()
+            if (
+                "RESOURCE_EXHAUSTED" in err_msg
+                or "DEADLINE_EXCEEDED" in err_msg
+                or "context window is full" in err_lower
+                or "timeout" in err_lower
+            ):
                 metrics = _extract_turn_metrics(self._conversation, elapsed_ms)
                 self._close_conversation()
                 return AdapterResponse(
