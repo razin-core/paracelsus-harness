@@ -1,32 +1,28 @@
 # Paracelsus Roadmap
 
-## v0.1 (Current)
+> **Core Boundary Rule:** `paracelsus-harness` remains a lightweight, framework-independent deterministic safety core (`pydantic`, `httpx`, `typer`). UI, multi-agent orchestration, RAG, and SQL live in optional extras or separate companion packages.
+
+## v0.1 (Shipped: `v0.1.0` — `v0.1.2`)
 - Deterministic 3-gate verification harness (`Grounding -> Analyte-Scoped Units -> Two-Tier Physiology`) with `Targeted Repair (K=2)` and fail-closed `ABSTAIN`.
-- 12 versioned Tier-1 calculators (`MedCalc-Bench-Verified`, 240/240 `spec_parity`).
-- Language-agnostic declarative specs (`paracelsus_harness/specs/units.json`, `paracelsus_harness/specs/physiology_bounds.json`, `paracelsus_harness/specs/conformance_tests.json`).
-- Offline `ReplayAdapter` + OpenAI-compatible `llama-server` adapter (`enable_thinking=False`, `cache_prompt=True`) + optional in-process `LiteRTAdapter` (`--extra litert`, bridge to `v0.2` in-process runtime, multimodality, and Android Edge Port).
-- Resumable Colab L4 `M0..M3` ablation across `unsloth/*-UD-Q4_K_XL` (`Gemma 4` vs `MedGemma 2`).
+- 12 versioned Tier-1 calculators (`MedCalc-Bench-Verified`, `240/240 spec_parity`).
+- Packaged language-agnostic declarative specs (`paracelsus_harness/specs/*.json`).
+- Offline `ReplayAdapter`, `OpenAICompatibleAdapter` (`llama_server` + `openai_strict` profiles, transient retries), and optional in-process `LiteRTAdapter` (`--extra litert`).
+- Prompt-blind holdout `M0@1024–M3` ablation across 4 pinned `unsloth/*-UD-Q4_K_XL` models (`Gemma 4` vs `MedGemma 2`) and [`docs/EVALUATION_PROTOCOL.md`](docs/EVALUATION_PROTOCOL.md).
 
-## v0.2 (Planned)
-- **Evidence Workbench UI:** Two-column local FastAPI + React audit interface highlighting verified `norm_to_orig` evidence spans, gate verdicts, `ABSTAIN` diagnostics, **interactive follow-up prompts for `unmentioned_fields`** (re-running deterministic calculation as missing data is supplied), and a **mandatory startup acknowledgment modal** requiring confirmation that outputs are interpreted solely by a trained clinician-operator.
-- **Voice-to-Paracelsus (`via MedASR` / local ASR):** Dictated clinical notes transcribed to text before entering all 3 deterministic gates, catching ASR numeric/unit recognition errors (e.g., dropped decimals or missing units) via fail-closed `ABSTAIN`.
-- **Document Vision (Lab Slips & Structured Forms via `--mmproj`):** Multimodal extraction from photographed lab reports routed through Gate 2 (analyte-scoped units) and Gate 3 (physiology bounds) + deterministic calculators.
-- **Synthea / MIMIC-IV Demo Read-Only Text-to-SQL & FHIR:** FTS5 + FK schema pruning with strict read-only SQLite/DuckDB guardrails.
-- Expanded clinical calculator tiers beyond Tier-1.
+## v0.2.0 (In Progress — Core Safety & Evaluation Hardening)
+- **Clinical Safety Contract (Block A):** Explicit `PARTIAL` outcome under `strict_clinical`, `--abstain-on-incomplete`, and deterministic clinician-driven `resume_with_operator_inputs(...)` with `operator_supplied` provenance (zero LLM re-invocation).
+- **Programmatic `Partial Freeze` (Block B):** Freeze verified Turn-0 fields (including valid `not_mentioned` criteria) across Repair turns without mutating JSON Schema / GBNF / `LL_GUIDANCE` grammars.
+- **Gate 1 Structural Hardening (`GUARD_VERSION = 0.2.0`, Block C):** Modularized `guards/negation.py` & `guards/anchors.py`, nearest-preceding analyte-anchor check (`analyte_anchor_mismatch`), symmetric `absent` verification (`absent_without_negation_evidence` + `normal_antonym_patterns`), Unicode hyphen normalization, contrastive `", but"` override, and `temporally_unresolved` warning flag.
+- **Evaluation Transparency & Trace Privacy (Block D):** Dual `FAR (all)` / `FDR (answered)` with 95% Wilson CIs, provenance stamping (`guard_version`, `missing_criterion_policy`), offline per-gate replay (`M2_no_guards -> M2_G1 -> M2_G1_G2 -> M2_full`), `repair_regressions_by_final_status`, and `--redact-traces` (`sha256` + `len` scrubbing).
+- **Typed Callable Calculator Registry (Block E):** `CALCULATOR_DISPATCH` with 1-to-1 registry parity invariant.
+- **Upcoming `v0.2.0` Evaluation Milestones (Block F):** Fresh GPU ablation (`guard_version = 0.2.0` + `Partial Freeze` under `strict_clinical` & `benchmark_zero_fill`), live `LiteRT-LM` vs `llama-server` benchmark, and external blind evaluation split (zero metadata exposure).
 
-## v0.3 (Planned)
-- **Differential & Protocol Assistant (Clinician-Operator Mode):**
-  - Versioned local read-only clinical guideline index (**MOH Ukraine / WHO / ESC / NICE**) with `status: active | superseded`, order numbers, and effective dates — updated without retraining LLM weights.
-  - Strict `Gate 1` verbatim citation grounding for every protocol reference (fail-closed `ABSTAIN` when no active guideline supports a claim).
-  - Structured differential matrix (`Most Likely` / `Must-Not-Miss` / `Alternative`, grounded facts FOR/AGAINST, and targeted follow-up questions). Risk estimates come **strictly from validated clinical scales** (e.g., `HEART`, `Wells`, `CURB-65`) — **never** uncalibrated free-text LLM percentages.
+## v0.3 / Companion Packages (Post-`v0.2.0`)
+- **Sub-Criteria Decomposition for `HEART Score`:** Decompose `ecg` into verifiable boolean sub-criteria computed deterministically in Python.
+- **Thin Optional `paracelsus-mcp` Wrapper:** Expose calculators as external deterministic MCP tools (outside-in integration, default-deny host policy).
+- **Standalone `Evidence Workbench UI` (Separate Package):** FastAPI + React clinician-operator audit UI over `EngineOutput` and `resume_with_operator_inputs`, overlapping span rendering, interactive `unmentioned_fields` forms, and mandatory clinician qualification confirmation modal.
+- **Multimodal Lab OCR (`--mmproj`) & Voice (`MedASR`):** Opt-in windowed proximity grounding for OCR lab slips (strictly separate from text-note Gate 1) and ASR transcript verification.
+- **Read-Only Synthea / MIMIC-IV Text-to-SQL & FHIR (`sqlglot` AST allowlist)** and **Local Versioned Clinical Protocol Index (MOH Ukraine / WHO / ESC / NICE)**.
+- **Expanded Calculator Tiers**, **KrokFlow**, and **Android Edge Port (Kotlin / Rust)** sharing `paracelsus_harness/specs/*.json`.
 
 > **Explicit Non-Goal:** End-to-end diagnostic interpretation of raw 2D medical imaging (Radiology, Pathology, Dermatology, Ophthalmology) is out of scope for the verification harness, because no deterministic Python oracle exists to ground pixel-level diagnoses.
-
-## Distribution & Standalone Packaging (Post-v0.2 Hardening)
-- Triggered only after core verification gaps are closed and primary `v0.2` killer features (`Evidence Workbench UI`, interactive `unmentioned_fields` follow-up, `MedASR` voice / lab-slip intake) are verified end-to-end.
-- **Single-Binary Distribution (`paracelsus` / `paracelsus.exe`):** Bundle CLI, 3 deterministic gates, calculators, `specs/*.json`, and static `Evidence Workbench UI` (with startup clinician-operator acknowledgment modal) via `PyInstaller`/`Nuitka` (`--onefile`, ~25–45 MB) or native **Rust + Tauri** (~8–15 MB, sharing `specs/conformance_tests.json` with the Android Edge port).
-- **Decoupled Model Weights (`paracelsus setup`):** Keep multi-GB `GGUF` weights and `llama-server` outside the binary; first-run wizard detects local `Ollama`/`llama-server` or downloads pinned `SHA-256`-verified artifacts into `~/.cache/paracelsus/`.
-
-## Adjacent & Future Directions
-- **KrokFlow:** Spaced-repetition / clinical reasoning study workflows reusing deterministic spec verification.
-- **Android Edge Port (Kotlin / Rust):** Direct reuse of `paracelsus_harness/specs/units.json`, `paracelsus_harness/specs/physiology_bounds.json`, and `paracelsus_harness/specs/conformance_tests.json` for on-device offline verification.

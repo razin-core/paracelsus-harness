@@ -77,7 +77,8 @@ Evaluated on the frozen prompt-blind Tier-1 holdout slice (`12` calculators × `
 | `gemma-4-26B-A4B-it` | **M3** | 240 | **82.9%** (77.6–87.2%) | 94.6% | 87.7% | **11.7%** (8.2–16.3%) | **+8** (23/-15) | 5379 | 16.89 GB |
 
 > **Table notes:**
-> - **Guard version provenance:** The `M1–M3` ablation table above was produced with `guard_version = 0.1.0` (`v0.1.0` / `v0.1.1`). Edge-case guard hardenings in `v0.1.2` (`guard_version = 0.1.1`) were validated offline on unit/conformance tests and saved `dev` traces; GPU holdout ablation was not re-run.
+> - **Guard version provenance:** The `M1–M3` ablation table above was produced with `guard_version = 0.1.0` (`v0.1.0` / `v0.1.1`). Edge-case guard hardenings in `v0.1.2` (`guard_version = 0.1.1`) and `v0.2.0-dev` (`guard_version = 0.2.0`) were validated offline on unit/conformance tests and saved traces; GPU holdout ablation has not yet been re-run.
+> - **FAR vs. FDR:** `FAR` (`n_false_answers / n_total`) measures false answers over all cases; `FDR` (`n_false_answers / n_answered`, `1 - Acc-on-Answered`) measures false discovery rate on answered cases. Both are emitted in `EvalMetrics` and `format_ablation_markdown`.
 > - **Repair Net `+X (R/-F)`:** `R` = cases recovered from `ABSTAIN → Correct` on Turn 1–2; `-F` = safety regressions (`ABSTAIN → False Answer`), not broken `M2` correct answers.
 > - **`M0` token budget (`max_tokens=1024`):** `0.0–1.7%` unparsed across all 4 models (`100%` coverage on both `26B-A4B` models), eliminating truncation bias from `v0.1.0`'s `512`-token cap.
 > - **Why `M1 < M0`:** `M0` allows free-text chain-of-thought before `Answer:`, whereas `M1` forces a single-token self-calculated number inside constrained JSON (`--reasoning-budget 0`) without Python execution — confirming that structured output *without* deterministic execution degrades clinical math.
@@ -96,6 +97,13 @@ Evaluated on the frozen prompt-blind Tier-1 holdout slice (`12` calculators × `
 - **All 7 quantitative formula calculators (`BMI`, `BSA Mosteller`, `Corrected Calcium`, `MELD-Na 2016`, `CKD-EPI 2021`, `Cockcroft-Gault`, `Anion Gap` — `140` holdout cases):** both `MedGemma 2 E4B` and `26B-A4B` achieve **`135 / 140` (`96.4%` Overall Acc)**, **`100.0%` Accuracy-on-Answered**, and **`0 / 140` (`0.0%`) False-Answer Rate** (`5` clean `ABSTAIN`). On threshold-based `CURB-65`, `26B-A4B` reaches **`19 / 20`, `0` FAR**.
 - **Residual FAR localization (`29 / 29` on `26B-A4B`):** `100%` of false answers occur on the 4 subjective clinical-judgment score scales — `HEART Score` (`15/29`, `5/20` correct due to subjective history/ECG suspicion tiers), `CHA2DS2-VASc` (`6/29`, `14/20`), `Wells DVT` (`6/29`, `11/20`), and `Wells PE` (`2/29`, `16/20`).
 - **JSON validity:** `100.0%` (`0` invalid JSON turns) across `medgemma-2-26B-A4B`, `gemma-4-E4B`, and `gemma-4-26B-A4B`; `medgemma-2-E4B` hit the `2048`-token cap on 3 `cockcroft_gault_crcl` notes (all safely caught by the harness).
+
+## What This Build Does Not Claim
+
+- **Not a medical device:** Outputs are strictly non-diagnostic / research-only and require interpretation by a qualified clinician-operator.
+- **No external clinical truth oracle:** Verbatim grounding proves a quote appears in the input note; it cannot detect plausible fabricated clinical facts or silent omissions (`not_mentioned`) written by an adversary or upstream note author.
+- **No zero-FAR guarantee on subjective scales:** Residual false answers concentrate in subjective clinical-judgment scales (`HEART`, `CHA2DS2-VASc`, `Wells DVT/PE`), not formula arithmetic.
+- **No fresh GPU re-run yet for `guard_version 0.2.0`:** Published `M0@1024–M3` GPU numbers remain anchored to `guard_version 0.1.0` until Block F GPU ablation completes.
 
 ## License
 
