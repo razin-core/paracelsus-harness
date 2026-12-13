@@ -6,12 +6,17 @@ from typing import Any
 
 import pytest
 
-from paracelsus_harness.calculators.dispatch import compute_calculator
-from paracelsus_harness.calculators.registry import get_calculator_spec
+from paracelsus_harness.calculators.dispatch import CALCULATOR_DISPATCH, compute_calculator
+from paracelsus_harness.calculators.registry import get_calculator_spec, list_calculator_slugs
 from paracelsus_harness.guards.pipeline import run_all_guards
 from paracelsus_harness.specs import load_spec_json
 
 VECTORS: list[dict[str, Any]] = load_spec_json("conformance_tests.json")
+
+
+def test_calculator_dispatch_matches_registry_one_to_one() -> None:
+    assert set(CALCULATOR_DISPATCH.keys()) == set(list_calculator_slugs())
+    assert len(CALCULATOR_DISPATCH) == 12
 
 
 def test_conformance_suite_has_minimum_60_vectors() -> None:
