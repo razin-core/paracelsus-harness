@@ -240,7 +240,9 @@ def check_analyte_anchor(
     if nearest_end >= 0:
         return bool(nearest_analytes & compatible)
 
-    return False
+    # Negative-conflict mode: when no competing known analyte anchor appears in quote_prefix
+    # or left_ctx (e.g. tabular lab rows or long prose), do not false-reject.
+    return True
 
 
 def has_analyte_numeric_mention(text_slice: str, analyte_id: str | None) -> bool:

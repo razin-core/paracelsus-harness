@@ -28,6 +28,7 @@ class FieldPolicy:
     strict_abstain_if_missing: bool = False
     anchor_terms: tuple[str, ...] = ()
     normal_antonym_patterns: tuple[str, ...] = ()
+    require_explicit_negation_for_absent: bool = True
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,6 +78,7 @@ def _crit(
     *,
     allow_family_history: bool = False,
     normal_antonym_patterns: tuple[str, ...] = (),
+    require_explicit_negation_for_absent: bool = True,
 ) -> FieldPolicy:
     return FieldPolicy(
         name=name,
@@ -87,6 +89,7 @@ def _crit(
         default_value=False,
         allow_family_history=allow_family_history,
         normal_antonym_patterns=normal_antonym_patterns,
+        require_explicit_negation_for_absent=require_explicit_negation_for_absent,
     )
 
 
@@ -222,7 +225,11 @@ CALCULATOR_SPECS: tuple[CalculatorSpec, ...] = (
                 strict_abstain_if_missing=True,
             ),
             _num("heart_rate", "heart_rate", "bpm", "Heart rate or pulse."),
-            _crit("immobilization_3d", "Immobilization for at least 3 days."),
+            _crit(
+                "immobilization_3d",
+                "Immobilization for at least 3 days.",
+                require_explicit_negation_for_absent=False,
+            ),
             _crit("surgery_4w", "Surgery in the previous 4 weeks."),
             _crit("prior_pe", "Previously documented Pulmonary Embolism."),
             _crit("prior_dvt", "Previously documented Deep Vein Thrombosis."),
@@ -258,6 +265,7 @@ CALCULATOR_SPECS: tuple[CalculatorSpec, ...] = (
                 "calf_swelling_gt_3cm",
                 "Calf swelling >3 cm compared to the asymptomatic leg.",
                 normal_antonym_patterns=("symmetric", "symmetrical"),
+                require_explicit_negation_for_absent=False,
             ),
             _crit(
                 "pitting_edema_symptomatic_leg",
@@ -269,8 +277,16 @@ CALCULATOR_SPECS: tuple[CalculatorSpec, ...] = (
                 "Collateral (nonvaricose) superficial veins present.",
             ),
             _crit("prior_dvt", "Previously documented Deep Vein Thrombosis."),
-            _crit("bedridden_gt_3d", "Recently bedridden >3 days."),
-            _crit("major_surgery_12w", "Major surgery within 12 weeks."),
+            _crit(
+                "bedridden_gt_3d",
+                "Recently bedridden >3 days.",
+                require_explicit_negation_for_absent=False,
+            ),
+            _crit(
+                "major_surgery_12w",
+                "Major surgery within 12 weeks.",
+                require_explicit_negation_for_absent=False,
+            ),
             _judg_bool(
                 "alternative_dx_as_likely",
                 "Alternative diagnosis to DVT as likely or more likely.",
@@ -331,7 +347,11 @@ CALCULATOR_SPECS: tuple[CalculatorSpec, ...] = (
                 "Diabetes mellitus.",
                 normal_antonym_patterns=("euglycemic", "normoglycemic"),
             ),
-            _crit("obesity", "Obesity (BMI >= 30)."),
+            _crit(
+                "obesity",
+                "Obesity (BMI >= 30).",
+                require_explicit_negation_for_absent=False,
+            ),
             _crit(
                 "smoking",
                 "Current or recent smoking history.",
@@ -356,10 +376,15 @@ CALCULATOR_SPECS: tuple[CalculatorSpec, ...] = (
             _num("bilirubin", "bilirubin", "mg/dL", "Total serum bilirubin."),
             _num("inr", "inr", "dimensionless", "International Normalized Ratio (INR)."),
             _num("sodium", "sodium", "mEq/L", "Serum sodium."),
-            _crit("dialysis_twice_past_week", "Dialysis at least twice in the past week."),
+            _crit(
+                "dialysis_twice_past_week",
+                "Dialysis at least twice in the past week.",
+                require_explicit_negation_for_absent=False,
+            ),
             _crit(
                 "cvvhd_24h_past_week",
                 "Continuous veno-venous hemodialysis for >=24 hours in the past week.",
+                require_explicit_negation_for_absent=False,
             ),
         ),
     ),

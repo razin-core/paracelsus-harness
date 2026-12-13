@@ -654,7 +654,10 @@ def _validate_criterion_or_judgment(
 
     if status == "absent":
         if policy.value_type == "bool":
-            if policy.field_kind == "clinical_criterion":
+            if (
+                policy.field_kind == "clinical_criterion"
+                and policy.require_explicit_negation_for_absent
+            ):
                 has_evidence = False
                 for norm_start, norm_end, _, _, _q in found_spans:
                     norm_quote = norm_note[norm_start:norm_end]

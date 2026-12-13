@@ -650,6 +650,24 @@ def test_analyte_anchor_mismatch_on_dense_lab_lines() -> None:
         for v in res_mismatch.violations
     )
 
+    # Tabular numeric value with no local competing anchor -> PASS (negative-conflict mode)
+    note_table = "58yo male. Admission table row: 1.2 mg/dL."
+    res_table = run_grounding_guard(
+        spec,
+        note_table,
+        {
+            "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+            "age": {"status": "present", "raw_quote": "58yo", "value": 58.0, "unit": "years"},
+            "creatinine": {
+                "status": "present",
+                "raw_quote": "1.2 mg/dL",
+                "value": 1.2,
+                "unit": "mg/dL",
+            },
+        },
+    )
+    assert res_table.passed is True
+
 
 def test_symmetric_absent_verification_and_normal_antonyms() -> None:
     # 1. Valid normal antonym ("alert and oriented") passes confusion=absent
@@ -713,6 +731,31 @@ def test_symmetric_absent_verification_and_normal_antonyms() -> None:
         v.field_name == "chf" and v.code == "absent_without_negation_evidence"
         for v in res_bad_absent.violations
     )
+
+    # 3. Threshold/temporal criterion (calf_swelling_gt_3cm) negated by measurement -> PASS
+    spec_dvt = get_calculator_spec("wells_dvt")
+    note_dvt = "Exam shows calf difference 1.4 cm between legs."
+    dvt_params = {
+        f.name: (
+            {"status": "not_mentioned", "raw_quotes": [], "rationale": "n/a", "value": None}
+            if f.field_kind == "clinical_judgment"
+            else {"status": "not_mentioned", "raw_quote": None, "value": None}
+        )
+        for f in spec_dvt.fields
+    }
+    dvt_params["calf_swelling_gt_3cm"] = {
+        "status": "absent",
+        "raw_quote": "calf difference 1.4 cm",
+        "value": False,
+    }
+    res_dvt = run_grounding_guard(
+        spec_dvt,
+        note_dvt,
+        dvt_params,
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert res_dvt.passed is True
+    assert res_dvt.normalized_params["calf_swelling_gt_3cm"] is False
 
 
 def test_unicode_non_breaking_hyphen_and_contrastive_but_and_temporally_unresolved() -> None:
