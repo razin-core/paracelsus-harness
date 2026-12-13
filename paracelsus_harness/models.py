@@ -16,6 +16,8 @@ CriterionStatus = Literal["present", "absent", "not_mentioned", "conflicting"]
 AgeGroup = Literal["adult", "pediatric", "all_ages"]
 FieldKind = Literal["numeric_measurement", "clinical_criterion", "clinical_judgment"]
 ResultCompleteness = Literal["complete", "zero_filled", "incomplete"]
+OutcomeType = Literal["ANSWERED", "PARTIAL", "ABSTAIN"]
+ParameterSource = Literal["extracted", "default_zero_fill", "operator_supplied"]
 
 GateName = Literal["grounding_guard", "unit_guard", "physiology_guard"]
 ViolationCode = Literal[
@@ -209,10 +211,11 @@ class EngineOutput(BaseModel):
     temporal_mode: TemporalMode
     missing_criterion_policy: MissingCriterionPolicy = "strict_clinical"
     result_completeness: ResultCompleteness = "complete"
-    outcome: Literal["ANSWERED", "ABSTAIN"]
+    outcome: OutcomeType
     calculated_answer: float | int | None = None
     z_model_calculated_answer: float | None = None
     unmentioned_fields: list[str] = Field(default_factory=list)
+    parameter_provenance: dict[str, ParameterSource] = Field(default_factory=dict)
     clinical_flags: list[ClinicalFlag] = Field(default_factory=list)
     turns: list[TurnTrace]
 

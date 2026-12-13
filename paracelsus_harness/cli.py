@@ -119,6 +119,13 @@ def run_cmd(
     max_repair_turns: Annotated[
         int, typer.Option("--max-repair-turns", min=0, max=5, help="Max Targeted Repair turns.")
     ] = 2,
+    abstain_on_incomplete: Annotated[
+        bool,
+        typer.Option(
+            "--abstain-on-incomplete",
+            help="Return ABSTAIN instead of PARTIAL when strict_clinical has unmentioned fields.",
+        ),
+    ] = False,
     case_id: Annotated[
         str, typer.Option("--case-id", help="Identifier for provenance trace.")
     ] = "cli_case",
@@ -152,6 +159,7 @@ def run_cmd(
             adapter=adapter,
             model_id=model,
             max_repair_turns=max_repair_turns,
+            abstain_on_incomplete=abstain_on_incomplete,
         )
         result = engine.run_case(
             case_id=case_id,
@@ -160,6 +168,12 @@ def run_cmd(
             temporal_mode=cast(TemporalMode, temporal_mode),
             missing_criterion_policy=cast(MissingCriterionPolicy, missing_policy),
             mode="run",
+        )
+
+    if result.outcome == "PARTIAL":
+        typer.echo(
+            f"[PARTIAL] Incomplete calculation; unmentioned_fields={result.unmentioned_fields}",
+            err=True,
         )
 
     if output_jsonl is not None:

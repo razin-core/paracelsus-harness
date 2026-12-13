@@ -15,17 +15,22 @@ from paracelsus_harness import (
 )
 from paracelsus_harness.adapters.base import ModelAdapter
 from paracelsus_harness.calculators.dispatch import compute_calculator
-from paracelsus_harness.calculators.registry import get_calculator_spec
+from paracelsus_harness.calculators.registry import CalculatorSpec, get_calculator_spec
+from paracelsus_harness.guards.physiology import run_physiology_guard
 from paracelsus_harness.guards.pipeline import run_all_guards
+from paracelsus_harness.guards.units import compute_guard_status, run_unit_guard
 from paracelsus_harness.models import (
     ClinicalFlag,
     EngineOutput,
     GuardResult,
     GuardViolation,
     MissingCriterionPolicy,
+    OutcomeType,
+    ParameterSource,
     ProvenanceMeta,
     ResultCompleteness,
     TemporalMode,
+    TurnMetrics,
     TurnTrace,
 )
 from paracelsus_harness.prompts import (
@@ -91,19 +96,124 @@ def _invalid_json_guard_result(message: str) -> GuardResult:
     )
 
 
-def _compute_completeness(
+def _resolve_outcome_and_completeness(
     *,
-    outcome: str,
+    guard_passed: bool,
     unmentioned_fields: list[str],
     missing_criterion_policy: MissingCriterionPolicy,
-) -> ResultCompleteness:
-    if outcome != "ANSWERED":
-        return "incomplete"
+    abstain_on_incomplete: bool,
+) -> tuple[OutcomeType, ResultCompleteness]:
+    if not guard_passed:
+        return "ABSTAIN", "incomplete"
     if not unmentioned_fields:
-        return "complete"
+        return "ANSWERED", "complete"
     if missing_criterion_policy == "benchmark_zero_fill":
-        return "zero_filled"
-    return "incomplete"
+        return "ANSWERED", "zero_filled"
+    if abstain_on_incomplete:
+        return "ABSTAIN", "incomplete"
+    return "PARTIAL", "incomplete"
+
+
+def _build_initial_provenance(
+    normalized_params: dict[str, float | int | bool | str],
+    unmentioned_fields: list[str],
+) -> dict[str, ParameterSource]:
+    unmentioned_set = set(unmentioned_fields)
+    return {
+        name: ("default_zero_fill" if name in unmentioned_set else "extracted")
+        for name in normalized_params
+    }
+
+
+def _zero_turn_metrics() -> TurnMetrics:
+    return TurnMetrics(
+        prompt_tokens=0,
+        completion_tokens=0,
+        cached_tokens=0,
+        prefill_ms=0.0,
+        decode_ms=0.0,
+        total_latency_ms=0.0,
+        decode_tok_s=0.0,
+    )
+
+
+def _normalize_operator_entry(
+    spec: CalculatorSpec,
+    field_name: str,
+    raw_val: Any,
+) -> tuple[dict[str, Any] | None, float | int | bool | str | None, GuardViolation | None]:
+    """Validate an operator-supplied input for Gate 2 (numeric) or direct typed merge."""
+    policy = spec.field_map[field_name]
+    if policy.field_kind == "numeric_measurement":
+        if isinstance(raw_val, dict):
+            val = raw_val.get("value")
+            unit = raw_val.get("unit", policy.canonical_unit)
+            raw_quote = raw_val.get("raw_quote")
+        elif isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool):
+            val = float(raw_val)
+            unit = policy.canonical_unit
+            raw_quote = None
+        else:
+            return (
+                None,
+                None,
+                GuardViolation(
+                    gate="unit_guard",
+                    field_name=field_name,
+                    code="value_not_in_quote",
+                    message=(
+                        f"Operator input for numeric field '{field_name}' must be a number "
+                        "or {'value': ..., 'unit': ...}."
+                    ),
+                ),
+            )
+        return (
+            {
+                "status": "present",
+                "raw_quote": raw_quote,
+                "value": val,
+                "unit": unit,
+            },
+            None,
+            None,
+        )
+
+    unwrapped = raw_val.get("value") if isinstance(raw_val, dict) else raw_val
+    if policy.value_type == "bool":
+        if not isinstance(unwrapped, bool):
+            return (
+                None,
+                None,
+                GuardViolation(
+                    gate="grounding_guard",
+                    field_name=field_name,
+                    code="value_not_in_quote",
+                    message=f"Operator input for '{field_name}' must be bool.",
+                ),
+            )
+        return None, unwrapped, None
+
+    if policy.value_type == "enum":
+        if (
+            not isinstance(unwrapped, str)
+            or policy.enum_values is None
+            or unwrapped not in policy.enum_values
+        ):
+            return (
+                None,
+                None,
+                GuardViolation(
+                    gate="grounding_guard",
+                    field_name=field_name,
+                    code="value_not_in_quote",
+                    message=(
+                        f"Operator input for '{field_name}' must be one of {policy.enum_values!r}."
+                    ),
+                ),
+            )
+        return None, unwrapped, None
+
+    return None, None, None
 
 
 class ParacelsusEngine:
@@ -117,6 +227,7 @@ class ParacelsusEngine:
         max_repair_turns: int = 2,
         include_max_length: bool = True,
         gguf_sha256: str | None = None,
+        abstain_on_incomplete: bool = False,
     ) -> None:
         if max_repair_turns < 0 or max_repair_turns > 5:
             raise ValueError("max_repair_turns must be between 0 and 5.")
@@ -125,6 +236,7 @@ class ParacelsusEngine:
         self.max_repair_turns = max_repair_turns
         self.include_max_length = include_max_length
         self.gguf_sha256 = gguf_sha256
+        self.abstain_on_incomplete = abstain_on_incomplete
 
     def run_case(
         self,
@@ -137,6 +249,7 @@ class ParacelsusEngine:
         missing_criterion_policy: MissingCriterionPolicy = "strict_clinical",
         mode: SchemaMode = "run",
         max_tokens: int = 2048,
+        abstain_on_incomplete: bool | None = None,
     ) -> EngineOutput:
         """Execute Turn 0 -> Verify -> Targeted Repair (K=2) -> ANSWERED / ABSTAIN."""
         spec = get_calculator_spec(calculator_id)
@@ -242,14 +355,26 @@ class ParacelsusEngine:
             )
 
             if guard_result.passed:
-                calculated_answer, calc_flags = compute_calculator(
-                    spec.slug, guard_result.normalized_params
+                effective_abstain = (
+                    self.abstain_on_incomplete
+                    if abstain_on_incomplete is None
+                    else abstain_on_incomplete
                 )
-                all_flags: list[ClinicalFlag] = [*guard_result.clinical_flags, *calc_flags]
-                completeness = _compute_completeness(
-                    outcome="ANSWERED",
+                outcome, completeness = _resolve_outcome_and_completeness(
+                    guard_passed=True,
                     unmentioned_fields=guard_result.unmentioned_fields,
                     missing_criterion_policy=missing_criterion_policy,
+                    abstain_on_incomplete=effective_abstain,
+                )
+                all_flags: list[ClinicalFlag] = list(guard_result.clinical_flags)
+                calculated_answer: float | int | None = None
+                if outcome != "ABSTAIN":
+                    calculated_answer, calc_flags = compute_calculator(
+                        spec.slug, guard_result.normalized_params
+                    )
+                    all_flags.extend(calc_flags)
+                param_prov = _build_initial_provenance(
+                    guard_result.normalized_params, guard_result.unmentioned_fields
                 )
                 return EngineOutput(
                     regulatory_disclaimer=REGULATORY_DISCLAIMER,
@@ -268,10 +393,11 @@ class ParacelsusEngine:
                     temporal_mode=temporal_mode,
                     missing_criterion_policy=missing_criterion_policy,
                     result_completeness=completeness,
-                    outcome="ANSWERED",
+                    outcome=outcome,
                     calculated_answer=calculated_answer,
                     z_model_calculated_answer=turn0_z_answer,
                     unmentioned_fields=list(guard_result.unmentioned_fields),
+                    parameter_provenance=param_prov,
                     clinical_flags=all_flags,
                     turns=turns,
                 )
@@ -306,8 +432,178 @@ class ParacelsusEngine:
             calculated_answer=None,
             z_model_calculated_answer=turn0_z_answer,
             unmentioned_fields=final_unmentioned,
+            parameter_provenance=_build_initial_provenance(
+                last_guard.normalized_params if last_guard else {},
+                final_unmentioned,
+            ),
             clinical_flags=final_flags,
             turns=turns,
+        )
+
+    def resume_with_operator_inputs(
+        self,
+        previous_output: EngineOutput,
+        operator_inputs: dict[str, Any],
+        *,
+        allow_overwrite_grounded: bool = False,
+        abstain_on_incomplete: bool | None = None,
+    ) -> EngineOutput:
+        """Deterministically complete a PARTIAL or ABSTAIN output using clinician-supplied values.
+
+        Never re-invokes the LLM. Runs operator values through Gate 2 (units) and Gate 3
+        (physiology), stamps 'operator_supplied' provenance, and recomputes the calculator.
+        """
+        if not previous_output.turns:
+            raise ValueError("previous_output must contain at least one TurnTrace.")
+        spec = get_calculator_spec(previous_output.calculator_id)
+        last_turn = previous_output.turns[-1]
+        base_guard = last_turn.guard_result
+
+        base_params = dict(base_guard.normalized_params)
+        base_unmentioned = list(base_guard.unmentioned_fields)
+        unmentioned_set = set(base_unmentioned)
+        missing_or_unmentioned = unmentioned_set | {
+            f.name for f in spec.fields if f.name not in base_params
+        }
+
+        for field_name in operator_inputs:
+            if field_name not in spec.field_map:
+                raise ValueError(f"Unknown field {field_name!r} for calculator '{spec.slug}'.")
+            if field_name not in missing_or_unmentioned and not allow_overwrite_grounded:
+                raise ValueError(
+                    f"Field {field_name!r} is already grounded; "
+                    "pass allow_overwrite_grounded=True to override."
+                )
+
+        superseded_fields = set(operator_inputs.keys())
+        violations: list[GuardViolation] = [
+            v for v in base_guard.violations if v.field_name not in superseded_fields
+        ]
+
+        op_numeric_raw: dict[str, Any] = {}
+        for field_name, raw_val in operator_inputs.items():
+            num_payload, direct_val, err = _normalize_operator_entry(spec, field_name, raw_val)
+            if err is not None:
+                violations.append(err)
+            elif num_payload is not None:
+                op_numeric_raw[field_name] = num_payload
+            elif direct_val is not None:
+                base_params[field_name] = direct_val
+
+        remaining_unmentioned = [f for f in base_unmentioned if f not in superseded_fields]
+        kept_flags = [
+            fl
+            for fl in base_guard.clinical_flags
+            if not (
+                fl.field_name in superseded_fields
+                and fl.flag_code
+                in {"documented_assumption", "incomplete_score_unmentioned_criteria"}
+            )
+            and not (
+                fl.field_name == "age"
+                and "age" in superseded_fields
+                and fl.flag_code == "population_warning"
+            )
+        ]
+
+        st_pre, passed_pre = compute_guard_status(violations, bool(kept_flags))
+        pre_guard = GuardResult(
+            status=st_pre,
+            passed=passed_pre,
+            normalized_params=base_params,
+            verified_spans=list(base_guard.verified_spans),
+            unmentioned_fields=remaining_unmentioned,
+            violations=violations,
+            clinical_flags=kept_flags,
+        )
+
+        g2 = run_unit_guard(spec, op_numeric_raw, pre_guard)
+        g3 = run_physiology_guard(
+            spec,
+            g2,
+            missing_criterion_policy=previous_output.missing_criterion_policy,
+        )
+
+        final_violations = list(g3.violations)
+        for policy in spec.fields:
+            if not policy.allow_not_mentioned and policy.name not in g3.normalized_params:
+                if not any(
+                    v.field_name == policy.name and v.code == "missing_required"
+                    for v in final_violations
+                ):
+                    final_violations.append(
+                        GuardViolation(
+                            gate="grounding_guard",
+                            field_name=policy.name,
+                            code="missing_required",
+                            message=f"Required field '{policy.name}' is still missing.",
+                        )
+                    )
+        final_status, final_passed = compute_guard_status(final_violations, bool(g3.clinical_flags))
+        final_guard = GuardResult(
+            status=final_status,
+            passed=final_passed,
+            normalized_params=dict(g3.normalized_params),
+            verified_spans=list(g3.verified_spans),
+            unmentioned_fields=list(g3.unmentioned_fields),
+            violations=final_violations,
+            clinical_flags=list(g3.clinical_flags),
+        )
+
+        resume_trace = TurnTrace(
+            turn_index=len(previous_output.turns),
+            prompt_sha256_prefix=last_turn.prompt_sha256_prefix,
+            raw_response_text="[operator_resume]",
+            valid_json=True,
+            parsed_payload={"operator_inputs": dict(operator_inputs)},
+            guard_result=final_guard,
+            repair_feedback_sent=None,
+            metrics=_zero_turn_metrics(),
+        )
+        all_turns = [*previous_output.turns, resume_trace]
+
+        param_prov: dict[str, ParameterSource] = dict(previous_output.parameter_provenance)
+        if not param_prov:
+            param_prov = _build_initial_provenance(base_guard.normalized_params, base_unmentioned)
+        for field_name in operator_inputs:
+            if field_name in final_guard.normalized_params:
+                param_prov[field_name] = "operator_supplied"
+
+        effective_abstain = (
+            self.abstain_on_incomplete
+            if abstain_on_incomplete is None
+            else abstain_on_incomplete
+        )
+        outcome, completeness = _resolve_outcome_and_completeness(
+            guard_passed=final_guard.passed,
+            unmentioned_fields=final_guard.unmentioned_fields,
+            missing_criterion_policy=previous_output.missing_criterion_policy,
+            abstain_on_incomplete=effective_abstain,
+        )
+
+        all_flags = list(final_guard.clinical_flags)
+        calculated_answer: float | int | None = None
+        if outcome != "ABSTAIN":
+            calculated_answer, calc_flags = compute_calculator(
+                spec.slug, final_guard.normalized_params
+            )
+            all_flags.extend(calc_flags)
+
+        return EngineOutput(
+            regulatory_disclaimer=previous_output.regulatory_disclaimer,
+            provenance=previous_output.provenance,
+            case_id=previous_output.case_id,
+            calculator_id=previous_output.calculator_id,
+            temporal_mode=previous_output.temporal_mode,
+            missing_criterion_policy=previous_output.missing_criterion_policy,
+            result_completeness=completeness,
+            outcome=outcome,
+            calculated_answer=calculated_answer,
+            z_model_calculated_answer=previous_output.z_model_calculated_answer,
+            unmentioned_fields=list(final_guard.unmentioned_fields),
+            parameter_provenance=param_prov,
+            clinical_flags=all_flags,
+            turns=all_turns,
         )
 
 

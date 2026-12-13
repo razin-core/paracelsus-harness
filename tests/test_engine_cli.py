@@ -147,9 +147,116 @@ def test_engine_result_completeness_zero_filled_vs_incomplete() -> None:
         patient_note=note,
         missing_criterion_policy="strict_clinical",
     )
-    assert out_strict.outcome == "ANSWERED"
+    assert out_strict.outcome == "PARTIAL"
     assert out_strict.result_completeness == "incomplete"
     assert out_strict.calculated_answer == 1
+    assert out_strict.parameter_provenance["age"] == "extracted"
+    assert out_strict.parameter_provenance["chf"] == "default_zero_fill"
+
+    out_strict_abstain = ParacelsusEngine(
+        ReplayAdapter(responses=[payload]),
+        model_id="m",
+        abstain_on_incomplete=True,
+    ).run_case(
+        case_id="c_strict_abstain",
+        calculator_id="cha2ds2_vasc",
+        patient_note=note,
+        missing_criterion_policy="strict_clinical",
+    )
+    assert out_strict_abstain.outcome == "ABSTAIN"
+    assert out_strict_abstain.calculated_answer is None
+    assert out_strict_abstain.result_completeness == "incomplete"
+
+
+def test_resume_with_operator_inputs_upgrades_partial_and_enforces_gates_2_3() -> None:
+    import pytest
+
+    note = "70-year-old male admitted for AFib evaluation."
+    payload = json.dumps(
+        {
+            "extraction_notes": "Only age and sex documented.",
+            "parameters": {
+                "age": {
+                    "status": "present",
+                    "raw_quote": "70-year-old",
+                    "value": 70.0,
+                    "unit": "year-old",
+                },
+                "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+                "chf": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "hypertension": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "stroke_tia_te": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "vascular_disease": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "diabetes": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            },
+        }
+    )
+    adapter = ReplayAdapter(responses=[payload])
+    engine = ParacelsusEngine(adapter, model_id="m")
+    partial = engine.run_case(
+        case_id="c_resume",
+        calculator_id="cha2ds2_vasc",
+        patient_note=note,
+        missing_criterion_policy="strict_clinical",
+    )
+    assert partial.outcome == "PARTIAL"
+    assert len(adapter.calls) == 1
+
+    completed = engine.resume_with_operator_inputs(
+        partial,
+        {
+            "chf": True,
+            "hypertension": True,
+            "stroke_tia_te": False,
+            "vascular_disease": False,
+            "diabetes": False,
+        },
+    )
+    # Zero LLM calls on resume
+    assert len(adapter.calls) == 1
+    assert completed.outcome == "ANSWERED"
+    assert completed.result_completeness == "complete"
+    assert completed.unmentioned_fields == []
+    assert completed.calculated_answer == 3  # age 70 (+1) + chf (+1) + htn (+1)
+    assert completed.parameter_provenance["chf"] == "operator_supplied"
+    assert completed.parameter_provenance["age"] == "extracted"
+
+    # Rejects unknown field or silent overwrite of grounded field
+    with pytest.raises(ValueError, match="Unknown field"):
+        engine.resume_with_operator_inputs(partial, {"nonexistent": True})
+    with pytest.raises(ValueError, match="already grounded"):
+        engine.resume_with_operator_inputs(partial, {"age": 50.0})
+
+    # Numeric ABSTAIN -> operator supplies valid converted unit (m -> cm) vs impossible bound
+    bmi_adapter = ReplayAdapter(
+        responses=[
+            _bmi_payload(80.0, "kg", "80 kg", None, None, None),
+            _bmi_payload(80.0, "kg", "80 kg", None, None, None),
+        ]
+    )
+    bmi_engine = ParacelsusEngine(bmi_adapter, model_id="m")
+    abstained = bmi_engine.run_case(
+        case_id="bmi_missing",
+        calculator_id="bmi",
+        patient_note="Patient weighs 80 kg.",
+    )
+    assert abstained.outcome == "ABSTAIN"
+
+    # Impossible height (1.8 cm) blocked by Gate 3
+    bad_resume = bmi_engine.resume_with_operator_inputs(
+        abstained, {"height": {"value": 1.8, "unit": "cm"}}
+    )
+    assert bad_resume.outcome == "ABSTAIN"
+    assert bad_resume.calculated_answer is None
+
+    # Valid height in meters converted by Gate 2 -> ANSWERED
+    good_resume = bmi_engine.resume_with_operator_inputs(
+        abstained, {"height": {"value": 1.8, "unit": "m"}}
+    )
+    assert good_resume.outcome == "ANSWERED"
+    assert good_resume.result_completeness == "complete"
+    assert good_resume.parameter_provenance["height"] == "operator_supplied"
+    assert round(float(good_resume.calculated_answer or 0.0), 2) == 24.69
 
 
 def test_cli_eval_requires_explicit_missing_policy() -> None:
