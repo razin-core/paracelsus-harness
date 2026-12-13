@@ -806,6 +806,19 @@ def _parse_model_list(raw: str) -> list[str]:
     return selected
 
 
+def _detect_git_commit(repo_root: Path) -> str | None:
+    try:
+        out = subprocess.check_output(
+            ["git", "-C", str(repo_root), "rev-parse", "--short", "HEAD"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+        ).strip()
+        return out or None
+    except Exception:
+        return None
+
+
 def _run_model_ablation(
     *,
     artifact: ModelArtifact,
@@ -817,11 +830,15 @@ def _run_model_ablation(
     run_m123: bool = True,
     m0_max_tokens: int = 1024,
     ctx_size: int = 8192,
+    missing_criterion_policy: str = "benchmark_zero_fill",
 ) -> dict[str, Any]:
     """Run resumable M1/M2/M3 (+ optional M0) ablation for one pinned GGUF on Colab GPU."""
+    from typing import cast
+
     from paracelsus_harness.adapters.openai_compat import OpenAICompatibleAdapter
     from paracelsus_harness.engine import ParacelsusEngine, append_trace_jsonl
     from paracelsus_harness.eval.grader import parse_m0_answer
+    from paracelsus_harness.models import MissingCriterionPolicy
     from paracelsus_harness.prompts import build_m0_prompt
 
     models_dir = Path("/content/hf_cache")
@@ -877,7 +894,9 @@ def _run_model_ablation(
                         patient_note=case["patient_note"],
                         question=case.get("question"),
                         temporal_mode="admission_baseline",
-                        missing_criterion_policy="benchmark_zero_fill",
+                        missing_criterion_policy=cast(
+                            MissingCriterionPolicy, missing_criterion_policy
+                        ),
                         mode="eval",
                     )
                     append_trace_jsonl(out, m123_path)
@@ -941,6 +960,7 @@ def _run_model_ablation(
             "filename": artifact.filename,
             "gguf_sha256": gguf_sha256,
             "llama_server_version": server_version,
+            "missing_criterion_policy": missing_criterion_policy,
             "vram_after_load": vram_loaded,
             "vram_after_run": vram_peak,
             "m123_jsonl": m123_path.name,
@@ -970,6 +990,8 @@ def _cmd_worker_ablation(args: argparse.Namespace) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
     sys.path.insert(0, str(work_dir))
 
+    from paracelsus_harness import GUARD_VERSION, PROMPT_VERSION
+
     cases = [
         json.loads(line)
         for line in (work_dir / "ablation_cases.jsonl").read_text(encoding="utf-8").splitlines()
@@ -978,7 +1000,7 @@ def _cmd_worker_ablation(args: argparse.Namespace) -> int:
     model_keys = _parse_model_list(args.models)
     print(
         f"[worker] Loaded {len(cases)} cases for ablation models={model_keys} "
-        f"run_m0={not args.skip_m0}",
+        f"policy={args.missing_policy} run_m0={not args.skip_m0}",
         flush=True,
     )
 
@@ -986,6 +1008,10 @@ def _cmd_worker_ablation(args: argparse.Namespace) -> int:
     manifest: dict[str, Any] = {
         "phase": "Phase 3 (M0..M3 Holdout Ablation)",
         "split": args.split,
+        "guard_version": GUARD_VERSION,
+        "prompt_version": PROMPT_VERSION,
+        "missing_criterion_policy": args.missing_policy,
+        "source_commit": args.source_commit,
         "llama_cpp_release": LLAMA_CPP_RELEASE_TAG,
         "gpu_initial": _query_nvidia_smi_vram_mb(),
         "models": {},
@@ -1002,6 +1028,7 @@ def _cmd_worker_ablation(args: argparse.Namespace) -> int:
             run_m0=not args.skip_m0,
             run_m123=not args.only_m0,
             m0_max_tokens=args.m0_max_tokens,
+            missing_criterion_policy=args.missing_policy,
         )
         manifest["models"][model_key] = res
         (out_dir / "ablation_manifest.json").write_text(
@@ -1013,12 +1040,148 @@ def _cmd_worker_ablation(args: argparse.Namespace) -> int:
     return 0
 
 
+def _copy_m0_from_source(
+    *,
+    local_out: Path,
+    m0_source_dir: Path,
+    model_keys: list[str],
+) -> list[Path]:
+    """Copy existing M0 JSONL traces from m0_source_dir into local_out if missing."""
+    copied: list[Path] = []
+    if not m0_source_dir.is_dir():
+        return copied
+    for k in model_keys:
+        slug = k.lower().replace("-", "_")
+        dest = local_out / f"ablation_{slug}_m0.jsonl"
+        if dest.exists():
+            continue
+        candidates = [
+            m0_source_dir / f"ablation_{slug}_m0.jsonl",
+            m0_source_dir / f"ablation_{slug}_M0.jsonl",
+        ]
+        for src in candidates:
+            if src.is_file():
+                shutil.copy2(src, dest)
+                copied.append(dest)
+                break
+    return copied
+
+
+def generate_ablation_report(
+    *,
+    local_out: Path,
+    model_keys: list[str],
+    cases_by_id: dict[str, Any],
+    missing_criterion_policy: str = "benchmark_zero_fill",
+    m0_source_dir: Path | None = None,
+    source_commit: str | None = None,
+) -> tuple[list[Any], dict[str, Any]]:
+    """Aggregate M0..M3 JSONL traces into ablation_table.md, ablation_metrics.json, and manifest."""
+    from typing import cast
+
+    from paracelsus_harness import GUARD_VERSION, PROMPT_VERSION
+    from paracelsus_harness.eval.report import (
+        format_ablation_markdown,
+        summarize_m0_jsonl,
+        summarize_m123_jsonl,
+    )
+    from paracelsus_harness.models import MissingCriterionPolicy
+
+    local_out.mkdir(parents=True, exist_ok=True)
+    if m0_source_dir is not None:
+        _copy_m0_from_source(
+            local_out=local_out, m0_source_dir=m0_source_dir, model_keys=model_keys
+        )
+
+    manifest_file = local_out / "ablation_manifest.json"
+    manifest_data: dict[str, Any] = (
+        json.loads(manifest_file.read_text(encoding="utf-8")) if manifest_file.exists() else {}
+    )
+    manifest_data.setdefault("guard_version", GUARD_VERSION)
+    manifest_data.setdefault("prompt_version", PROMPT_VERSION)
+    manifest_data["missing_criterion_policy"] = missing_criterion_policy
+    if source_commit is not None:
+        manifest_data["source_commit"] = source_commit
+    manifest_file.write_text(json.dumps(manifest_data, indent=2) + "\n", encoding="utf-8")
+
+    policy_lit = cast(MissingCriterionPolicy, missing_criterion_policy)
+    manifest_guard_ver = str(manifest_data.get("guard_version") or GUARD_VERSION)
+    manifest_prompt_ver = str(manifest_data.get("prompt_version") or PROMPT_VERSION)
+
+    all_metrics: list[Any] = []
+    for k in model_keys:
+        slug = k.lower().replace("-", "_")
+        meta = manifest_data.get("models", {}).get(k, {})
+        vram_mb = meta.get("vram_after_run", {}).get("memory_used_mb")
+        peak_vram = float(vram_mb) if isinstance(vram_mb, (int, float)) else None
+        m0_file = local_out / f"ablation_{slug}_m0.jsonl"
+        m123_file = local_out / f"ablation_{slug}_m123.jsonl"
+        m123 = (
+            summarize_m123_jsonl(
+                jsonl_path=m123_file,
+                cases_by_id=cases_by_id,
+                peak_ram_mb=peak_vram,
+                source_commit=source_commit,
+            )
+            if m123_file.exists()
+            else None
+        )
+        unified_server_ver = (
+            m123["M3"].llama_server_version
+            if m123 is not None and m123["M3"].llama_server_version
+            else meta.get("llama_server_version")
+        )
+        effective_guard_ver = (
+            m123["M3"].guard_version
+            if m123 is not None and m123["M3"].guard_version
+            else manifest_guard_ver
+        )
+        effective_prompt_ver = (
+            m123["M3"].prompt_version
+            if m123 is not None and m123["M3"].prompt_version
+            else manifest_prompt_ver
+        )
+        if m0_file.exists():
+            all_metrics.append(
+                summarize_m0_jsonl(
+                    jsonl_path=m0_file,
+                    cases_by_id=cases_by_id,
+                    model_id=PINNED_MODELS[k].repo_id,
+                    llama_server_version=unified_server_ver,
+                    gguf_sha256=meta.get("gguf_sha256"),
+                    peak_ram_mb=peak_vram,
+                    guard_version=effective_guard_ver,
+                    missing_criterion_policy=policy_lit,
+                    prompt_version=effective_prompt_ver,
+                    source_commit=source_commit,
+                )
+            )
+        if m123 is not None:
+            all_metrics.extend([m123["M1"], m123["M2"], m123["M3"]])
+
+    if all_metrics:
+        md_table = format_ablation_markdown(all_metrics)
+        (local_out / "ablation_table.md").write_text(md_table + "\n", encoding="utf-8")
+        (local_out / "ablation_metrics.json").write_text(
+            json.dumps([m.model_dump() for m in all_metrics], indent=2) + "\n",
+            encoding="utf-8",
+        )
+        print("\n" + md_table + "\n", flush=True)
+
+    return all_metrics, manifest_data
+
+
 def _cmd_ablation(args: argparse.Namespace) -> int:
     repo_root = Path(__file__).resolve().parent.parent
-    local_out = repo_root / "runs" / f"ablation_{args.split}"
+    local_out = (
+        Path(args.output_dir)
+        if args.output_dir is not None
+        else (repo_root / "runs" / f"ablation_{args.split}")
+    )
     local_out.mkdir(parents=True, exist_ok=True)
     session = args.session
     model_keys = _parse_model_list(args.models)
+    source_commit = _detect_git_commit(repo_root)
 
     def _stop_session() -> None:
         print(f"[ablation] Stopping Colab session '{session}'...", flush=True)
@@ -1087,7 +1250,9 @@ def _cmd_ablation(args: argparse.Namespace) -> int:
                 "pip -q install --upgrade pydantic httpx typer huggingface_hub hf_transfer && "
                 f"python3 -u /content/paracelsus_work/runners/colab_l4.py worker-ablation "
                 f"--split {args.split} --models {args.models} "
+                f"--missing-policy {args.missing_policy} "
                 f"--m0-max-tokens {args.m0_max_tokens}"
+                + (f" --source-commit {source_commit}" if source_commit else "")
                 + (" --resume" if args.resume else "")
                 + (" --skip-m0" if args.skip_m0 else "")
                 + (" --only-m0" if args.only_m0 else "")
@@ -1156,11 +1321,6 @@ def _cmd_ablation(args: argparse.Namespace) -> int:
     # Aggregate offline metrics + Markdown table locally
     sys.path.insert(0, str(repo_root))
     from paracelsus_harness.eval.dataset import load_dev_cases, load_holdout_cases
-    from paracelsus_harness.eval.report import (
-        format_ablation_markdown,
-        summarize_m0_jsonl,
-        summarize_m123_jsonl,
-    )
 
     manifest_path = repo_root / "paracelsus_harness" / "specs" / "dataset_manifest.json"
     loaded_cases = (
@@ -1177,54 +1337,15 @@ def _cmd_ablation(args: argparse.Namespace) -> int:
         )
     )
     cases_by_id = {str(c.row_number): c for c in loaded_cases}
-    manifest_data = (
-        json.loads((local_out / "ablation_manifest.json").read_text(encoding="utf-8"))
-        if (local_out / "ablation_manifest.json").exists()
-        else {}
+    m0_src = Path(args.m0_source_dir) if args.m0_source_dir is not None else None
+    generate_ablation_report(
+        local_out=local_out,
+        model_keys=model_keys,
+        cases_by_id=cases_by_id,
+        missing_criterion_policy=args.missing_policy,
+        m0_source_dir=m0_src,
+        source_commit=source_commit,
     )
-
-    all_metrics = []
-    for k in model_keys:
-        slug = k.lower().replace("-", "_")
-        meta = manifest_data.get("models", {}).get(k, {})
-        vram_mb = meta.get("vram_after_run", {}).get("memory_used_mb")
-        peak_vram = float(vram_mb) if isinstance(vram_mb, (int, float)) else None
-        m0_file = local_out / f"ablation_{slug}_m0.jsonl"
-        m123_file = local_out / f"ablation_{slug}_m123.jsonl"
-        m123 = (
-            summarize_m123_jsonl(
-                jsonl_path=m123_file, cases_by_id=cases_by_id, peak_ram_mb=peak_vram
-            )
-            if m123_file.exists()
-            else None
-        )
-        unified_server_ver = (
-            m123["M3"].llama_server_version
-            if m123 is not None and m123["M3"].llama_server_version
-            else meta.get("llama_server_version")
-        )
-        if m0_file.exists():
-            all_metrics.append(
-                summarize_m0_jsonl(
-                    jsonl_path=m0_file,
-                    cases_by_id=cases_by_id,
-                    model_id=PINNED_MODELS[k].repo_id,
-                    llama_server_version=unified_server_ver,
-                    gguf_sha256=meta.get("gguf_sha256"),
-                    peak_ram_mb=peak_vram,
-                )
-            )
-        if m123 is not None:
-            all_metrics.extend([m123["M1"], m123["M2"], m123["M3"]])
-
-    if all_metrics:
-        md_table = format_ablation_markdown(all_metrics)
-        (local_out / "ablation_table.md").write_text(md_table + "\n", encoding="utf-8")
-        (local_out / "ablation_metrics.json").write_text(
-            json.dumps([m.model_dump() for m in all_metrics], indent=2) + "\n",
-            encoding="utf-8",
-        )
-        print("\n" + md_table + "\n", flush=True)
 
     subprocess.run([COLAB_BIN, "--auth=oauth2", "sessions"], check=False)
     return 0
@@ -1285,6 +1406,22 @@ def main() -> int:
     p_abl.add_argument("--gpu", default="L4", help="Colab GPU accelerator (L4, A100, T4).")
     p_abl.add_argument("--split", choices=["dev", "holdout"], default="holdout")
     p_abl.add_argument("--models", default="all", help="Comma-separated model keys or 'all'.")
+    p_abl.add_argument(
+        "--missing-policy",
+        choices=["benchmark_zero_fill", "strict_clinical"],
+        default="benchmark_zero_fill",
+        help="Missing criterion policy stamped into traces, manifest, and metrics.",
+    )
+    p_abl.add_argument(
+        "--output-dir",
+        default=None,
+        help="Target output directory (default: runs/ablation_<split>).",
+    )
+    p_abl.add_argument(
+        "--m0-source-dir",
+        default=None,
+        help="Optional directory with existing *_m0.jsonl traces to reuse when --skip-m0 is set.",
+    )
     p_abl.add_argument("--resume", action="store_true")
     p_abl.add_argument("--reuse-session", action="store_true")
     p_abl.add_argument("--skip-m0", action="store_true", help="Skip raw zero-shot M0 pass.")
@@ -1294,6 +1431,12 @@ def main() -> int:
     p_wabl = sub.add_parser("worker-ablation", help="Internal Phase 3 remote worker.")
     p_wabl.add_argument("--split", choices=["dev", "holdout"], default="holdout")
     p_wabl.add_argument("--models", default="all")
+    p_wabl.add_argument(
+        "--missing-policy",
+        choices=["benchmark_zero_fill", "strict_clinical"],
+        default="benchmark_zero_fill",
+    )
+    p_wabl.add_argument("--source-commit", default=None)
     p_wabl.add_argument("--resume", action="store_true")
     p_wabl.add_argument("--skip-m0", action="store_true")
     p_wabl.add_argument("--only-m0", action="store_true")

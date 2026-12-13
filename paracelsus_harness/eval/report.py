@@ -245,6 +245,10 @@ def summarize_m0_jsonl(
     llama_server_version: str | None = None,
     gguf_sha256: str | None = None,
     peak_ram_mb: float | None = None,
+    guard_version: str | None = None,
+    missing_criterion_policy: MissingCriterionPolicy | None = None,
+    prompt_version: str | None = None,
+    source_commit: str | None = None,
 ) -> EvalMetrics:
     """Aggregate raw zero-shot M0 JSONL records into EvalMetrics."""
     records: list[CaseEvalRecord] = []
@@ -285,6 +289,10 @@ def summarize_m0_jsonl(
         records=records,
         llama_server_version=llama_server_version,
         gguf_sha256=gguf_sha256,
+        guard_version=guard_version,
+        missing_criterion_policy=missing_criterion_policy,
+        prompt_version=prompt_version,
+        source_commit=source_commit,
     )
 
 
