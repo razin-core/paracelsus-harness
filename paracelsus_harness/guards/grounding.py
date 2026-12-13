@@ -1,4 +1,4 @@
-"""Gate 1 — Evidence-Span & Grounding Guard."""
+"""Gate 1 — Evidence-Span & Grounding Guard (modular facade over negation.py & anchors.py)."""
 
 from __future__ import annotations
 
@@ -8,6 +8,20 @@ from collections.abc import Mapping
 from typing import Any
 
 from paracelsus_harness.calculators.registry import CalculatorSpec, FieldPolicy
+from paracelsus_harness.guards.anchors import (
+    NUMBER_RE,
+    check_analyte_anchor,
+    has_analyte_numeric_mention,
+)
+from paracelsus_harness.guards.negation import (
+    has_explicit_negation_evidence,
+    has_family_history_marker,
+    has_negation_without_override,
+    has_post_negation,
+    left_sentence_window,
+    matches_normal_antonym,
+    right_sentence_window,
+)
 from paracelsus_harness.guards.units import (
     compute_guard_status,
     extract_compound_height_parts,
@@ -21,6 +35,7 @@ from paracelsus_harness.models import (
     GuardViolation,
     MissingCriterionPolicy,
     TemporalMode,
+    TemporalResolution,
     VerifiedEvidenceSpan,
 )
 
@@ -34,9 +49,15 @@ _QUOTE_APOSTROPHE_MAP: dict[str, str] = {
     "\u2033": '"',
     "\u00b5": "u",
     "\u03bc": "u",
+    "\u2010": "-",
+    "\u2011": "-",
+    "\u2012": "-",
+    "\u2013": "-",
+    "\u2212": "-",
 }
 
-_NUMBER_RE = re.compile(r"(?<!\d)[+-]?\d+(?:,\d{3})*(?:\.\d+)?(?!\d)")
+_INVISIBLE_CHARS: frozenset[str] = frozenset({"\u00ad", "\u200b", "\u200c", "\u200d", "\ufeff"})
+
 _AGE_CONSTRUCT_RE = re.compile(
     r"(?:\b\d+(?:\.\d+)?\s*(?:-|\s)?\s*"
     r"(?:yo|y/o|y\.o\.|year-old|years-old|year old|years old|yr|yrs)\b"
@@ -65,81 +86,6 @@ _ARCHIVAL_MARKERS: tuple[str, ...] = (
     "prior admission",
     "last year",
 )
-
-_INVISIBLE_CHARS: frozenset[str] = frozenset({"\u00ad", "\u200b", "\u200c", "\u200d", "\ufeff"})
-
-_NEGATION_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"\bno\s+"),
-    re.compile(r"\bdenies\b"),
-    re.compile(r"\bdenied\b"),
-    re.compile(r"\bwithout\b"),
-    re.compile(r"\bnegative for\b"),
-    re.compile(r"\bruled out\b"),
-    re.compile(r"\bfree of\b"),
-    re.compile(r"\babsence of\b"),
-    re.compile(r"\bunremarkable for\b"),
-    re.compile(r"\bnever\b"),
-    re.compile(r"\bnon-"),
-)
-
-_NEGATION_OVERRIDE_RE = re.compile(
-    r"(?:\bbut\s+positive\s+for\b"
-    r"|\bhowever\s*,?\s*(?:positive\s+for|has|with|history\s+of)\b"
-    r"|\bexcept\s+for\b"
-    r"|,\s*(?:with|history\s+of|pmh|past\s+medical\s+history|diagnosed\s+with|known|"
-    r"significant\s+for|notable\s+for|positive\s+for|has)\b)",
-    re.IGNORECASE,
-)
-
-_BENIGN_NO_PHRASE_RE = re.compile(
-    r"^no\s+(?:acute|apparent)\s+distress\b|^no\s+distress\b",
-    re.IGNORECASE,
-)
-
-_DOUBLE_NEGATION_PREFIX_RE = re.compile(r"(?:\bnot|n't)\s+$", re.IGNORECASE)
-
-_POST_NEGATION_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"\bwas\s+ruled\s+out\b"),
-    re.compile(r"\bruled\s+out\b"),
-    re.compile(r"\bis\s+negative\b"),
-    re.compile(r"\bwas\s+negative\b"),
-    re.compile(r"\bexcluded\b"),
-    re.compile(r"\babsent\b"),
-)
-
-_FAMILY_HISTORY_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"\bfamily history\b"),
-    re.compile(r"\bfh:"),
-    re.compile(r"\bmother\b"),
-    re.compile(r"\bfather\b"),
-    re.compile(r"\bparent\b"),
-    re.compile(r"\bsibling\b"),
-    re.compile(r"\bbrother\b"),
-    re.compile(r"\bsister\b"),
-    re.compile(r"\bmaternal\b"),
-    re.compile(r"\bpaternal\b"),
-)
-
-_ANALYTE_KEYWORDS: dict[str, tuple[str, ...]] = {
-    "creatinine": ("creatinine", "scr", "cr:", "cr ", "cr="),
-    "calcium": ("calcium", "ca:", "ca ", "ca="),
-    "albumin": ("albumin", "alb:", "alb ", "alb="),
-    "bun": ("bun", "urea"),
-    "bilirubin": ("bilirubin", "tbili", "bili"),
-    "inr": ("inr",),
-    "sodium": ("sodium", "na:", "na ", "na="),
-    "chloride": ("chloride", "cl:", "cl ", "cl="),
-    "bicarbonate": ("bicarbonate", "hco3", "bicarb", "co2"),
-    "height": ("height", "ht:", "ht "),
-    "weight": ("weight", "wt:", "wt "),
-    "age": ("age", "yo", "year-old", "years old"),
-    "heart_rate": ("heart rate", "pulse", "hr:", "hr ", "bpm"),
-    "respiratory_rate": ("respiratory rate", "rr:", "rr ", "breaths"),
-    "sbp": ("blood pressure", "bp:", "bp ", "sbp", "systolic"),
-    "dbp": ("blood pressure", "bp:", "bp ", "dbp", "diastolic"),
-}
-
-_SENTENCE_BOUNDARY_CHARS = frozenset({".", ";", "!", "?", "\n"})
 
 
 def normalize_with_mapping(text: str) -> tuple[str, list[int]]:
@@ -240,7 +186,7 @@ def _alias_in_quote(norm_quote: str, alias: str) -> bool:
 
 
 def _value_present_in_quote(norm_quote: str, value: float) -> bool:
-    for match in _NUMBER_RE.finditer(norm_quote):
+    for match in NUMBER_RE.finditer(norm_quote):
         token = match.group(0).replace(",", "")
         try:
             num = float(token)
@@ -249,90 +195,6 @@ def _value_present_in_quote(norm_quote: str, value: float) -> bool:
         if abs(num - value) <= 1e-6 * max(1.0, abs(value)):
             return True
     return False
-
-
-def _has_analyte_numeric_mention(text_slice: str, analyte_id: str | None) -> bool:
-    if not analyte_id or not text_slice:
-        return False
-    keywords = _ANALYTE_KEYWORDS.get(analyte_id, (analyte_id,))
-    for sentence in re.split(r"[.;!?\n]+", text_slice):
-        for kw in keywords:
-            start = 0
-            while True:
-                pos = sentence.find(kw, start)
-                if pos == -1:
-                    break
-                window = sentence[max(0, pos - 20) : min(len(sentence), pos + len(kw) + 35)]
-                if _NUMBER_RE.search(window):
-                    return True
-                start = pos + len(kw)
-    return False
-
-
-def _left_sentence_window(text: str, span_start: int, max_chars: int = 160) -> str:
-    left_limit = max(0, span_start - max_chars)
-    segment = text[left_limit:span_start]
-    for i in range(len(segment) - 1, -1, -1):
-        if segment[i] in _SENTENCE_BOUNDARY_CHARS:
-            return segment[i + 1 :]
-    return segment
-
-
-def _right_sentence_window(text: str, span_end: int, max_chars: int = 40) -> str:
-    right_limit = min(len(text), span_end + max_chars)
-    segment = text[span_end:right_limit]
-    for i, ch in enumerate(segment):
-        if ch in _SENTENCE_BOUNDARY_CHARS:
-            return segment[:i]
-    return segment
-
-
-def _has_negation_without_override(segment: str, *, norm_quote: str = "") -> bool:
-    for pat in _NEGATION_PATTERNS:
-        for match in pat.finditer(segment):
-            matched_text = match.group(0)
-            before = segment[: match.start()]
-            after = segment[match.end() :]
-
-            # Prefix "non-" negates only the directly attached term (e.g. "non-diabetic").
-            if matched_text == "non-":
-                if norm_quote:
-                    quote_start = len(segment) - len(norm_quote)
-                    between = segment[match.end() : quote_start]
-                    if match.end() < quote_start and re.search(r"[\s,;]", between):
-                        continue
-                elif re.search(r"[\s,;]", after):
-                    continue
-                return True
-
-            # Preserve double negation ("does not deny" / "has not denied").
-            if matched_text in {"denies", "denied"} and _DOUBLE_NEGATION_PREFIX_RE.search(before):
-                continue
-
-            # Ignore routine exam phrase "no acute/apparent distress" before unrelated history.
-            if matched_text.startswith("no") and _BENIGN_NO_PHRASE_RE.match(
-                segment[match.start() :]
-            ):
-                if norm_quote and "distress" not in norm_quote:
-                    continue
-
-            if not _NEGATION_OVERRIDE_RE.search(after):
-                return True
-    return False
-
-
-def _has_post_negation(right_window: str) -> bool:
-    for pat in _POST_NEGATION_PATTERNS:
-        match = pat.search(right_window)
-        if match is not None:
-            before = right_window[: match.start()]
-            if not re.search(r"\b(?:but|however)\b", before):
-                return True
-    return False
-
-
-def _has_family_history_marker(segment: str) -> bool:
-    return any(pat.search(segment) is not None for pat in _FAMILY_HISTORY_PATTERNS)
 
 
 def _extract_field_dict(raw_field: Any) -> dict[str, Any] | None:
@@ -392,6 +254,8 @@ def _validate_numeric_field(
     normalized_params: dict[str, float | int | bool | str],
     verified_spans: list[VerifiedEvidenceSpan],
     violations: list[GuardViolation],
+    clinical_flags: list[ClinicalFlag],
+    temporal_resolution_box: list[TemporalResolution],
 ) -> None:
     status = field_data.get("status")
     raw_quote = field_data.get("raw_quote")
@@ -468,17 +332,18 @@ def _validate_numeric_field(
 
     norm_unit = normalize_unit_token(raw_unit)
     is_compound_height = policy.analyte_id == "height" and norm_unit == "ft_in"
+    numeric_val: float | None = None
 
     if is_compound_height:
-        if extract_compound_height_parts(raw_quote) is None:
+        if extract_compound_height_parts(norm_quote) is None:
             violations.append(
                 GuardViolation(
                     gate="grounding_guard",
                     field_name=policy.name,
                     code="value_not_in_quote",
                     message=(
-                        f"Compound height quote for '{policy.name}' must contain both "
-                        "feet and inches."
+                        f"Compound height field '{policy.name}' with unit='ft_in' requires "
+                        "valid feet and inches components in raw_quote."
                     ),
                     extracted_value=raw_value,
                     extracted_unit=raw_unit,
@@ -487,34 +352,29 @@ def _validate_numeric_field(
             )
             return
     else:
-        if (
-            raw_value is None
-            or isinstance(raw_value, bool)
-            or not isinstance(raw_value, (int, float))
-            or not _value_present_in_quote(norm_quote, float(raw_value))
-        ):
+        if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float)):
             violations.append(
                 GuardViolation(
                     gate="grounding_guard",
                     field_name=policy.name,
                     code="value_not_in_quote",
-                    message=f"Extracted numeric value {raw_value!r} not found in raw_quote.",
+                    message=f"Numeric field '{policy.name}' requires a numeric value.",
                     extracted_value=raw_value,
                     extracted_unit=raw_unit,
                     raw_quote=raw_quote,
                 )
             )
             return
-
-        if not _check_numeric_unit_in_quote(policy, norm_quote, raw_unit):
+        numeric_val = float(raw_value)
+        if not _value_present_in_quote(norm_quote, numeric_val):
             violations.append(
                 GuardViolation(
                     gate="grounding_guard",
                     field_name=policy.name,
-                    code="unit_not_in_quote",
+                    code="value_not_in_quote",
                     message=(
-                        f"Extracted unit {raw_unit!r} for '{policy.name}' is not supported by "
-                        "raw_quote."
+                        f"Extracted value {raw_value!r} for '{policy.name}' does not appear "
+                        "in raw_quote."
                     ),
                     extracted_value=raw_value,
                     extracted_unit=raw_unit,
@@ -522,6 +382,22 @@ def _validate_numeric_field(
                 )
             )
             return
+
+    if not _check_numeric_unit_in_quote(policy, norm_quote, raw_unit):
+        violations.append(
+            GuardViolation(
+                gate="grounding_guard",
+                field_name=policy.name,
+                code="unit_not_in_quote",
+                message=(
+                    f"Extracted unit {raw_unit!r} for '{policy.name}' is not grounded in raw_quote."
+                ),
+                extracted_value=raw_value,
+                extracted_unit=raw_unit,
+                raw_quote=raw_quote,
+            )
+        )
+        return
 
     target_window = norm_note[max(0, norm_start - 40) : min(len(norm_note), norm_end + 40)]
     if any(marker in target_window for marker in _TARGET_MARKERS):
@@ -541,10 +417,35 @@ def _validate_numeric_field(
         )
         return
 
+    if not check_analyte_anchor(
+        norm_note,
+        norm_start,
+        norm_end,
+        policy.analyte_id,
+        numeric_val,
+        extra_anchors=policy.anchor_terms,
+    ):
+        violations.append(
+            GuardViolation(
+                gate="grounding_guard",
+                field_name=policy.name,
+                code="analyte_anchor_mismatch",
+                message=(
+                    f"Quote for '{policy.name}' is not anchored to target analyte "
+                    f"'{policy.analyte_id}' (nearest preceding anchor belongs to another analyte "
+                    "or is missing)."
+                ),
+                extracted_value=raw_value,
+                extracted_unit=raw_unit,
+                raw_quote=raw_quote,
+            )
+        )
+        return
+
     temporal_window = norm_note[max(0, norm_start - 30) : min(len(norm_note), norm_end + 30)]
     if temporal_mode == "admission_baseline":
         if any(m in temporal_window for m in _POST_TREATMENT_MARKERS):
-            if _has_analyte_numeric_mention(norm_note[:norm_start], policy.analyte_id):
+            if has_analyte_numeric_mention(norm_note[:norm_start], policy.analyte_id):
                 violations.append(
                     GuardViolation(
                         gate="grounding_guard",
@@ -560,9 +461,20 @@ def _validate_numeric_field(
                     )
                 )
                 return
+            temporal_resolution_box[0] = "temporally_unresolved"
+            clinical_flags.append(
+                ClinicalFlag(
+                    field_name=policy.name,
+                    analyte_id=policy.analyte_id or policy.name,
+                    flag_code="temporally_unresolved",
+                    canonical_value=numeric_val,
+                    canonical_unit=raw_unit if isinstance(raw_unit, str) else None,
+                    severity="warning",
+                )
+            )
     elif temporal_mode == "latest_current":
         if any(m in temporal_window for m in _ARCHIVAL_MARKERS):
-            if _has_analyte_numeric_mention(norm_note[norm_end:], policy.analyte_id):
+            if has_analyte_numeric_mention(norm_note[norm_end:], policy.analyte_id):
                 violations.append(
                     GuardViolation(
                         gate="grounding_guard",
@@ -579,8 +491,8 @@ def _validate_numeric_field(
                 )
                 return
 
-    if not is_compound_height and isinstance(raw_value, (int, float)):
-        normalized_params[policy.name] = float(raw_value)
+    if not is_compound_height and numeric_val is not None:
+        normalized_params[policy.name] = numeric_val
 
 
 def _validate_criterion_or_judgment(
@@ -664,11 +576,13 @@ def _validate_criterion_or_judgment(
                     analyte_id=policy.analyte_id or policy.name,
                     flag_code="documented_assumption",
                     canonical_value=_flag_canonical_value(policy.default_value),
+                    canonical_unit=None,
                     severity="warning",
                 )
             )
             return
 
+        # strict_clinical
         if policy.strict_abstain_if_missing:
             violations.append(
                 GuardViolation(
@@ -692,6 +606,7 @@ def _validate_criterion_or_judgment(
                 analyte_id=policy.analyte_id or policy.name,
                 flag_code="incomplete_score_unmentioned_criteria",
                 canonical_value=_flag_canonical_value(policy.default_value),
+                canonical_unit=None,
                 severity="warning",
             )
         )
@@ -739,6 +654,38 @@ def _validate_criterion_or_judgment(
 
     if status == "absent":
         if policy.value_type == "bool":
+            if policy.field_kind == "clinical_criterion":
+                has_evidence = False
+                for norm_start, norm_end, _, _, _q in found_spans:
+                    norm_quote = norm_note[norm_start:norm_end]
+                    left_win = left_sentence_window(norm_note, norm_start, max_chars=160)
+                    right_win = right_sentence_window(norm_note, norm_end, max_chars=40)
+                    antonym_ctx = (
+                        f"{left_sentence_window(norm_note, norm_start, max_chars=25)}"
+                        f"{norm_quote}"
+                        f"{right_sentence_window(norm_note, norm_end, max_chars=25)}"
+                    )
+                    if has_explicit_negation_evidence(
+                        left_win, norm_quote, right_win
+                    ) or matches_normal_antonym(antonym_ctx, policy.normal_antonym_patterns):
+                        has_evidence = True
+                        break
+                if not has_evidence:
+                    violations.append(
+                        GuardViolation(
+                            gate="grounding_guard",
+                            field_name=policy.name,
+                            code="absent_without_negation_evidence",
+                            message=(
+                                f"Field '{policy.name}' marked absent without explicit negation or "
+                                "documented normal-finding antonym; use status='not_mentioned' if "
+                                "not explicitly negated."
+                            ),
+                            extracted_value=raw_value,
+                            raw_quote=first_quote,
+                        )
+                    )
+                    return
             normalized_params[policy.name] = False
             return
         if (
@@ -767,16 +714,16 @@ def _validate_criterion_or_judgment(
     # status == "present"
     for norm_start, norm_end, _, _, q in found_spans:
         norm_quote = norm_note[norm_start:norm_end]
-        left_window = _left_sentence_window(norm_note, norm_start, max_chars=160)
-        right_window = _right_sentence_window(norm_note, norm_end, max_chars=40)
+        left_window = left_sentence_window(norm_note, norm_start, max_chars=160)
+        right_window = right_sentence_window(norm_note, norm_end, max_chars=40)
         combined = f"{left_window}{norm_quote}"
-        family_left = _left_sentence_window(norm_note, norm_start, max_chars=35)
+        family_left = left_sentence_window(norm_note, norm_start, max_chars=35)
         family_combined = f"{family_left}{norm_quote}"
 
         if policy.value_type == "bool" and raw_value is True:
-            negated = _has_negation_without_override(
+            negated = has_negation_without_override(
                 combined, norm_quote=norm_quote
-            ) or _has_post_negation(right_window)
+            ) or has_post_negation(right_window)
             if negated:
                 violations.append(
                     GuardViolation(
@@ -794,7 +741,7 @@ def _validate_criterion_or_judgment(
                 return
 
         if not policy.allow_family_history and raw_value is not False:
-            if _has_family_history_marker(family_combined):
+            if has_family_history_marker(family_combined):
                 violations.append(
                     GuardViolation(
                         gate="grounding_guard",
@@ -864,6 +811,7 @@ def run_grounding_guard(
     unmentioned_fields: list[str] = []
     violations: list[GuardViolation] = []
     clinical_flags: list[ClinicalFlag] = []
+    temporal_resolution_box: list[TemporalResolution] = ["resolved"]
 
     for policy in spec.fields:
         field_data = _extract_field_dict(raw_parameters.get(policy.name))
@@ -888,6 +836,8 @@ def run_grounding_guard(
                 normalized_params,
                 verified_spans,
                 violations,
+                clinical_flags,
+                temporal_resolution_box,
             )
         else:
             _validate_criterion_or_judgment(
@@ -912,4 +862,5 @@ def run_grounding_guard(
         unmentioned_fields=unmentioned_fields,
         violations=violations,
         clinical_flags=clinical_flags,
+        temporal_resolution=temporal_resolution_box[0],
     )

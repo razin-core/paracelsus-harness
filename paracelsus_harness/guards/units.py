@@ -333,4 +333,5 @@ def run_unit_guard(
         unmentioned_fields=list(grounding_result.unmentioned_fields),
         violations=violations,
         clinical_flags=clinical_flags,
+        temporal_resolution=grounding_result.temporal_resolution,
     )

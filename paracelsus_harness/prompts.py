@@ -101,9 +101,11 @@ def build_system_prompt(
         "body weight, goal BP, normal limit).\n"
         f"6. {temporal_rule}\n"
         "7. Status rules: use 'present' when explicitly documented as present; 'absent' ONLY "
-        "when explicitly negated with a verbatim raw_quote (e.g. 'denies diabetes'); "
-        "'not_mentioned' with raw_quote=null / raw_quotes=[] and value=null when absent from "
-        "the note; 'conflicting' if the note contradicts itself for the same timepoint.\n"
+        "when explicitly negated (e.g. 'denies diabetes') OR explicitly documented via a normal "
+        "clinical antonym (e.g. 'alert and oriented' for confusion, 'normotensive' for "
+        "hypertension) with a verbatim raw_quote; 'not_mentioned' with raw_quote=null / "
+        "raw_quotes=[] and value=null when absent from the note; 'conflicting' if the note "
+        "contradicts itself for the same timepoint.\n"
         f"8. {eval_rule}\n"
         "9. Keep extraction_notes very brief (<=150 chars) and output compact single-line JSON "
         "without extra indentation.\n"
@@ -164,6 +166,16 @@ def build_repair_feedback(
                     "\n  Fix: Copy an unbroken verbatim substring from the Patient Note without "
                     "ellipsis ('...') or paraphrasing (or use status='not_mentioned' if absent)."
                 )
+        elif v.code == "absent_without_negation_evidence":
+            hint = (
+                "\n  Fix: Only mark status='absent' when explicitly negated or documented as a "
+                "normal antonym; otherwise set status='not_mentioned', value=null, raw_quote=null."
+            )
+        elif v.code == "analyte_anchor_mismatch":
+            hint = (
+                "\n  Fix: Re-check that raw_quote refers to the exact target analyte (not a "
+                "neighboring lab value on the same line) and include the analyte name in raw_quote."
+            )
         blocks.append(f"- {header}\n  Reason: {v.message}{hint}")
     blocks.append(
         "Return corrected JSON matching the exact schema. If a required value is truly absent "

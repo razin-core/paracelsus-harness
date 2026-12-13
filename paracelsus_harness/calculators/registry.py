@@ -26,6 +26,8 @@ class FieldPolicy:
     default_value: float | bool | str | None = None
     allow_family_history: bool = False
     strict_abstain_if_missing: bool = False
+    anchor_terms: tuple[str, ...] = ()
+    normal_antonym_patterns: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,6 +76,7 @@ def _crit(
     desc: str,
     *,
     allow_family_history: bool = False,
+    normal_antonym_patterns: tuple[str, ...] = (),
 ) -> FieldPolicy:
     return FieldPolicy(
         name=name,
@@ -83,6 +86,7 @@ def _crit(
         allow_not_mentioned=True,
         default_value=False,
         allow_family_history=allow_family_history,
+        normal_antonym_patterns=normal_antonym_patterns,
     )
 
 
@@ -158,13 +162,21 @@ CALCULATOR_SPECS: tuple[CalculatorSpec, ...] = (
             _num("age", "age", "years", "Patient age in years."),
             _sex(),
             _crit("chf", "Congestive Heart Failure history or current signs/symptoms."),
-            _crit("hypertension", "Hypertension history."),
+            _crit(
+                "hypertension",
+                "Hypertension history.",
+                normal_antonym_patterns=("normotensive",),
+            ),
             _crit("stroke_tia_te", "History of stroke, TIA, or thromboembolism."),
             _crit(
                 "vascular_disease",
                 "Vascular disease history (prior MI, PAD, or aortic plaque).",
             ),
-            _crit("diabetes", "Diabetes mellitus history."),
+            _crit(
+                "diabetes",
+                "Diabetes mellitus history.",
+                normal_antonym_patterns=("euglycemic", "normoglycemic"),
+            ),
         ),
     ),
     CalculatorSpec(
@@ -199,7 +211,11 @@ CALCULATOR_SPECS: tuple[CalculatorSpec, ...] = (
         adult_validated=True,
         age_group_default="adult",
         fields=(
-            _crit("clinical_dvt_signs", "Clinical signs and symptoms of Deep Vein Thrombosis."),
+            _crit(
+                "clinical_dvt_signs",
+                "Clinical signs and symptoms of Deep Vein Thrombosis.",
+                normal_antonym_patterns=("symmetric", "symmetrical", "normal extremities"),
+            ),
             _judg_bool(
                 "pe_most_likely",
                 "Pulmonary Embolism is #1 diagnosis OR equally likely.",
@@ -210,7 +226,7 @@ CALCULATOR_SPECS: tuple[CalculatorSpec, ...] = (
             _crit("surgery_4w", "Surgery in the previous 4 weeks."),
             _crit("prior_pe", "Previously documented Pulmonary Embolism."),
             _crit("prior_dvt", "Previously documented Deep Vein Thrombosis."),
-            _crit("hemoptysis", "Hemoptysis."),
+            _crit("hemoptysis", "Hemoptysis.", normal_antonym_patterns=("clear sputum",)),
             _crit("malignancy", "Malignancy with treatment within 6 months or palliative."),
         ),
     ),
@@ -226,14 +242,28 @@ CALCULATOR_SPECS: tuple[CalculatorSpec, ...] = (
             _crit(
                 "paralysis_paresis_plaster",
                 "Paralysis, paresis, or recent plaster immobilization of the lower extremity.",
+                normal_antonym_patterns=("full strength", "5/5 strength", "intact motor"),
             ),
-            _crit("localized_tenderness", "Localized tenderness along the deep venous system."),
-            _crit("entire_leg_swollen", "Entire leg swollen."),
+            _crit(
+                "localized_tenderness",
+                "Localized tenderness along the deep venous system.",
+                normal_antonym_patterns=("nontender", "non-tender"),
+            ),
+            _crit(
+                "entire_leg_swollen",
+                "Entire leg swollen.",
+                normal_antonym_patterns=("symmetric", "symmetrical"),
+            ),
             _crit(
                 "calf_swelling_gt_3cm",
                 "Calf swelling >3 cm compared to the asymptomatic leg.",
+                normal_antonym_patterns=("symmetric", "symmetrical"),
             ),
-            _crit("pitting_edema_symptomatic_leg", "Pitting edema confined to symptomatic leg."),
+            _crit(
+                "pitting_edema_symptomatic_leg",
+                "Pitting edema confined to symptomatic leg.",
+                normal_antonym_patterns=("symmetric", "symmetrical"),
+            ),
             _crit(
                 "collateral_superficial_veins",
                 "Collateral (nonvaricose) superficial veins present.",
@@ -290,11 +320,23 @@ CALCULATOR_SPECS: tuple[CalculatorSpec, ...] = (
                 "atherosclerotic_disease",
                 "History of atherosclerotic disease (MI/PCI/CABG/CVA/PAD).",
             ),
-            _crit("hypertension", "Hypertension history."),
+            _crit(
+                "hypertension",
+                "Hypertension history.",
+                normal_antonym_patterns=("normotensive",),
+            ),
             _crit("hypercholesterolemia", "Hypercholesterolemia / hyperlipidemia."),
-            _crit("diabetes", "Diabetes mellitus."),
+            _crit(
+                "diabetes",
+                "Diabetes mellitus.",
+                normal_antonym_patterns=("euglycemic", "normoglycemic"),
+            ),
             _crit("obesity", "Obesity (BMI >= 30)."),
-            _crit("smoking", "Current or recent smoking history."),
+            _crit(
+                "smoking",
+                "Current or recent smoking history.",
+                normal_antonym_patterns=("never smoker", "nonsmoker", "non-smoker"),
+            ),
             _crit(
                 "family_history_premature_cvd",
                 "Parent or sibling with cardiovascular disease before age 65.",
@@ -342,7 +384,20 @@ CALCULATOR_SPECS: tuple[CalculatorSpec, ...] = (
         adult_validated=True,
         age_group_default="adult",
         fields=(
-            _crit("confusion", "New onset confusion / disorientation."),
+            _crit(
+                "confusion",
+                "New onset confusion / disorientation.",
+                normal_antonym_patterns=(
+                    "alert",
+                    "a&o",
+                    "oriented",
+                    "gcs 15",
+                    "gcs of 15",
+                    "lucid",
+                    "intact mental status",
+                    "normal mental status",
+                ),
+            ),
             _num("bun", "bun", "mg/dL", "Blood Urea Nitrogen (BUN)."),
             _num("respiratory_rate", "respiratory_rate", "breaths/min", "Respiratory rate."),
             _num("sbp", "sbp", "mmHg", "Systolic blood pressure."),

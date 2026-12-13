@@ -605,3 +605,169 @@ def test_invisible_ocr_chars_stripped_with_monotonic_offsets() -> None:
     sliced = note[cr_span.start_offset : cr_span.end_offset]
     assert sliced.startswith("Crea")
     assert sliced.endswith("mg/dL")
+
+
+def test_analyte_anchor_mismatch_on_dense_lab_lines() -> None:
+    spec = get_calculator_spec("ckd_epi_2021_cr")
+
+    # Compact lab line: nearest anchor before 1.2 is Cr -> PASS
+    note_ok = "58yo male. BMP: Na 140 / K 4.2 / Cr 1.2 mg/dL."
+    res_ok = run_grounding_guard(
+        spec,
+        note_ok,
+        {
+            "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+            "age": {"status": "present", "raw_quote": "58yo", "value": 58.0, "unit": "years"},
+            "creatinine": {
+                "status": "present",
+                "raw_quote": "1.2 mg/dL",
+                "value": 1.2,
+                "unit": "mg/dL",
+            },
+        },
+    )
+    assert res_ok.passed is True
+
+    # Dense line: Cr is within 60 chars left of 0.8, but nearest anchor is Bilirubin -> FAIL
+    note_dense = "58yo male. BMP: Na 140 / K 4.2 / Cr 1.2 / Bilirubin 0.8 mg/dL."
+    res_mismatch = run_grounding_guard(
+        spec,
+        note_dense,
+        {
+            "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+            "age": {"status": "present", "raw_quote": "58yo", "value": 58.0, "unit": "years"},
+            "creatinine": {
+                "status": "present",
+                "raw_quote": "0.8 mg/dL",
+                "value": 0.8,
+                "unit": "mg/dL",
+            },
+        },
+    )
+    assert res_mismatch.passed is False
+    assert any(
+        v.field_name == "creatinine" and v.code == "analyte_anchor_mismatch"
+        for v in res_mismatch.violations
+    )
+
+
+def test_symmetric_absent_verification_and_normal_antonyms() -> None:
+    # 1. Valid normal antonym ("alert and oriented") passes confusion=absent
+    spec_curb = get_calculator_spec("curb_65")
+    note_alert = (
+        "70yo patient is alert and oriented. BUN 18 mg/dL, RR 20 breaths/min, BP 120/75 mmHg."
+    )
+    res_alert = run_grounding_guard(
+        spec_curb,
+        note_alert,
+        {
+            "confusion": {
+                "status": "absent",
+                "raw_quote": "alert and oriented",
+                "value": False,
+            },
+            "bun": {
+                "status": "present",
+                "raw_quote": "BUN 18 mg/dL",
+                "value": 18.0,
+                "unit": "mg/dL",
+            },
+            "respiratory_rate": {
+                "status": "present",
+                "raw_quote": "RR 20 breaths/min",
+                "value": 20.0,
+                "unit": "breaths/min",
+            },
+            "sbp": {
+                "status": "present",
+                "raw_quote": "BP 120/75 mmHg",
+                "value": 120.0,
+                "unit": "mmHg",
+            },
+            "dbp": {
+                "status": "present",
+                "raw_quote": "BP 120/75 mmHg",
+                "value": 75.0,
+                "unit": "mmHg",
+            },
+            "age": {"status": "present", "raw_quote": "70yo", "value": 70.0, "unit": "years"},
+        },
+    )
+    assert res_alert.passed is True
+    assert res_alert.normalized_params["confusion"] is False
+
+    # 2. Positive mention without negation ("history of CHF") rejected for chf=absent
+    spec_cha = get_calculator_spec("cha2ds2_vasc")
+    note_chf = "68yo male with history of CHF."
+    res_bad_absent = run_grounding_guard(
+        spec_cha,
+        note_chf,
+        _cha2ds2_base(
+            note_chf,
+            chf={"status": "absent", "raw_quote": "history of CHF", "value": False},
+        ),
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert res_bad_absent.passed is False
+    assert any(
+        v.field_name == "chf" and v.code == "absent_without_negation_evidence"
+        for v in res_bad_absent.violations
+    )
+
+
+def test_unicode_non_breaking_hyphen_and_contrastive_but_and_temporally_unresolved() -> None:
+    spec_cha = get_calculator_spec("cha2ds2_vasc")
+
+    # 1. Unicode non-breaking hyphen \u2011 normalized to "-" -> blocks non\u2011diabetic
+    note_nbh = "68yo male, non\u2011diabetic, with HTN."
+    norm, mapping = normalize_with_mapping(note_nbh)
+    assert "non-diabetic" in norm
+    assert len(norm) == len(mapping)
+    res_nbh = run_grounding_guard(
+        spec_cha,
+        note_nbh,
+        _cha2ds2_base(
+            note_nbh,
+            diabetes={"status": "present", "raw_quote": "diabetic", "value": True},
+        ),
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert res_nbh.passed is False
+    assert any(v.code == "negated_criterion_marked_true" for v in res_nbh.violations)
+
+    # 2. Contrastive ", but has diabetes" resets left negation scope
+    note_but = "68yo male. No evidence of CHF, but has diabetes."
+    res_but = run_grounding_guard(
+        spec_cha,
+        note_but,
+        _cha2ds2_base(
+            note_but,
+            diabetes={"status": "present", "raw_quote": "diabetes", "value": True},
+        ),
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert res_but.passed is True
+    assert res_but.normalized_params["diabetes"] is True
+
+    # 3. Lone post-treatment lab under admission_baseline -> warning temporally_unresolved
+    spec_ckd = get_calculator_spec("ckd_epi_2021_cr")
+    note_lone = "58yo male. Creatinine 1.8 mg/dL at discharge."
+    res_temp = run_grounding_guard(
+        spec_ckd,
+        note_lone,
+        {
+            "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+            "age": {"status": "present", "raw_quote": "58yo", "value": 58.0, "unit": "years"},
+            "creatinine": {
+                "status": "present",
+                "raw_quote": "Creatinine 1.8 mg/dL",
+                "value": 1.8,
+                "unit": "mg/dL",
+            },
+        },
+        temporal_mode="admission_baseline",
+    )
+    assert res_temp.passed is True
+    assert res_temp.status == "PASS_WITH_FLAGS"
+    assert res_temp.temporal_resolution == "temporally_unresolved"
+    assert any(f.flag_code == "temporally_unresolved" for f in res_temp.clinical_flags)

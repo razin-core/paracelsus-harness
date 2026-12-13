@@ -18,6 +18,7 @@ FieldKind = Literal["numeric_measurement", "clinical_criterion", "clinical_judgm
 ResultCompleteness = Literal["complete", "zero_filled", "incomplete"]
 OutcomeType = Literal["ANSWERED", "PARTIAL", "ABSTAIN"]
 ParameterSource = Literal["extracted", "default_zero_fill", "operator_supplied"]
+TemporalResolution = Literal["resolved", "temporally_unresolved"]
 
 GateName = Literal["grounding_guard", "unit_guard", "physiology_guard"]
 ViolationCode = Literal[
@@ -27,6 +28,8 @@ ViolationCode = Literal[
     "quote_not_found",
     "value_not_in_quote",
     "unit_not_in_quote",
+    "analyte_anchor_mismatch",
+    "absent_without_negation_evidence",
     "temporal_mismatch",
     "negated_criterion_marked_true",
     "family_history_disallowed",
@@ -156,6 +159,7 @@ class GuardResult(BaseModel):
     unmentioned_fields: list[str] = Field(default_factory=list)
     violations: list[GuardViolation] = Field(default_factory=list)
     clinical_flags: list[ClinicalFlag] = Field(default_factory=list)
+    temporal_resolution: TemporalResolution = "resolved"
 
 
 class TurnMetrics(BaseModel):
@@ -210,6 +214,7 @@ class EngineOutput(BaseModel):
     case_id: str
     calculator_id: str
     temporal_mode: TemporalMode
+    temporal_resolution: TemporalResolution = "resolved"
     missing_criterion_policy: MissingCriterionPolicy = "strict_clinical"
     result_completeness: ResultCompleteness = "complete"
     outcome: OutcomeType

@@ -189,4 +189,5 @@ def run_physiology_guard(
         unmentioned_fields=list(unit_result.unmentioned_fields),
         violations=violations,
         clinical_flags=clinical_flags,
+        temporal_resolution=unit_result.temporal_resolution,
     )
