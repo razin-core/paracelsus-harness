@@ -183,6 +183,7 @@ class TurnTrace(BaseModel):
     parsed_payload: dict[str, Any] | None = None
     guard_result: GuardResult
     repair_feedback_sent: str | None = None
+    frozen_field_overwrites_blocked: int = 0
     metrics: TurnMetrics
 
 

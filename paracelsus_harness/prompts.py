@@ -125,12 +125,19 @@ def build_user_prompt(patient_note: str, question: str | None = None) -> str:
     return f"Patient Note:\n{patient_note}"
 
 
-def build_repair_feedback(violations: Sequence[GuardViolation]) -> str:
+def build_repair_feedback(
+    violations: Sequence[GuardViolation],
+    *,
+    frozen_fields: Sequence[str] | None = None,
+) -> str:
     """Build compact (2-4 lines per violation) targeted repair feedback for Turn 1..2."""
     blocks: list[str] = [
         "Verification failed on the following fields. Re-read the Patient Note carefully and "
         "correct ONLY the listed issues without inventing any data:"
     ]
+    if frozen_fields:
+        frozen_list = ", ".join(frozen_fields)
+        blocks.append(f"Already verified fields (READ-ONLY — DO NOT MODIFY): {frozen_list}")
     for v in violations:
         details: list[str] = [f"[{v.field_name} | {v.code}]"]
         if v.raw_quote is not None:

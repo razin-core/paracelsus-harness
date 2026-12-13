@@ -287,3 +287,77 @@ def test_parse_model_json_rejects_nan_and_infinity() -> None:
         valid, parsed = _parse_model_json(bad_raw)
         assert valid is False
         assert parsed is None
+
+
+def test_partial_freeze_blocks_unsolicited_overwrites_during_repair() -> None:
+    note = "70-year-old male admitted with BP 120/75 mmHg and history of hypertension."
+    # Turn 0: age (70) valid, chf valid not_mentioned, sex has fabricated quote -> violates sex only
+    turn0 = json.dumps(
+        {
+            "extraction_notes": "Turn 0",
+            "parameters": {
+                "age": {
+                    "status": "present",
+                    "raw_quote": "70-year-old",
+                    "value": 70.0,
+                    "unit": "year-old",
+                },
+                "sex": {"status": "present", "raw_quote": "woman", "value": "Female"},
+                "chf": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "hypertension": {
+                    "status": "present",
+                    "raw_quote": "history of hypertension",
+                    "value": True,
+                },
+                "stroke_tia_te": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "vascular_disease": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "diabetes": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            },
+        }
+    )
+    # Turn 1: fixes sex, but tries to mutate frozen age (70 -> 80) and chf (not_mentioned -> True)
+    turn1 = json.dumps(
+        {
+            "extraction_notes": "Turn 1",
+            "parameters": {
+                "age": {
+                    "status": "present",
+                    "raw_quote": "70-year-old",
+                    "value": 80.0,
+                    "unit": "year-old",
+                },
+                "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+                "chf": {
+                    "status": "present",
+                    "raw_quote": "admitted",
+                    "value": True,
+                },
+                "hypertension": {
+                    "status": "present",
+                    "raw_quote": "history of hypertension",
+                    "value": True,
+                },
+                "stroke_tia_te": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "vascular_disease": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "diabetes": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            },
+        }
+    )
+    adapter = ReplayAdapter(responses=[turn0, turn1])
+    engine = ParacelsusEngine(adapter, model_id="replay-test", max_repair_turns=2)
+    out = engine.run_case(
+        case_id="c_freeze",
+        calculator_id="cha2ds2_vasc",
+        patient_note=note,
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert out.outcome == "ANSWERED"
+    assert len(out.turns) == 2
+    assert out.turns[0].repair_feedback_sent is not None
+    assert "DO NOT MODIFY" in out.turns[0].repair_feedback_sent
+    assert "age" in out.turns[0].repair_feedback_sent
+    assert "chf" in out.turns[0].repair_feedback_sent
+    assert out.turns[1].frozen_field_overwrites_blocked == 2
+    # Frozen age=70 (+1) + htn (+1) = 2 (NOT 80 (+2) + chf (+1) + htn (+1) = 4)
+    assert out.calculated_answer == 2
+    assert "chf" in out.unmentioned_fields

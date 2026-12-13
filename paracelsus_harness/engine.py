@@ -272,6 +272,8 @@ class ParacelsusEngine:
         last_server_version: str | None = None
         turn0_z_answer: float | None = None
         prev_parameters: dict[str, Any] | None = None
+        frozen_raw_fields: dict[str, Any] = {}
+        prev_violation_fields: set[str] = set()
 
         set_context_fn = getattr(self.adapter, "set_context", None)
 
@@ -293,6 +295,9 @@ class ParacelsusEngine:
             if turn_index == 0:
                 turn0_z_answer = _extract_z_answer(parsed, mode)
 
+            overwrites_blocked = 0
+            effective_parameters: dict[str, Any] | None = None
+
             if not valid_json or parsed is None:
                 guard_result = _invalid_json_guard_result(
                     "Model output is not a valid JSON object."
@@ -302,15 +307,47 @@ class ParacelsusEngine:
                     "Model JSON output is missing required object key 'parameters'."
                 )
             else:
+                raw_params = parsed["parameters"]
+                if turn_index > 0 and frozen_raw_fields:
+                    merged_params: dict[str, Any] = {}
+                    for policy in spec.fields:
+                        fname = policy.name
+                        if fname in frozen_raw_fields:
+                            frozen_val = frozen_raw_fields[fname]
+                            if fname in raw_params and raw_params[fname] != frozen_val:
+                                overwrites_blocked += 1
+                            merged_params[fname] = frozen_val
+                        elif fname in prev_violation_fields or fname in raw_params:
+                            if fname in raw_params:
+                                merged_params[fname] = raw_params[fname]
+                    effective_parameters = merged_params
+                else:
+                    effective_parameters = dict(raw_params)
+
                 guard_result = run_all_guards(
                     spec,
                     patient_note,
-                    parsed["parameters"],
+                    effective_parameters,
                     temporal_mode=temporal_mode,
                     missing_criterion_policy=missing_criterion_policy,
                 )
 
             last_guard = guard_result
+
+            # Freeze every field that passed Gates 1-3 with zero violations on this turn.
+            current_violation_fields = {
+                v.field_name for v in guard_result.violations if v.field_name in spec.field_map
+            }
+            if effective_parameters is not None:
+                for policy in spec.fields:
+                    fname = policy.name
+                    if (
+                        fname in effective_parameters
+                        and fname not in current_violation_fields
+                        and fname not in frozen_raw_fields
+                    ):
+                        frozen_raw_fields[fname] = effective_parameters[fname]
+            prev_violation_fields = current_violation_fields
 
             # Early exit on confirmed missing required criterion at Turn >= 1
             is_confirmed_missing = (
@@ -319,11 +356,7 @@ class ParacelsusEngine:
                 and bool(guard_result.violations)
                 and all(v.code in _TERMINAL_MISSING_CODES for v in guard_result.violations)
             )
-            current_parameters = (
-                parsed.get("parameters")
-                if isinstance(parsed, dict) and isinstance(parsed.get("parameters"), dict)
-                else None
-            )
+            current_parameters = effective_parameters
             is_stalled_repeat = (
                 turn_index >= 1
                 and not guard_result.passed
@@ -339,7 +372,10 @@ class ParacelsusEngine:
                 and not is_stalled_repeat
                 and turn_index < self.max_repair_turns
             ):
-                feedback = build_repair_feedback(guard_result.violations)
+                feedback = build_repair_feedback(
+                    guard_result.violations,
+                    frozen_fields=sorted(frozen_raw_fields.keys()),
+                )
 
             turns.append(
                 TurnTrace(
@@ -350,6 +386,7 @@ class ParacelsusEngine:
                     parsed_payload=parsed,
                     guard_result=guard_result,
                     repair_feedback_sent=feedback,
+                    frozen_field_overwrites_blocked=overwrites_blocked,
                     metrics=response.metrics,
                 )
             )
