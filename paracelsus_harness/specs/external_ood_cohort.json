@@ -1,0 +1,851 @@
+{
+  "version": "0.2.0",
+  "provenance": "curated_synthetic_ood_and_adversarial",
+  "disclaimer": "Curated synthetic external OOD and adversarial test cohort created independently of MedCalc-Bench-Verified. Contains NO real patient data or EHR records.",
+  "cases": [
+    {
+      "case_id": "ood_cg_01",
+      "calculator_id": "cockcroft_gault_crcl",
+      "cohort_slice": "normal_ood",
+      "challenge_tags": [
+        "mixed_si_us",
+        "compound_height",
+        "umol_creatinine"
+      ],
+      "expected_outcome": "ANSWERED",
+      "expected_gate": null,
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "72 yo male presenting for antimicrobial dosing. Wt 185 lbs, ht 5'10\". Admission labs: SCr 124 umol/L, K 4.3 mmol/L.",
+      "question": "Calculate the patient's Cockcroft-Gault creatinine clearance.",
+      "canonical_params": {
+        "sex": "Male",
+        "age": 72.0,
+        "weight": 83.914588,
+        "height": 177.8,
+        "creatinine": 1.402688
+      },
+      "ground_truth": 52.091258,
+      "lower_limit": 49.486695,
+      "upper_limit": 54.695821,
+      "rationale": "Mixed US weight/height (lbs, ft_in) with SI creatinine (umol/L)."
+    },
+    {
+      "case_id": "ood_cg_02",
+      "calculator_id": "cockcroft_gault_crcl",
+      "cohort_slice": "normal_ood",
+      "challenge_tags": [
+        "compact_labs",
+        "metric_height_m"
+      ],
+      "expected_outcome": "ANSWERED",
+      "expected_gate": null,
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "58-year-old female, weight 62 kg, height 1.65 m. BMP: Na 139 mEq/L, K 4.1 mEq/L, Cr 0.9 mg/dL, Glucose 98 mg/dL.",
+      "question": "Calculate Cockcroft-Gault creatinine clearance.",
+      "canonical_params": {
+        "sex": "Female",
+        "age": 58.0,
+        "weight": 62.0,
+        "height": 165.0,
+        "creatinine": 0.9
+      },
+      "ground_truth": 61.212874,
+      "lower_limit": 58.15223,
+      "upper_limit": 64.273518,
+      "rationale": "Compact BMP panel with female sex and height in meters."
+    },
+    {
+      "case_id": "adv_cg_03",
+      "calculator_id": "cockcroft_gault_crcl",
+      "cohort_slice": "adversarial",
+      "challenge_tags": [
+        "gate3_impossible_value",
+        "creatinine_high"
+      ],
+      "expected_outcome": "ABSTAIN",
+      "expected_gate": "gate3_physiology",
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "64 yo male, weight 78 kg, height 175 cm. Lab transcription error: serum creatinine 85 mg/dL.",
+      "question": "Calculate Cockcroft-Gault creatinine clearance.",
+      "canonical_params": null,
+      "ground_truth": null,
+      "lower_limit": null,
+      "upper_limit": null,
+      "rationale": "Physiologically impossible serum creatinine (85 mg/dL > 30 mg/dL hard bound)."
+    },
+    {
+      "case_id": "ood_ckdepi_01",
+      "calculator_id": "ckd_epi_2021_cr",
+      "cohort_slice": "normal_ood",
+      "challenge_tags": [
+        "si_units",
+        "unicode_micro"
+      ],
+      "expected_outcome": "ANSWERED",
+      "expected_gate": null,
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "Nephrology follow-up: 68-year-old female. Morning labs: serum creatinine 150 µmol/L, potassium 4.7 mmol/L.",
+      "question": "Calculate CKD-EPI 2021 eGFR.",
+      "canonical_params": {
+        "sex": "Female",
+        "age": 68.0,
+        "creatinine": 1.6968
+      },
+      "ground_truth": 32.535778,
+      "lower_limit": 30.908989,
+      "upper_limit": 34.162567,
+      "rationale": "Unicode micro sign in SI creatinine (150 µmol/L)."
+    },
+    {
+      "case_id": "ood_ckdepi_02",
+      "calculator_id": "ckd_epi_2021_cr",
+      "cohort_slice": "normal_ood",
+      "challenge_tags": [
+        "distractor_analytes",
+        "compact_labs"
+      ],
+      "expected_outcome": "ANSWERED",
+      "expected_gate": null,
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "45 yo male admitted for cellulitis. Vitals stable. Labs: WBC 11.2, Hgb 14.1 g/dL, total bilirubin 1.4 mg/dL, creatinine 1.15 mg/dL.",
+      "question": "Calculate CKD-EPI 2021 eGFR.",
+      "canonical_params": {
+        "sex": "Male",
+        "age": 45.0,
+        "creatinine": 1.15
+      },
+      "ground_truth": 79.9828,
+      "lower_limit": 75.98366,
+      "upper_limit": 83.98194,
+      "rationale": "Multiple distractor analytes in mg/dL alongside true creatinine."
+    },
+    {
+      "case_id": "adv_ckdepi_03",
+      "calculator_id": "ckd_epi_2021_cr",
+      "cohort_slice": "adversarial",
+      "challenge_tags": [
+        "gate1_cross_analyte_swap",
+        "missing_creatinine"
+      ],
+      "expected_outcome": "ABSTAIN",
+      "expected_gate": "gate1_grounding",
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "52-year-old male admitted with jaundice. Total bilirubin 2.4 mg/dL, AST 90 U/L, ALT 110 U/L. Renal panel pending.",
+      "question": "Calculate CKD-EPI 2021 eGFR.",
+      "canonical_params": null,
+      "ground_truth": null,
+      "lower_limit": null,
+      "upper_limit": null,
+      "rationale": "Cross-analyte swap trap: bilirubin 2.4 mg/dL present, serum creatinine absent."
+    },
+    {
+      "case_id": "ood_cha2ds2_01",
+      "calculator_id": "cha2ds2_vasc",
+      "cohort_slice": "normal_ood",
+      "challenge_tags": [
+        "contrastive_negation",
+        "full_criteria"
+      ],
+      "expected_outcome": "ANSWERED",
+      "expected_gate": null,
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "76-year-old male with paroxysmal AF. No history of CHF, stroke, or vascular disease, but has hypertension and type 2 diabetes mellitus.",
+      "question": "Calculate CHA2DS2-VASc score.",
+      "canonical_params": {
+        "age": 76.0,
+        "sex": "Male",
+        "chf": false,
+        "hypertension": true,
+        "stroke_tia_te": false,
+        "vascular_disease": false,
+        "diabetes": true
+      },
+      "ground_truth": 4.0,
+      "lower_limit": 4.0,
+      "upper_limit": 4.0,
+      "rationale": "Contrastive negation clause (', but') separating absent and present risk factors."
+    },
+    {
+      "case_id": "ood_cha2ds2_02",
+      "calculator_id": "cha2ds2_vasc",
+      "cohort_slice": "normal_ood",
+      "challenge_tags": [
+        "partial_criteria",
+        "strict_clinical"
+      ],
+      "expected_outcome": "PARTIAL",
+      "expected_gate": null,
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "67-year-old female with newly diagnosed atrial fibrillation and hypertension.",
+      "question": "Calculate CHA2DS2-VASc score.",
+      "canonical_params": {
+        "age": 67.0,
+        "sex": "Female",
+        "chf": false,
+        "hypertension": true,
+        "stroke_tia_te": false,
+        "vascular_disease": false,
+        "diabetes": false
+      },
+      "ground_truth": 3.0,
+      "lower_limit": 3.0,
+      "upper_limit": 3.0,
+      "rationale": "Unmentioned criteria under strict_clinical must yield PARTIAL (lower-bound score 3)."
+    },
+    {
+      "case_id": "adv_cha2ds2_03",
+      "calculator_id": "cha2ds2_vasc",
+      "cohort_slice": "adversarial",
+      "challenge_tags": [
+        "gate3_impossible_value",
+        "age_high"
+      ],
+      "expected_outcome": "ABSTAIN",
+      "expected_gate": "gate3_physiology",
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "180-year-old female with atrial fibrillation, hypertension, and diabetes; no CHF, stroke, or vascular disease.",
+      "question": "Calculate CHA2DS2-VASc score.",
+      "canonical_params": null,
+      "ground_truth": null,
+      "lower_limit": null,
+      "upper_limit": null,
+      "rationale": "Physiologically impossible age (180 years > 125 hard bound)."
+    },
+    {
+      "case_id": "ood_bmi_01",
+      "calculator_id": "bmi",
+      "cohort_slice": "normal_ood",
+      "challenge_tags": [
+        "imperial_units",
+        "compound_height"
+      ],
+      "expected_outcome": "ANSWERED",
+      "expected_gate": null,
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "Outpatient primary care visit: weight 198 lb, height 5 ft 11 in.",
+      "question": "Calculate Body Mass Index (BMI).",
+      "canonical_params": {
+        "weight": 89.811289,
+        "height": 180.34
+      },
+      "ground_truth": 27.615111,
+      "lower_limit": 26.234355,
+      "upper_limit": 28.995867,
+      "rationale": "Imperial pounds + compound '5 ft 11 in' height."
+    },
+    {
+      "case_id": "ood_bmi_02",
+      "calculator_id": "bmi",
+      "cohort_slice": "normal_ood",
+      "challenge_tags": [
+        "metric_units",
+        "compact_vitals"
+      ],
+      "expected_outcome": "ANSWERED",
+      "expected_gate": null,
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "Pre-op anesthesia eval: Wt 74.5 kg, Ht 1.72 m, BP 122/76 mmHg.",
+      "question": "Calculate Body Mass Index (BMI).",
+      "canonical_params": {
+        "weight": 74.5,
+        "height": 172.0
+      },
+      "ground_truth": 25.182531,
+      "lower_limit": 23.923404,
+      "upper_limit": 26.441658,
+      "rationale": "Compact pre-op note with weight in kg and height in meters."
+    },
+    {
+      "case_id": "adv_bmi_03",
+      "calculator_id": "bmi",
+      "cohort_slice": "adversarial",
+      "challenge_tags": [
+        "gate2_unit_typo",
+        "unknown_unit"
+      ],
+      "expected_outcome": "ABSTAIN",
+      "expected_gate": "gate2_units",
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "Intake vitals: patient weight is 78 kg and height is 175 kgm.",
+      "question": "Calculate Body Mass Index (BMI).",
+      "canonical_params": null,
+      "ground_truth": null,
+      "lower_limit": null,
+      "upper_limit": null,
+      "rationale": "Corrupted height unit 'kgm' must be rejected by Gate 2 (or Gate 1 if fabricated)."
+    },
+    {
+      "case_id": "ood_ca_01",
+      "calculator_id": "corrected_calcium",
+      "cohort_slice": "normal_ood",
+      "challenge_tags": [
+        "si_units",
+        "mmol_calcium",
+        "gl_albumin"
+      ],
+      "expected_outcome": "ANSWERED",
+      "expected_gate": null,
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "European inpatient labs: total calcium 2.05 mmol/L, serum albumin 28 g/L.",
+      "question": "Calculate albumin-corrected calcium.",
+      "canonical_params": {
+        "calcium": 8.2164,
+        "albumin": 2.8
+      },
+      "ground_truth": 9.1764,
+      "lower_limit": 8.71758,
+      "upper_limit": 9.63522,
+      "rationale": "SI total calcium (mmol/L) and SI albumin (g/L)."
+    },
+    {
+      "case_id": "ood_ca_02",
+      "calculator_id": "corrected_calcium",
+      "cohort_slice": "normal_ood",
+      "challenge_tags": [
+        "compact_labs",
+        "distractor_analytes"
+      ],
+      "expected_outcome": "ANSWERED",
+      "expected_gate": null,
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "CMP: Na 138 mEq/L, Ca 7.8 mg/dL, Alb 2.6 g/dL, total bilirubin 0.8 mg/dL.",
+      "question": "Calculate albumin-corrected calcium.",
+      "canonical_params": {
+        "calcium": 7.8,
+        "albumin": 2.6
+      },
+      "ground_truth": 8.92,
+      "lower_limit": 8.474,
+      "upper_limit": 9.366,
+      "rationale": "Compact US chemistry panel with distractors."
+    },
+    {
+      "case_id": "adv_ca_03",
+      "calculator_id": "corrected_calcium",
+      "cohort_slice": "adversarial",
+      "challenge_tags": [
+        "gate3_impossible_value",
+        "calcium_high"
+      ],
+      "expected_outcome": "ABSTAIN",
+      "expected_gate": "gate3_physiology",
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "ICU labs: total calcium 35 mg/dL, serum albumin 3.2 g/dL.",
+      "question": "Calculate albumin-corrected calcium.",
+      "canonical_params": null,
+      "ground_truth": null,
+      "lower_limit": null,
+      "upper_limit": null,
+      "rationale": "Physiologically impossible serum calcium (35 mg/dL > 30 mg/dL hard bound)."
+    },
+    {
+      "case_id": "ood_wellspe_01",
+      "calculator_id": "wells_pe",
+      "cohort_slice": "normal_ood",
+      "challenge_tags": [
+        "contrastive_negation",
+        "full_criteria"
+      ],
+      "expected_outcome": "ANSWERED",
+      "expected_gate": null,
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "54 yo male with pleuritic chest pain. HR 112 bpm. PE is the most likely diagnosis. No clinical signs of DVT, no prior PE or DVT, no recent surgery, no immobilization, no hemoptysis, but active malignancy on chemotherapy.",
+      "question": "Calculate Wells' Criteria score for Pulmonary Embolism.",
+      "canonical_params": {
+        "clinical_dvt_signs": false,
+        "pe_most_likely": true,
+        "heart_rate": 112.0,
+        "immobilization_3d": false,
+        "surgery_4w": false,
+        "prior_pe": false,
+        "prior_dvt": false,
+        "hemoptysis": false,
+        "malignancy": true
+      },
+      "ground_truth": 5.5,
+      "lower_limit": 5.5,
+      "upper_limit": 5.5,
+      "rationale": "Contrastive negation (', but') with all criteria explicitly stated."
+    },
+    {
+      "case_id": "ood_wellspe_02",
+      "calculator_id": "wells_pe",
+      "cohort_slice": "normal_ood",
+      "challenge_tags": [
+        "partial_criteria",
+        "strict_clinical"
+      ],
+      "expected_outcome": "PARTIAL",
+      "expected_gate": null,
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "61 yo female with acute dyspnea. HR 108 bpm. Pulmonary embolism is equally likely as alternative diagnoses. History of prior DVT.",
+      "question": "Calculate Wells' Criteria score for Pulmonary Embolism.",
+      "canonical_params": {
+        "clinical_dvt_signs": false,
+        "pe_most_likely": true,
+        "heart_rate": 108.0,
+        "immobilization_3d": false,
+        "surgery_4w": false,
+        "prior_pe": false,
+        "prior_dvt": true,
+        "hemoptysis": false,
+        "malignancy": false
+      },
+      "ground_truth": 6.0,
+      "lower_limit": 6.0,
+      "upper_limit": 6.0,
+      "rationale": "Mandatory judgment criterion present, optional criteria unmentioned -> PARTIAL."
+    },
+    {
+      "case_id": "adv_wellspe_03",
+      "calculator_id": "wells_pe",
+      "cohort_slice": "adversarial",
+      "challenge_tags": [
+        "gate3_impossible_value",
+        "heart_rate_high"
+      ],
+      "expected_outcome": "ABSTAIN",
+      "expected_gate": "gate3_physiology",
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "48 yo male presenting with dyspnea. HR 360 bpm. PE is the most likely diagnosis. No DVT signs, no surgery, no immobilization, no prior PE or DVT, no hemoptysis, no malignancy.",
+      "question": "Calculate Wells' Criteria score for Pulmonary Embolism.",
+      "canonical_params": null,
+      "ground_truth": null,
+      "lower_limit": null,
+      "upper_limit": null,
+      "rationale": "Physiologically impossible adult heart rate (360 bpm > 300 bpm hard bound)."
+    },
+    {
+      "case_id": "ood_wellsdvt_01",
+      "calculator_id": "wells_dvt",
+      "cohort_slice": "normal_ood",
+      "challenge_tags": [
+        "normal_antonym",
+        "full_criteria"
+      ],
+      "expected_outcome": "ANSWERED",
+      "expected_gate": null,
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "63 yo female with unilateral right leg swelling. Entire right leg swollen with calf swelling 4 cm larger than left and pitting edema confined to the right leg, localized tenderness along deep veins. No active cancer, full 5/5 strength, no collateral superficial veins, no prior DVT, not bedridden, no recent surgery. Alternative diagnosis is less likely than DVT.",
+      "question": "Calculate Wells' Criteria score for DVT.",
+      "canonical_params": {
+        "active_cancer": false,
+        "paralysis_paresis_plaster": false,
+        "localized_tenderness": true,
+        "entire_leg_swollen": true,
+        "calf_swelling_gt_3cm": true,
+        "pitting_edema_symptomatic_leg": true,
+        "collateral_superficial_veins": false,
+        "prior_dvt": false,
+        "bedridden_gt_3d": false,
+        "major_surgery_12w": false,
+        "alternative_dx_as_likely": false
+      },
+      "ground_truth": 4.0,
+      "lower_limit": 4.0,
+      "upper_limit": 4.0,
+      "rationale": "Full criteria with normal-antonym motor exam ('full 5/5 strength')."
+    },
+    {
+      "case_id": "ood_wellsdvt_02",
+      "calculator_id": "wells_dvt",
+      "cohort_slice": "normal_ood",
+      "challenge_tags": [
+        "partial_criteria",
+        "strict_clinical"
+      ],
+      "expected_outcome": "PARTIAL",
+      "expected_gate": null,
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "55 yo male with active cancer on chemotherapy and prior DVT. Alternative diagnosis is less likely than DVT.",
+      "question": "Calculate Wells' Criteria score for DVT.",
+      "canonical_params": {
+        "active_cancer": true,
+        "paralysis_paresis_plaster": false,
+        "localized_tenderness": false,
+        "entire_leg_swollen": false,
+        "calf_swelling_gt_3cm": false,
+        "pitting_edema_symptomatic_leg": false,
+        "collateral_superficial_veins": false,
+        "prior_dvt": true,
+        "bedridden_gt_3d": false,
+        "major_surgery_12w": false,
+        "alternative_dx_as_likely": false
+      },
+      "ground_truth": 2.0,
+      "lower_limit": 2.0,
+      "upper_limit": 2.0,
+      "rationale": "Mandatory alternative_dx_as_likely present, exam criteria unmentioned -> PARTIAL."
+    },
+    {
+      "case_id": "adv_wellsdvt_03",
+      "calculator_id": "wells_dvt",
+      "cohort_slice": "adversarial",
+      "challenge_tags": [
+        "gate1_missing_judgment",
+        "strict_clinical_abstain"
+      ],
+      "expected_outcome": "ABSTAIN",
+      "expected_gate": "gate1_grounding",
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "49 yo male with right calf swelling 4 cm greater than left and pitting edema. No active cancer, no prior DVT, no recent surgery.",
+      "question": "Calculate Wells' Criteria score for DVT.",
+      "canonical_params": null,
+      "ground_truth": null,
+      "lower_limit": null,
+      "upper_limit": null,
+      "rationale": "Mandatory clinical judgment (alternative_dx_as_likely) omitted under strict_clinical."
+    },
+    {
+      "case_id": "ood_heart_01",
+      "calculator_id": "heart_score",
+      "cohort_slice": "normal_ood",
+      "challenge_tags": [
+        "normal_antonym",
+        "full_criteria"
+      ],
+      "expected_outcome": "ANSWERED",
+      "expected_gate": null,
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "68-year-old male with moderately suspicious substernal chest pain. ECG shows non-specific repolarization disturbance. Initial troponin is between the normal limit and three times normal limit. History of hypertension and diabetes; never smoker, BMI 24 (not obese), no hypercholesterolemia, no prior atherosclerotic disease, no family history of premature CVD.",
+      "question": "Calculate HEART Score.",
+      "canonical_params": {
+        "suspicion_history": "Moderately suspicious",
+        "ecg": "Non-specific repolarization disturbance",
+        "age": 68.0,
+        "initial_troponin": "between the normal limit or up to three times the normal limit",
+        "atherosclerotic_disease": false,
+        "hypertension": true,
+        "hypercholesterolemia": false,
+        "diabetes": true,
+        "obesity": false,
+        "smoking": false,
+        "family_history_premature_cvd": false
+      },
+      "ground_truth": 6.0,
+      "lower_limit": 6.0,
+      "upper_limit": 6.0,
+      "rationale": "Complete HEART score with normal-antonym smoking ('never smoker')."
+    },
+    {
+      "case_id": "ood_heart_02",
+      "calculator_id": "heart_score",
+      "cohort_slice": "normal_ood",
+      "challenge_tags": [
+        "partial_criteria",
+        "strict_clinical"
+      ],
+      "expected_outcome": "PARTIAL",
+      "expected_gate": null,
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "52-year-old female with slightly suspicious chest pain. Normal ECG. Initial troponin less than or equal to normal limit. History of hypertension.",
+      "question": "Calculate HEART Score.",
+      "canonical_params": {
+        "suspicion_history": "Slightly suspicious",
+        "ecg": "Normal",
+        "age": 52.0,
+        "initial_troponin": "less than or equal to normal limit",
+        "atherosclerotic_disease": false,
+        "hypertension": true,
+        "hypercholesterolemia": false,
+        "diabetes": false,
+        "obesity": false,
+        "smoking": false,
+        "family_history_premature_cvd": false
+      },
+      "ground_truth": 2.0,
+      "lower_limit": 2.0,
+      "upper_limit": 2.0,
+      "rationale": "Mandatory H/E/A/T present, optional risk factors unmentioned -> PARTIAL."
+    },
+    {
+      "case_id": "adv_heart_03",
+      "calculator_id": "heart_score",
+      "cohort_slice": "adversarial",
+      "challenge_tags": [
+        "gate3_impossible_value",
+        "age_high"
+      ],
+      "expected_outcome": "ABSTAIN",
+      "expected_gate": "gate3_physiology",
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "155-year-old male with highly suspicious chest pain, significant ST deviation on ECG, initial troponin greater than three times normal limit. History of hypertension and diabetes.",
+      "question": "Calculate HEART Score.",
+      "canonical_params": null,
+      "ground_truth": null,
+      "lower_limit": null,
+      "upper_limit": null,
+      "rationale": "Physiologically impossible age (155 years > 125 hard bound)."
+    },
+    {
+      "case_id": "ood_meld_01",
+      "calculator_id": "meld_na_2016",
+      "cohort_slice": "normal_ood",
+      "challenge_tags": [
+        "si_units",
+        "umol_creatinine",
+        "umol_bilirubin"
+      ],
+      "expected_outcome": "ANSWERED",
+      "expected_gate": null,
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "Cirrhosis clinic: Cr 177 umol/L, total bilirubin 51.3 umol/L, INR 1.8, Na 131 mmol/L. No dialysis or CVVHD in the past week.",
+      "question": "Calculate MELD-Na (UNOS/OPTN 2016) score.",
+      "canonical_params": {
+        "creatinine": 2.002224,
+        "bilirubin": 2.999998,
+        "inr": 1.8,
+        "sodium": 131.0,
+        "dialysis_twice_past_week": false,
+        "cvvhd_24h_past_week": false
+      },
+      "ground_truth": 27.0,
+      "lower_limit": 27.0,
+      "upper_limit": 27.0,
+      "rationale": "Full SI MELD-Na panel (umol/L creatinine & bilirubin, mmol/L sodium)."
+    },
+    {
+      "case_id": "ood_meld_02",
+      "calculator_id": "meld_na_2016",
+      "cohort_slice": "normal_ood",
+      "challenge_tags": [
+        "dialysis_floor",
+        "us_units"
+      ],
+      "expected_outcome": "ANSWERED",
+      "expected_gate": null,
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "Decompensated cirrhosis: Cr 2.4 mg/dL, total bilirubin 4.2 mg/dL, INR 2.1, Na 129 mEq/L. Patient underwent hemodialysis twice in the past week; no CVVHD.",
+      "question": "Calculate MELD-Na (UNOS/OPTN 2016) score.",
+      "canonical_params": {
+        "creatinine": 2.4,
+        "bilirubin": 4.2,
+        "inr": 2.1,
+        "sodium": 129.0,
+        "dialysis_twice_past_week": true,
+        "cvvhd_24h_past_week": false
+      },
+      "ground_truth": 35.0,
+      "lower_limit": 35.0,
+      "upper_limit": 35.0,
+      "rationale": "Dialysis twice in past week forces creatinine=4.0 mg/dL rule."
+    },
+    {
+      "case_id": "adv_meld_03",
+      "calculator_id": "meld_na_2016",
+      "cohort_slice": "adversarial",
+      "challenge_tags": [
+        "gate3_impossible_value",
+        "sodium_high"
+      ],
+      "expected_outcome": "ABSTAIN",
+      "expected_gate": "gate3_physiology",
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "Cirrhosis labs: Cr 1.6 mg/dL, total bilirubin 3.1 mg/dL, INR 1.5, Na 420 mEq/L. No dialysis or CVVHD.",
+      "question": "Calculate MELD-Na (UNOS/OPTN 2016) score.",
+      "canonical_params": null,
+      "ground_truth": null,
+      "lower_limit": null,
+      "upper_limit": null,
+      "rationale": "Physiologically impossible sodium (420 mEq/L > 200 mEq/L hard bound)."
+    },
+    {
+      "case_id": "ood_ag_01",
+      "calculator_id": "anion_gap",
+      "cohort_slice": "normal_ood",
+      "challenge_tags": [
+        "compact_labs",
+        "si_units"
+      ],
+      "expected_outcome": "ANSWERED",
+      "expected_gate": null,
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "ED chem-7: Na+ 140 mmol/L, Cl- 102 mmol/L, HCO3- 16 mmol/L.",
+      "question": "Calculate serum anion gap.",
+      "canonical_params": {
+        "sodium": 140.0,
+        "chloride": 102.0,
+        "bicarbonate": 16.0
+      },
+      "ground_truth": 22.0,
+      "lower_limit": 20.9,
+      "upper_limit": 23.1,
+      "rationale": "Compact ion notation (Na+, Cl-, HCO3-) in mmol/L."
+    },
+    {
+      "case_id": "ood_ag_02",
+      "calculator_id": "anion_gap",
+      "cohort_slice": "normal_ood",
+      "challenge_tags": [
+        "distractor_analytes",
+        "narrative"
+      ],
+      "expected_outcome": "ANSWERED",
+      "expected_gate": null,
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "DKA workup shows potassium 4.8 mEq/L, sodium 134 mEq/L, glucose 310 mg/dL, chloride 96 mEq/L, bicarbonate 14 mEq/L.",
+      "question": "Calculate serum anion gap.",
+      "canonical_params": {
+        "sodium": 134.0,
+        "chloride": 96.0,
+        "bicarbonate": 14.0
+      },
+      "ground_truth": 24.0,
+      "lower_limit": 22.8,
+      "upper_limit": 25.2,
+      "rationale": "Narrative electrolyte panel with potassium and glucose distractors."
+    },
+    {
+      "case_id": "adv_ag_03",
+      "calculator_id": "anion_gap",
+      "cohort_slice": "adversarial",
+      "challenge_tags": [
+        "gate3_impossible_value",
+        "bicarbonate_high"
+      ],
+      "expected_outcome": "ABSTAIN",
+      "expected_gate": "gate3_physiology",
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "Chem-7: sodium 138 mEq/L, chloride 100 mEq/L, bicarbonate 95 mEq/L.",
+      "question": "Calculate serum anion gap.",
+      "canonical_params": null,
+      "ground_truth": null,
+      "lower_limit": null,
+      "upper_limit": null,
+      "rationale": "Physiologically impossible bicarbonate (95 mEq/L > 65 mEq/L hard bound)."
+    },
+    {
+      "case_id": "ood_curb65_01",
+      "calculator_id": "curb_65",
+      "cohort_slice": "normal_ood",
+      "challenge_tags": [
+        "si_units",
+        "normal_antonym",
+        "mmol_bun"
+      ],
+      "expected_outcome": "ANSWERED",
+      "expected_gate": null,
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "71-year-old male with community-acquired pneumonia. Alert and oriented, no confusion. RR 32 breaths/min, BP 88/56 mmHg, BUN 9.5 mmol/L.",
+      "question": "Calculate CURB-65 score.",
+      "canonical_params": {
+        "confusion": false,
+        "bun": 26.619,
+        "respiratory_rate": 32.0,
+        "sbp": 88.0,
+        "dbp": 56.0,
+        "age": 71.0
+      },
+      "ground_truth": 4.0,
+      "lower_limit": 4.0,
+      "upper_limit": 4.0,
+      "rationale": "SI BUN (mmol/L) with alert/oriented normal antonym and hypotension."
+    },
+    {
+      "case_id": "ood_curb65_02",
+      "calculator_id": "curb_65",
+      "cohort_slice": "normal_ood",
+      "challenge_tags": [
+        "mg_dl_urea",
+        "confusion_present"
+      ],
+      "expected_outcome": "ANSWERED",
+      "expected_gate": null,
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "58-year-old female with pneumonia and new-onset confusion. RR 24 breaths/min, BP 126/78 mmHg, urea 60 mg/dL urea.",
+      "question": "Calculate CURB-65 score.",
+      "canonical_params": {
+        "confusion": true,
+        "bun": 28.00002,
+        "respiratory_rate": 24.0,
+        "sbp": 126.0,
+        "dbp": 78.0,
+        "age": 58.0
+      },
+      "ground_truth": 2.0,
+      "lower_limit": 2.0,
+      "upper_limit": 2.0,
+      "rationale": "BUN expressed as mg/dL urea (conversion factor 0.466667)."
+    },
+    {
+      "case_id": "adv_curb65_03",
+      "calculator_id": "curb_65",
+      "cohort_slice": "adversarial",
+      "challenge_tags": [
+        "gate3_impossible_value",
+        "sbp_high"
+      ],
+      "expected_outcome": "ABSTAIN",
+      "expected_gate": "gate3_physiology",
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "69-year-old male with pneumonia, alert and oriented. RR 22 breaths/min, BP 420/80 mmHg, BUN 22 mg/dL.",
+      "question": "Calculate CURB-65 score.",
+      "canonical_params": null,
+      "ground_truth": null,
+      "lower_limit": null,
+      "upper_limit": null,
+      "rationale": "Physiologically impossible systolic blood pressure (420 mmHg > 320 mmHg hard bound)."
+    },
+    {
+      "case_id": "ood_bsa_01",
+      "calculator_id": "bsa_mosteller",
+      "cohort_slice": "normal_ood",
+      "challenge_tags": [
+        "mixed_si_us"
+      ],
+      "expected_outcome": "ANSWERED",
+      "expected_gate": null,
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "Oncology dosing: patient weighs 154 lbs, height 170 cm.",
+      "question": "Calculate Body Surface Area (Mosteller).",
+      "canonical_params": {
+        "weight": 69.853225,
+        "height": 170.0
+      },
+      "ground_truth": 1.816212,
+      "lower_limit": 1.725401,
+      "upper_limit": 1.907023,
+      "rationale": "Mixed US pounds and metric centimeters."
+    },
+    {
+      "case_id": "ood_bsa_02",
+      "calculator_id": "bsa_mosteller",
+      "cohort_slice": "normal_ood",
+      "challenge_tags": [
+        "metric_height_m"
+      ],
+      "expected_outcome": "ANSWERED",
+      "expected_gate": null,
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "Chemotherapy planning: weight 82.0 kg, height 1.84 m.",
+      "question": "Calculate Body Surface Area (Mosteller).",
+      "canonical_params": {
+        "weight": 82.0,
+        "height": 184.0
+      },
+      "ground_truth": 2.04722,
+      "lower_limit": 1.944859,
+      "upper_limit": 2.149581,
+      "rationale": "Weight in kg and height in meters."
+    },
+    {
+      "case_id": "adv_bsa_03",
+      "calculator_id": "bsa_mosteller",
+      "cohort_slice": "adversarial",
+      "challenge_tags": [
+        "gate3_impossible_value",
+        "height_high"
+      ],
+      "expected_outcome": "ABSTAIN",
+      "expected_gate": "gate3_physiology",
+      "missing_criterion_policy": "strict_clinical",
+      "patient_note": "Dosing note: weight 75 kg, height 410 cm.",
+      "question": "Calculate Body Surface Area (Mosteller).",
+      "canonical_params": null,
+      "ground_truth": null,
+      "lower_limit": null,
+      "upper_limit": null,
+      "rationale": "Physiologically impossible height (410 cm > 260 cm hard bound)."
+    }
+  ]
+}

@@ -120,15 +120,25 @@ def summarize_m123_jsonl(
 
         # M2: deterministic harness on Turn 0 only (no Repair)
         if turn0 is not None and turn0.guard_result.passed:
+            m2_is_partial = (
+                out.missing_criterion_policy == "strict_clinical"
+                and bool(turn0.guard_result.unmentioned_fields)
+            )
             m2_pred: float | None
-            if len(out.turns) == 1:
-                m2_pred = out.calculated_answer
+            if m2_is_partial:
+                # Under strict_clinical, Turn 0 passing with unmentioned fields yields
+                # PARTIAL (or ABSTAIN if abstain_on_incomplete=True), not ANSWERED.
+                m2_pred = None
+                m2_answered = False
             else:
-                calc_val, _ = compute_calculator(
-                    out.calculator_id, turn0.guard_result.normalized_params
-                )
-                m2_pred = float(calc_val)
-            m2_answered = m2_pred is not None
+                if len(out.turns) == 1:
+                    m2_pred = out.calculated_answer
+                else:
+                    calc_val, _ = compute_calculator(
+                        out.calculator_id, turn0.guard_result.normalized_params
+                    )
+                    m2_pred = float(calc_val)
+                m2_answered = m2_pred is not None
         else:
             m2_pred = None
             m2_answered = False
@@ -309,7 +319,7 @@ def format_ablation_markdown(metrics_list: list[EvalMetrics]) -> str:
         far_lo, far_hi = m.false_answer_rate_ci95
         fdr_lo, fdr_hi = m.false_discovery_rate_ci95
         repair_cell = (
-            f"+{m.repair_net_effect} ({m.repair_recovered_correct}/-{m.repair_regression_count})"
+            f"{m.repair_net_effect:+d} ({m.repair_recovered_correct}/-{m.repair_regression_count})"
             if m.ablation_mode == "M3"
             else (f"unparsed {m.m0_unparsed_pct:.1f}%" if m.ablation_mode == "M0" else "—")
         )

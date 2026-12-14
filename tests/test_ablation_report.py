@@ -153,3 +153,73 @@ def test_summarize_m123_and_m0_and_markdown(tmp_path: Path) -> None:
     assert gate_report.stages["M2_full"].n_answered == 1
     assert gate_report.stages["M2_full"].n_correct == 1
     assert gate_report.gate_trigger_counts["gate1_grounding"] == 1
+
+
+def test_m2_partial_not_counted_as_answered_under_strict_clinical(tmp_path: Path) -> None:
+    """Under strict_clinical, Turn 0 passing with unmentioned_fields is PARTIAL (not ANSWERED)."""
+    note = "A 70-year-old female with hypertension and atrial fibrillation."
+    case = BenchmarkCase(
+        row_number=101,
+        medcalc_id=4,
+        calculator_id="cha2ds2_vasc",
+        calculator_name="CHA2DS2-VASc Score for Atrial Fibrillation Stroke Risk",
+        note_id="n101",
+        question="Compute CHA2DS2-VASc.",
+        patient_note=note,
+        ground_truth=3.0,
+        lower_limit=3.0,
+        upper_limit=3.0,
+        relevant_entities={},
+        note_sha256="ghi",
+    )
+    payload = json.dumps(
+        {
+            "extraction_notes": "Age 70, female, hypertension; other criteria not mentioned.",
+            "parameters": {
+                "age": {
+                    "status": "present",
+                    "raw_quote": "70-year-old",
+                    "value": 70,
+                    "unit": "years",
+                },
+                "sex": {"status": "present", "raw_quote": "female", "value": "Female"},
+                "chf": {"status": "not_mentioned"},
+                "hypertension": {"status": "present", "raw_quote": "hypertension", "value": True},
+                "stroke_tia_te": {"status": "not_mentioned"},
+                "vascular_disease": {"status": "not_mentioned"},
+                "diabetes": {"status": "not_mentioned"},
+            },
+            "z_model_calculated_answer": 3.0,
+        }
+    )
+    engine = ParacelsusEngine(
+        ReplayAdapter(responses=[payload]), model_id="test-model", max_repair_turns=2
+    )
+    out = engine.run_case(
+        case_id="101",
+        calculator_id="cha2ds2_vasc",
+        patient_note=note,
+        question=case.question,
+        missing_criterion_policy="strict_clinical",
+        mode="eval",
+    )
+    assert out.outcome == "PARTIAL"
+    assert out.calculated_answer == 3
+    assert out.unmentioned_fields
+
+    m123_path = tmp_path / "strict_partial.jsonl"
+    append_trace_jsonl(out, m123_path)
+
+    res = summarize_m123_jsonl(jsonl_path=m123_path, cases_by_id={"101": case})
+    assert res["M2"].n_answered == 0
+    assert res["M2"].n_abstain == 1
+    assert res["M2"].coverage == 0.0
+    assert res["M3"].n_answered == 0
+    assert res["M3"].n_abstain == 1
+
+    from paracelsus_harness.eval.gate_ablation import run_offline_gate_ablation
+
+    gate_report = run_offline_gate_ablation(jsonl_path=m123_path, cases_by_id={"101": case})
+    assert gate_report.stages["M2_full"].n_answered == 0
+    assert gate_report.stages["M2_G1_G2"].n_answered == 0
+    assert gate_report.stages["M2_G1"].n_answered == 0

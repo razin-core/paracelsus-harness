@@ -263,7 +263,11 @@ def run_offline_gate_ablation(
                 if oracle_correct:
                     gate_false_rejects["gate1_grounding"] += 1
             else:
-                ans_g1 = _try_compute(spec.slug, g1.normalized_params)
+                g1_partial = (
+                    out.missing_criterion_policy == "strict_clinical"
+                    and bool(g1.unmentioned_fields)
+                )
+                ans_g1 = None if g1_partial else _try_compute(spec.slug, g1.normalized_params)
                 if ans_g1 is not None:
                     answered_counts["M2_G1"] += 1
                     if grade_prediction(
@@ -279,7 +283,11 @@ def run_offline_gate_ablation(
                     if oracle_correct:
                         gate_false_rejects["gate2_units"] += 1
                 else:
-                    ans_g2 = _try_compute(spec.slug, g2.normalized_params)
+                    g2_partial = (
+                        out.missing_criterion_policy == "strict_clinical"
+                        and bool(g2.unmentioned_fields)
+                    )
+                    ans_g2 = None if g2_partial else _try_compute(spec.slug, g2.normalized_params)
                     if ans_g2 is not None:
                         answered_counts["M2_G1_G2"] += 1
                         if grade_prediction(
@@ -295,7 +303,13 @@ def run_offline_gate_ablation(
                         if oracle_correct:
                             gate_false_rejects["gate3_physiology"] += 1
                     else:
-                        ans_g3 = _try_compute(spec.slug, g3.normalized_params)
+                        g3_partial = (
+                            out.missing_criterion_policy == "strict_clinical"
+                            and bool(g3.unmentioned_fields)
+                        )
+                        ans_g3 = (
+                            None if g3_partial else _try_compute(spec.slug, g3.normalized_params)
+                        )
                         if ans_g3 is not None:
                             answered_counts["M2_full"] += 1
                             if grade_prediction(

@@ -19,6 +19,11 @@ from paracelsus_harness.adapters.openai_compat import OpenAICompatibleAdapter
 from paracelsus_harness.calculators.registry import list_calculator_slugs
 from paracelsus_harness.engine import ParacelsusEngine, append_trace_jsonl
 from paracelsus_harness.eval.dataset import load_dev_cases, load_holdout_cases
+from paracelsus_harness.eval.external_ood import (
+    load_external_ood_cohort,
+    summarize_external_ood_jsonl,
+    summarize_external_ood_outputs,
+)
 from paracelsus_harness.eval.grader import grade_prediction
 from paracelsus_harness.eval.metrics import CaseEvalRecord, compute_eval_metrics
 from paracelsus_harness.models import (
@@ -253,9 +258,53 @@ def eval_cmd(
         ),
     ] = False,
     max_repair_turns: Annotated[int, typer.Option("--max-repair-turns", min=0, max=5)] = 2,
+    external_ood: Annotated[
+        bool,
+        typer.Option(
+            "--external-ood",
+            help=(
+                "Evaluate (or --report) the bundled 36-case curated synthetic External OOD "
+                "& Adversarial Gate-3 Cohort instead of MedCalc-Bench."
+            ),
+        ),
+    ] = False,
 ) -> None:
     """Run benchmark evaluation or summarize a saved JSONL trace (--report)."""
     typer.echo(REGULATORY_DISCLAIMER, err=True)
+
+    if external_ood:
+        if report is not None:
+            summary = summarize_external_ood_jsonl(report)
+            typer.echo(summary.model_dump_json(indent=2))
+            return
+        ood_cases = load_external_ood_cohort()
+        outputs: list[EngineOutput] = []
+        with _build_adapter(
+            backend=backend,
+            base_url=base_url,
+            model=model,
+            litert_device=litert_device,
+        ) as adapter:
+            engine = ParacelsusEngine(
+                adapter=adapter,
+                model_id=model,
+                max_repair_turns=max_repair_turns,
+            )
+            for ood_case in ood_cases:
+                result = engine.run_case(
+                    case_id=ood_case.case_id,
+                    calculator_id=ood_case.calculator_id,
+                    patient_note=ood_case.patient_note,
+                    question=ood_case.question,
+                    temporal_mode="admission_baseline",
+                    missing_criterion_policy=ood_case.missing_criterion_policy,
+                    mode="eval",
+                )
+                append_trace_jsonl(result, output_jsonl, redact_quotes=redact_traces)
+                outputs.append(result)
+        summary = summarize_external_ood_outputs(outputs, cases=ood_cases)
+        typer.echo(summary.model_dump_json(indent=2))
+        return
 
     if report is not None:
         if ablation_mode not in {"M0", "M1", "M2", "M3"}:
