@@ -65,7 +65,7 @@
       "expected_outcome": "ABSTAIN",
       "expected_gate": "gate3_physiology",
       "missing_criterion_policy": "strict_clinical",
-      "patient_note": "64 yo male, weight 78 kg, height 175 cm. Lab transcription error: serum creatinine 85 mg/dL.",
+      "patient_note": "64 yo male, weight 78 kg, height 175 cm. Admission labs: serum creatinine 85 mg/dL.",
       "question": "Calculate Cockcroft-Gault creatinine clearance.",
       "canonical_params": null,
       "ground_truth": null,
@@ -752,7 +752,7 @@
       "expected_outcome": "ANSWERED",
       "expected_gate": null,
       "missing_criterion_policy": "strict_clinical",
-      "patient_note": "58-year-old female with pneumonia and new-onset confusion. RR 24 breaths/min, BP 126/78 mmHg, urea 60 mg/dL urea.",
+      "patient_note": "58-year-old female with pneumonia and new-onset confusion. RR 24 breaths/min, BP 126/78 mmHg, serum urea 60 mg/dL.",
       "question": "Calculate CURB-65 score.",
       "canonical_params": {
         "confusion": true,
