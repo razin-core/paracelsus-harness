@@ -49,6 +49,11 @@ def _make_fake_litert_module() -> types.ModuleType:
         def json(cls, schema: dict[str, Any] | str) -> _ResponseFormat:
             return cls(schema=schema)
 
+    @dataclasses.dataclass
+    class _NoRepeatNgramConfig:
+        no_repeat_ngram_size: int = 6
+        window_size: int = 16
+
     class _Backend:
         class CPU:
             pass
@@ -64,6 +69,7 @@ def _make_fake_litert_module() -> types.ModuleType:
     mod.SamplerConfig = _SamplerConfig  # type: ignore[attr-defined]
     mod.ConstrainedDecodingConfig = _ConstrainedDecodingConfig  # type: ignore[attr-defined]
     mod.ResponseFormat = _ResponseFormat  # type: ignore[attr-defined]
+    mod.NoRepeatNgramConfig = _NoRepeatNgramConfig  # type: ignore[attr-defined]
     mod.Backend = _Backend  # type: ignore[attr-defined]
     return mod
 
@@ -176,6 +182,10 @@ def test_litert_adapter_reuses_conversation_on_repair_and_isolates_cases() -> No
             == fake_mod.LiteRtLmConstraintProviderType.LL_GUIDANCE
         )
         assert isinstance(conv1.sent_messages[0][1]["response_format"], fake_mod.ResponseFormat)
+        ngram_cfg = conv1.sent_messages[0][1]["no_repeat_ngram_config"]
+        assert ngram_cfg.no_repeat_ngram_size == 6
+        assert ngram_cfg.window_size == 16
+        assert "repetition_penalty_config" not in conv1.sent_messages[0][1]
         assert out1.turns[0].metrics.prompt_tokens == 200
         assert out1.turns[0].metrics.decode_tok_s == 80.0
         assert out1.provenance.llama_server_version == "litert-lm/0.20.1"
@@ -213,6 +223,24 @@ def test_litert_adapter_validation_and_missing_extra_import_error(
     monkeypatch.setattr("importlib.import_module", _raise_import_error)
     with pytest.raises(ImportError, match="uv sync --extra litert"):
         LiteRTAdapter(dummy_file)
+
+
+def test_litert_adapter_no_repeat_ngram_can_be_disabled() -> None:
+    fake_mod = _make_fake_litert_module()
+    fake_engine = _FakeEngine([_bmi_json(1.80, "m")])
+    with LiteRTAdapter(
+        "medgemma-2-e4b-it.litertlm",
+        no_repeat_ngram_size=None,
+        engine=fake_engine,
+        litert_module=fake_mod,
+    ) as adapter:
+        adapter.complete(
+            [{"role": "system", "content": "sys"}, {"role": "user", "content": "note"}],
+            json_schema={"type": "object"},
+        )
+        sent_kwargs = fake_engine.conversations[0].sent_messages[0][1]
+        assert "no_repeat_ngram_config" not in sent_kwargs
+        assert "repetition_penalty_config" not in sent_kwargs
 
 
 @pytest.mark.parametrize(

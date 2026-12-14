@@ -113,6 +113,8 @@ class LiteRTAdapter:
         max_num_tokens: int = 8192,
         enable_thinking: bool = False,
         cache_dir: str | Any | None = None,
+        no_repeat_ngram_size: int | None = 6,
+        no_repeat_ngram_window: int = 16,
         engine: Any | None = None,
         litert_module: ModuleType | None = None,
     ) -> None:
@@ -122,6 +124,10 @@ class LiteRTAdapter:
             raise ValueError(f"Unsupported LiteRT backend: {backend!r}")
         if max_num_tokens <= 0:
             raise ValueError("max_num_tokens must be strictly positive.")
+        if no_repeat_ngram_size is not None and no_repeat_ngram_size <= 0:
+            raise ValueError("no_repeat_ngram_size must be positive or None.")
+        if no_repeat_ngram_window <= 0:
+            raise ValueError("no_repeat_ngram_window must be strictly positive.")
 
         resolved_path = Path(model_path)
         if resolved_path.suffix != ".litertlm":
@@ -136,6 +142,8 @@ class LiteRTAdapter:
         self.max_num_tokens = max_num_tokens
         self.enable_thinking = enable_thinking
         self.cache_dir = Path(cache_dir) if cache_dir is not None else None
+        self.no_repeat_ngram_size = no_repeat_ngram_size
+        self.no_repeat_ngram_window = no_repeat_ngram_window
 
         self._owns_engine = engine is None
         self._litert_mod = litert_module
@@ -267,6 +275,11 @@ class LiteRTAdapter:
         }
         if json_schema is not None:
             send_kwargs["response_format"] = mod.ResponseFormat.json(json_schema)
+            if self.no_repeat_ngram_size is not None and hasattr(mod, "NoRepeatNgramConfig"):
+                send_kwargs["no_repeat_ngram_config"] = mod.NoRepeatNgramConfig(
+                    no_repeat_ngram_size=self.no_repeat_ngram_size,
+                    window_size=self.no_repeat_ngram_window,
+                )
 
         t0 = time.perf_counter()
         try:
