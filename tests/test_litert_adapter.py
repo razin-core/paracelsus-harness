@@ -226,8 +226,13 @@ def test_litert_adapter_validation_and_missing_extra_import_error(
             "litert_lm_conversation_send_message failed with status DEADLINE_EXCEEDED (4): "
             "DEADLINE_EXCEEDED: Session 0 did not complete within the timeout of 10m."
         ),
+        (
+            "litert_lm_conversation_send_message failed with status FAILED_PRECONDITION (9): "
+            "FAILED_PRECONDITION: Prefill input length exceeds available state entries "
+            "(remaining capacity: 307)."
+        ),
     ],
-    ids=["resource_exhausted", "deadline_exceeded"],
+    ids=["resource_exhausted", "deadline_exceeded", "failed_precondition"],
 )
 def test_litert_adapter_handles_resource_exhausted_fail_closed(error_message: str) -> None:
     fake_mod = _make_fake_litert_module()

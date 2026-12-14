@@ -278,7 +278,9 @@ class LiteRTAdapter:
             if (
                 "RESOURCE_EXHAUSTED" in err_msg
                 or "DEADLINE_EXCEEDED" in err_msg
+                or "FAILED_PRECONDITION" in err_msg
                 or "context window is full" in err_lower
+                or "available state entries" in err_lower
                 or "timeout" in err_lower
             ):
                 metrics = _extract_turn_metrics(self._conversation, elapsed_ms)
