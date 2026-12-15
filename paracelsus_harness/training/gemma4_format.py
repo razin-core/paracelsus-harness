@@ -1,0 +1,224 @@
+"""Pure-Python Gemma 4 thought-channel parser and TRL GRPO reward adapter."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from paracelsus_harness.calculators.registry import get_calculator_spec
+from paracelsus_harness.models import TemporalMode
+from paracelsus_harness.prompts import build_system_prompt, build_user_prompt
+from paracelsus_harness.schemas import SchemaMode
+from paracelsus_harness.training.grpo_reward import score_grpo_completion
+
+_THOUGHT_PREFIX_RE = re.compile(r"^.*?<\|channel>thought\s*", re.DOTALL)
+_CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*\n?(.*?)\n?```$", re.DOTALL | re.IGNORECASE)
+
+
+def _clean_content(text: str) -> str:
+    cleaned = text.replace("<turn|>", "").replace("<eos>", "").strip()
+    fence_match = _CODE_FENCE_RE.match(cleaned)
+    if fence_match is not None:
+        return fence_match.group(1).strip()
+    return cleaned
+
+
+def split_gemma4_thought_and_content(raw_text: str) -> tuple[str, str]:
+    """Split a Gemma 4 completion into (thinking_trace, final_content).
+
+    Handles `<|channel>thought ... <channel|>`, `<unused95>`, `<turn|>`, `<eos>`,
+    truncated thoughts (no closing `<channel|>`), and optional markdown ```json fences.
+    """
+    if not isinstance(raw_text, str) or not raw_text:
+        return "", ""
+    if "<channel|>" in raw_text:
+        thought, content = raw_text.split("<channel|>", 1)
+        clean_thought = _THOUGHT_PREFIX_RE.sub("", thought).strip()
+        return clean_thought, _clean_content(content)
+    if "<|channel>thought" in raw_text:
+        # Truncated mid-thought with no closing <channel|> delimiter.
+        return raw_text.split("<|channel>thought", 1)[1].strip(), ""
+    if "<unused95>" in raw_text:
+        thought, content = raw_text.split("<unused95>", 1)
+        return thought.strip(), _clean_content(content)
+    return "", _clean_content(raw_text)
+
+
+def build_extraction_messages(
+    patient_note: str,
+    calculator_id: str | int,
+    *,
+    question: str | None = None,
+    temporal_mode: TemporalMode = "admission_baseline",
+    mode: SchemaMode = "run",
+) -> list[dict[str, str]]:
+    """Build chat messages using the real production prompt builder (0% train/serve drift)."""
+    spec = get_calculator_spec(calculator_id)
+    system_prompt = build_system_prompt(
+        spec.slug,
+        temporal_mode=temporal_mode,
+        mode=mode,
+    )
+    user_prompt = build_user_prompt(patient_note, question=question)
+    return [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+
+
+def _completion_to_text(completion: Any) -> str:
+    if isinstance(completion, list) and completion:
+        first = completion[0]
+        if isinstance(first, dict):
+            content = first.get("content", "")
+            if isinstance(content, list):
+                return "".join(
+                    str(part.get("text", "")) for part in content if isinstance(part, dict)
+                )
+            return str(content)
+        return str(first)
+    if isinstance(completion, dict):
+        return str(completion.get("content", ""))
+    return str(completion)
+
+
+def _count_completion_tokens(
+    raw_text: str,
+    *,
+    tokenizer: Any = None,
+    completion_ids: Any = None,
+) -> int:
+    if tokenizer is not None and hasattr(tokenizer, "encode"):
+        encoded = tokenizer.encode(raw_text, add_special_tokens=False)
+        return len(encoded)
+    if completion_ids is not None and hasattr(completion_ids, "__len__"):
+        return len(completion_ids)
+    if not raw_text.strip():
+        return 0
+    return max(1, int(len(raw_text.split()) * 1.33))
+
+
+def _maybe_parse_json_field(value: Any) -> Any:
+    if isinstance(value, str):
+        stripped = value.strip()
+        if stripped.startswith(("{", "[")):
+            try:
+                return json.loads(stripped)
+            except json.JSONDecodeError:
+                return value
+    return value
+
+
+def _get_col_value(kwargs: dict[str, Any], key: str, idx: int, default: Any = None) -> Any:
+    col = kwargs.get(key)
+    if col is None:
+        return default
+    if isinstance(col, (list, tuple)) and idx < len(col):
+        return col[idx]
+    return default
+
+
+def make_trl_grpo_reward_func(
+    tokenizer: Any = None,
+    trace_jsonl_path: Path | str | None = None,
+) -> Callable[..., list[float]]:
+    """Create a TRL GRPOTrainer-compatible reward function backed by score_grpo_completion().
+
+    Accepts both string completions and chat-message list completions, counts tokens on the
+    full raw completion (including thought tokens), parses final JSON via
+    split_gemma4_thought_and_content(), and optionally logs structured per-step telemetry.
+    """
+    trace_path = Path(trace_jsonl_path) if trace_jsonl_path is not None else None
+    if trace_path is not None:
+        trace_path.parent.mkdir(parents=True, exist_ok=True)
+
+    def reward_func(completions: list[Any], **kwargs: Any) -> list[float]:
+        rewards: list[float] = []
+        trace_rows: list[dict[str, Any]] = []
+        comp_ids_col = kwargs.get("completion_ids")
+
+        for idx, completion in enumerate(completions):
+            raw_text = _completion_to_text(completion)
+            c_ids = (
+                comp_ids_col[idx]
+                if isinstance(comp_ids_col, (list, tuple)) and idx < len(comp_ids_col)
+                else None
+            )
+            n_tokens = _count_completion_tokens(
+                raw_text,
+                tokenizer=tokenizer,
+                completion_ids=c_ids,
+            )
+            thought, content = split_gemma4_thought_and_content(raw_text)
+
+            patient_note = str(_get_col_value(kwargs, "patient_note", idx, ""))
+            calculator_id = _get_col_value(kwargs, "calculator_id", idx, "")
+            is_unanswerable = bool(_get_col_value(kwargs, "is_unanswerable", idx, False))
+            dropped_fields = _maybe_parse_json_field(
+                _get_col_value(kwargs, "dropped_fields", idx, None)
+            )
+            dropped_field = _get_col_value(kwargs, "dropped_field", idx, None)
+            relevant_entities = _maybe_parse_json_field(
+                _get_col_value(kwargs, "relevant_entities", idx, None)
+            )
+            gt_answer = _get_col_value(kwargs, "ground_truth_answer", idx, None)
+            lower_limit = _get_col_value(kwargs, "lower_limit", idx, None)
+            upper_limit = _get_col_value(kwargs, "upper_limit", idx, None)
+
+            gt_payload: dict[str, Any] = {
+                "is_unanswerable": is_unanswerable,
+                "relevant_entities": (
+                    relevant_entities if isinstance(relevant_entities, dict) else {}
+                ),
+            }
+            if is_unanswerable:
+                if dropped_fields:
+                    gt_payload["dropped_fields"] = dropped_fields
+                if dropped_field is not None:
+                    gt_payload["dropped_field"] = dropped_field
+            else:
+                gt_payload["ground_truth_answer"] = gt_answer
+                if lower_limit is not None:
+                    gt_payload["lower_limit"] = lower_limit
+                if upper_limit is not None:
+                    gt_payload["upper_limit"] = upper_limit
+
+            res = score_grpo_completion(
+                content,
+                patient_note,
+                calculator_id,
+                gt_payload,
+                completion_tokens=n_tokens,
+            )
+            rewards.append(float(res.reward))
+
+            if trace_path is not None:
+                trace_rows.append(
+                    {
+                        "case_id": _get_col_value(kwargs, "case_id", idx, None),
+                        "calculator_id": str(calculator_id),
+                        "is_unanswerable": is_unanswerable,
+                        "reward": float(res.reward),
+                        "outcome": res.outcome,
+                        "components": dict(res.components),
+                        "completion_tokens": n_tokens,
+                        "has_thought": bool(thought),
+                        "truncated_in_thought": (
+                            "<|channel>thought" in raw_text and "<channel|>" not in raw_text
+                        ),
+                        "violations": list(res.violations),
+                        "warnings": list(res.warnings),
+                    }
+                )
+
+        if trace_path is not None and trace_rows:
+            with trace_path.open("a", encoding="utf-8") as f:
+                for row in trace_rows:
+                    f.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+        return rewards
+
+    return reward_func

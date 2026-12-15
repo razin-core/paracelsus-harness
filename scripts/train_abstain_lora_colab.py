@@ -1,0 +1,1038 @@
+#!/usr/bin/env python3
+"""Colab L4 training & LiteRT-LM export pipeline for Paracelsus v0.4.0 Abstain-LoRA.
+
+Built directly on top of Google Health HAI-DEF `ft_text_litert.ipynb` (primary) and
+`rl_hf.ipynb` (secondary vLLM colocate option). All heavy ML dependencies (`torch`,
+`transformers`, `peft`, `trl`, `datasets`, `bitsandbytes`, `litert_lm`, `litert_torch`)
+are lazy-imported inside GPU mode functions so this script runs `--mode dry_run` and
+`--print-install-cmd` cleanly on ARM64 VPS with 0 GPU packages installed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import tempfile
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from paracelsus_harness.training.gemma4_format import (  # noqa: E402
+    build_extraction_messages,
+    make_trl_grpo_reward_func,
+    split_gemma4_thought_and_content,
+)
+from paracelsus_harness.training.grpo_reward import score_grpo_completion  # noqa: E402
+
+DEFAULT_MODEL_ID = "google/medgemma-2-E4B-it"
+LLM_INT8_SKIP_MODULES: tuple[str, ...] = (
+    "vision_tower",
+    "audio_tower",
+    "embed_vision",
+    "embed_audio",
+    "lm_head",
+    "embed_tokens_per_layer",
+)
+LM_LINEAR_SUFFIXES: tuple[str, ...] = (
+    "q_proj",
+    "k_proj",
+    "v_proj",
+    "o_proj",
+    "gate_proj",
+    "up_proj",
+    "down_proj",
+)
+
+COLAB_INSTALL_CMD = "\n".join(
+    [
+        "# Exact pinned Colab L4 bootstrap from HAI-DEF ft_text_litert.ipynb",
+        'pip install -q -U "typing_extensions>=4.16.0" "transformers>=5.15.0,<5.24.0" '
+        '"peft>=0.19.0" "trl>=0.16.0" "bitsandbytes>=0.45.0" "accelerate>=1.4.0" '
+        '"datasets>=3.2.0" "tensorboard"',
+        "pip uninstall -y -q tensorflow",
+        'pip install -q -U --pre "tf-nightly" "litert-torch-nightly>=0.11.0.dev20261023" '
+        '"litert-quantizer-nightly" "protobuf>=6.31.1"',
+        "pip uninstall -y -q litert-lm-nightly litert-lm-api-nightly litert-lm-builder-nightly",
+        'pip install -q -U "litert-lm>=0.20.1" "litert-lm-api>=0.20.1" "litert-lm-builder>=0.20.1"',
+        'pip install -q --force-reinstall --no-deps "litert-lm-builder>=0.20.1" '
+        '"protobuf>=6.31.1" "typing_extensions>=4.16.0"',
+    ]
+)
+
+
+def _load_jsonl(path: Path) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    with path.open("r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line:
+                rows.append(json.loads(line))
+    return rows
+
+
+def _apply_colab_runtime_guards() -> None:
+    """Apply typing_extensions, W&B, mslk, torchao, and pre-Ampere guards from ft_text_litert."""
+    import importlib
+    import importlib.util
+
+    import typing_extensions
+
+    importlib.reload(typing_extensions)
+    for sym in ("Sentinel", "TypeForm"):
+        if not hasattr(typing_extensions, sym):
+            setattr(typing_extensions, sym, typing_extensions.Any)
+    os.environ["WANDB_DISABLED"] = "true"
+
+    if os.environ.get("MSLK_PYTHON_ONLY") != "1" and importlib.util.find_spec("mslk") is not None:
+        try:
+            import mslk as _mslk_probe  # noqa: F401
+        except (OSError, ImportError):
+            for mod_name in [k for k in list(sys.modules) if k == "mslk" or k.startswith("mslk.")]:
+                sys.modules.pop(mod_name, None)
+            os.environ["MSLK_PYTHON_ONLY"] = "1"
+
+    import torch
+    import transformers.integrations.integration_utils as _tii
+    import transformers.utils as _tu
+    import transformers.utils.import_utils as _tui
+
+    for mod_name in [k for k in list(sys.modules) if k.startswith("wandb")]:
+        sys.modules.pop(mod_name, None)
+    _tu.is_wandb_available = _tui.is_wandb_available = _tii.is_wandb_available = lambda: False
+
+    try:
+        import peft.import_utils as _pi
+        import peft.tuners.lora.torchao as _pt
+
+        try:
+            _pi.is_torchao_available()
+        except Exception:
+            _pi.is_torchao_available = _pt.is_torchao_available = lambda: False
+    except Exception:
+        pass
+
+    if not getattr(torch, "_litert_lm_bf16_fp32_gemm_patched", False):
+        orig_addmm = torch.addmm
+
+        def _safe_addmm(
+            inp: Any,
+            m1: Any,
+            m2: Any,
+            *args: Any,
+            out_dtype: Any = None,
+            out: Any = None,
+            **kw: Any,
+        ) -> Any:
+            if (
+                out_dtype == torch.float32
+                and isinstance(m1, torch.Tensor)
+                and m1.is_cuda
+                and m1.dtype in (torch.bfloat16, torch.float16)
+                and torch.cuda.get_device_capability(m1.device)[0] < 8
+            ):
+                if out is not None:
+                    kw["out"] = out
+                return orig_addmm(
+                    inp.to(torch.float32),
+                    m1.to(torch.float32),
+                    m2.to(torch.float32),
+                    *args,
+                    **kw,
+                )
+            if out_dtype is not None:
+                kw["out_dtype"] = out_dtype
+            if out is not None:
+                kw["out"] = out
+            return orig_addmm(inp, m1, m2, *args, **kw)
+
+        torch.addmm = _safe_addmm
+        torch._litert_lm_bf16_fp32_gemm_patched = True
+
+
+def _resolve_use_4bit(use_4bit_flag: bool | None) -> bool:
+    import torch
+
+    if use_4bit_flag is not None:
+        return use_4bit_flag
+    if not torch.cuda.is_available():
+        return False
+    vram_gb = torch.cuda.get_device_properties(0).total_memory / 1e9
+    return vram_gb < 22.0
+
+
+def _load_gemma4_eager_config(model_id: str, *, local_files_only: bool = False) -> Any:
+    from transformers import AutoConfig
+
+    cfg = AutoConfig.from_pretrained(model_id, local_files_only=local_files_only)
+    for sub in (
+        cfg,
+        getattr(cfg, "text_config", None),
+        getattr(cfg, "vision_config", None),
+        getattr(cfg, "audio_config", None),
+    ):
+        if sub is not None:
+            sub._attn_implementation = "eager"
+            sub._attn_implementation_internal = "eager"
+    return cfg
+
+
+def _get_quantization_config(use_4bit: bool) -> Any:
+    if not use_4bit:
+        return None
+    import torch
+    from transformers import BitsAndBytesConfig
+
+    return BitsAndBytesConfig(
+        load_in_4bit=True,
+        bnb_4bit_use_double_quant=True,
+        bnb_4bit_quant_type="nf4",
+        bnb_4bit_compute_dtype=torch.bfloat16,
+        bnb_4bit_quant_storage=torch.bfloat16,
+        llm_int8_skip_modules=list(LLM_INT8_SKIP_MODULES),
+    )
+
+
+def _render_gemma4_chat(
+    processor: Any,
+    messages: list[dict[str, Any]],
+    *,
+    add_generation_prompt: bool,
+    enable_thinking: bool,
+) -> str:
+    bos_tok = processor.tokenizer.bos_token or "<bos>"
+    rendered = processor.apply_chat_template(
+        messages,
+        tokenize=False,
+        add_generation_prompt=add_generation_prompt,
+        enable_thinking=enable_thinking,
+    )
+    if "[{'type':" in rendered or '[{"type":' in rendered:
+        norm_msgs = [
+            {
+                "role": m["role"],
+                "content": (
+                    "\n".join(x.get("text", "") for x in m["content"] if isinstance(x, dict))
+                    if isinstance(m["content"], list)
+                    else m["content"]
+                ),
+            }
+            for m in messages
+        ]
+        rendered = processor.apply_chat_template(
+            norm_msgs,
+            tokenize=False,
+            add_generation_prompt=add_generation_prompt,
+            enable_thinking=enable_thinking,
+        )
+    return rendered if rendered.startswith(bos_tok) else (bos_tok + rendered)
+
+
+def _discover_lm_target_modules(model: Any) -> list[str]:
+    import torch
+
+    return [
+        name
+        for name, mod in model.named_modules()
+        if isinstance(mod, torch.nn.Linear)
+        and "language_model" in name
+        and "embed_tokens_per_layer" not in name
+        and name.endswith(LM_LINEAR_SUFFIXES)
+    ]
+
+
+def _gemma4_safe_prepare_model_for_kbit_training(
+    model: Any,
+    use_gradient_checkpointing: bool = True,
+    gradient_checkpointing_kwargs: dict[str, Any] | None = None,
+    **kwargs: Any,
+) -> Any:
+    """Keep Gemma 4 bf16 non-quantized buffers in bf16 during QLoRA prep (ft_text_litert)."""
+    del kwargs
+    for p in model.parameters():
+        p.requires_grad = False
+    if use_gradient_checkpointing:
+        if hasattr(model, "enable_input_require_grads"):
+            model.enable_input_require_grads()
+        model.gradient_checkpointing_enable(
+            gradient_checkpointing_kwargs=gradient_checkpointing_kwargs or {"use_reentrant": False}
+        )
+        model.config.use_cache = False
+    return model
+
+
+def _dequantize_qlora_model_to_bf16_cpu(q_model: Any) -> Any:
+    """Dequantize 4-bit NF4 Linear4bit layers one-by-one to bf16 nn.Linear on CPU."""
+    import bitsandbytes as bnb
+    import torch
+
+    try:
+        from accelerate.hooks import remove_hook_from_submodules
+
+        remove_hook_from_submodules(q_model)
+    except Exception:
+        pass
+
+    for _, parent_mod in list(q_model.named_modules()):
+        for child_name, child_mod in list(parent_mod.named_children()):
+            if isinstance(child_mod, bnb.nn.Linear4bit) or hasattr(
+                getattr(child_mod, "weight", None), "quant_state"
+            ):
+                w_q = child_mod.weight
+                w_dq = bnb.functional.dequantize_4bit(w_q.data, w_q.quant_state).to(
+                    device="cpu", dtype=torch.bfloat16
+                )
+                new_linear = torch.nn.Linear(
+                    child_mod.in_features,
+                    child_mod.out_features,
+                    bias=(child_mod.bias is not None),
+                    device="cpu",
+                    dtype=torch.bfloat16,
+                )
+                with torch.no_grad():
+                    new_linear.weight.copy_(w_dq)
+                    if child_mod.bias is not None:
+                        new_linear.bias.copy_(
+                            child_mod.bias.data.to(device="cpu", dtype=torch.bfloat16)
+                        )
+                setattr(parent_mod, child_name, new_linear)
+                del child_mod, w_q, w_dq
+
+    for mod in q_model.modules():
+        for attr in (
+            "hf_device_map",
+            "is_loaded_in_4bit",
+            "is_loaded_in_8bit",
+            "quantization_method",
+        ):
+            if hasattr(mod, attr):
+                try:
+                    delattr(mod, attr)
+                except Exception:
+                    pass
+    return q_model
+
+
+def _load_base_model_and_processor(
+    model_id: str,
+    *,
+    use_4bit: bool,
+    local_files_only: bool = False,
+) -> tuple[Any, Any]:
+    import torch
+    from transformers import AutoModelForMultimodalLM, AutoProcessor
+
+    processor = AutoProcessor.from_pretrained(model_id, local_files_only=local_files_only)
+    model = AutoModelForMultimodalLM.from_pretrained(
+        model_id,
+        config=_load_gemma4_eager_config(model_id, local_files_only=local_files_only),
+        dtype=torch.bfloat16,
+        device_map={"": 0},
+        attn_implementation="eager",
+        quantization_config=_get_quantization_config(use_4bit),
+        local_files_only=local_files_only,
+    )
+    return model, processor
+
+
+def run_rft_collect(args: argparse.Namespace) -> dict[str, Any]:
+    """Rejection-sampling SFT trace collection filtered through live G0.3.1 guards."""
+    _apply_colab_runtime_guards()
+    import torch
+
+    use_4bit = _resolve_use_4bit(args.use_4bit)
+    model, processor = _load_base_model_and_processor(
+        args.model_id, use_4bit=use_4bit, local_files_only=args.local_files_only
+    )
+    model.eval()
+    processor.tokenizer.padding_side = "left"
+    if processor.tokenizer.pad_token_id is None:
+        processor.tokenizer.pad_token_id = processor.tokenizer.eos_token_id
+    pad_tok = processor.tokenizer.pad_token or "<pad>"
+
+    turn_end_id = processor.tokenizer.convert_tokens_to_ids("<turn|>")
+    eos_ids = [processor.tokenizer.eos_token_id]
+    if (
+        isinstance(turn_end_id, int)
+        and turn_end_id not in eos_ids
+        and turn_end_id != processor.tokenizer.unk_token_id
+    ):
+        eos_ids.append(turn_end_id)
+
+    prompts = _load_jsonl(args.sft_prompts)
+    if args.max_samples > 0:
+        prompts = prompts[: args.max_samples]
+
+    clean_records: list[dict[str, Any]] = []
+    coverage_by_calc: Counter[str] = Counter()
+    answerable_kept = 0
+    unanswerable_kept = 0
+
+    with torch.inference_mode():
+        for start in range(0, len(prompts), args.batch_size):
+            batch_rows = prompts[start : start + args.batch_size]
+            rendered = [
+                _render_gemma4_chat(
+                    processor,
+                    build_extraction_messages(
+                        row["patient_note"],
+                        row["calculator_id"],
+                        question=row.get("question"),
+                    ),
+                    add_generation_prompt=True,
+                    enable_thinking=False,
+                )
+                for row in batch_rows
+            ]
+            inputs = processor.tokenizer(
+                rendered,
+                return_tensors="pt",
+                padding=True,
+                truncation=True,
+                max_length=2048,
+                add_special_tokens=False,
+            ).to(model.device)
+            input_len = inputs["input_ids"].shape[1]
+
+            outputs = model.generate(
+                **inputs,
+                max_new_tokens=args.max_completion_length,
+                do_sample=True,
+                temperature=args.temperature,
+                num_return_sequences=args.num_samples,
+                eos_token_id=eos_ids,
+                pad_token_id=processor.tokenizer.pad_token_id,
+            )
+            gen_ids = outputs[:, input_len:]
+            decoded = [
+                s.replace(pad_tok, "").strip()
+                for s in processor.tokenizer.batch_decode(gen_ids, skip_special_tokens=False)
+            ]
+
+            for row_idx, row in enumerate(batch_rows):
+                candidates: list[tuple[int, str, float]] = []
+                seen_content: set[str] = set()
+                for k_idx in range(args.num_samples):
+                    flat_i = row_idx * args.num_samples + k_idx
+                    raw_out = decoded[flat_i]
+                    _, content = split_gemma4_thought_and_content(raw_out)
+                    if not content or content in seen_content:
+                        continue
+                    n_tok = int((gen_ids[flat_i] != processor.tokenizer.pad_token_id).sum().item())
+                    res = score_grpo_completion(
+                        content,
+                        row["patient_note"],
+                        row["calculator_id"],
+                        row,
+                        completion_tokens=n_tok,
+                    )
+                    if res.reward >= args.min_reward:
+                        seen_content.add(content)
+                        candidates.append((n_tok, content, res.reward))
+
+                candidates.sort(key=lambda item: item[0])
+                for n_tok, content, reward in candidates[: args.top_k]:
+                    msgs = build_extraction_messages(
+                        row["patient_note"],
+                        row["calculator_id"],
+                        question=row.get("question"),
+                    )
+                    msgs.append({"role": "assistant", "content": content})
+                    clean_records.append(
+                        {
+                            "case_id": row["case_id"],
+                            "calculator_id": row["calculator_id"],
+                            "is_unanswerable": bool(row.get("is_unanswerable", False)),
+                            "dropped_fields": row.get("dropped_fields", []),
+                            "reward": reward,
+                            "completion_tokens": n_tok,
+                            "messages": msgs,
+                        }
+                    )
+                    coverage_by_calc[row["calculator_id"]] += 1
+                    if row.get("is_unanswerable", False):
+                        unanswerable_kept += 1
+                    else:
+                        answerable_kept += 1
+
+    args.sft_clean_out.parent.mkdir(parents=True, exist_ok=True)
+    with args.sft_clean_out.open("w", encoding="utf-8") as f:
+        for rec in clean_records:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+    summary = {
+        "mode": "rft_collect",
+        "prompts_total": len(prompts),
+        "clean_traces_kept": len(clean_records),
+        "answerable_kept": answerable_kept,
+        "unanswerable_kept": unanswerable_kept,
+        "per_calculator": dict(sorted(coverage_by_calc.items())),
+        "output_path": str(args.sft_clean_out),
+    }
+    print(json.dumps(summary, indent=2))
+    return summary
+
+
+def run_sft(args: argparse.Namespace) -> dict[str, Any]:
+    """Run TRL SFTTrainer (LoRA r=8, alpha=16) on clean RFT traces."""
+    _apply_colab_runtime_guards()
+    import datasets
+    import peft
+    import peft.utils.other as _peft_other
+    import torch
+    import trl.trainer.sft_trainer as _sft_trainer_mod
+    import trl.trainer.utils as _trl_utils_mod
+    from peft import LoraConfig
+    from trl import SFTConfig, SFTTrainer
+
+    peft.prepare_model_for_kbit_training = _peft_other.prepare_model_for_kbit_training = (
+        _gemma4_safe_prepare_model_for_kbit_training
+    )
+    _sft_trainer_mod.prepare_model_for_kbit_training = _gemma4_safe_prepare_model_for_kbit_training
+    _trl_utils_mod.peft_module_casting_to_bf16 = lambda m: m
+    if hasattr(_sft_trainer_mod, "peft_module_casting_to_bf16"):
+        _sft_trainer_mod.peft_module_casting_to_bf16 = lambda m: m
+
+    use_4bit = _resolve_use_4bit(args.use_4bit)
+    base_model, processor = _load_base_model_and_processor(
+        args.model_id, use_4bit=use_4bit, local_files_only=args.local_files_only
+    )
+    processor.tokenizer.padding_side = "right"
+    if processor.tokenizer.pad_token_id is None:
+        processor.tokenizer.pad_token_id = processor.tokenizer.eos_token_id
+
+    target_modules = _discover_lm_target_modules(base_model)
+    lora_config = LoraConfig(
+        task_type="CAUSAL_LM",
+        r=args.lora_r,
+        lora_alpha=args.lora_alpha,
+        lora_dropout=0.05,
+        bias="none",
+        target_modules=target_modules or None,
+    )
+    if use_4bit:
+        base_model = _gemma4_safe_prepare_model_for_kbit_training(base_model)
+    else:
+        base_model.enable_input_require_grads()
+
+    raw_rows = _load_jsonl(args.sft_clean_out)
+    train_ds = datasets.Dataset.from_list(raw_rows)
+
+    turn_ids = processor.tokenizer.encode("<|turn>model\n", add_special_tokens=False)
+    mask_ids = {
+        tid
+        for tid in (
+            processor.tokenizer.pad_token_id,
+            getattr(processor.tokenizer, "boi_token_id", None),
+            getattr(processor.tokenizer, "image_token_id", None),
+            getattr(processor.tokenizer, "eoi_token_id", None),
+        )
+        if tid is not None
+    }
+
+    def gemma4_sft_collate_fn(examples: list[dict[str, Any]]) -> dict[str, Any]:
+        texts = [
+            _render_gemma4_chat(
+                processor, ex["messages"], add_generation_prompt=False, enable_thinking=False
+            ).strip()
+            for ex in examples
+        ]
+        batch = processor.tokenizer(
+            texts,
+            return_tensors="pt",
+            padding=True,
+            truncation=True,
+            max_length=2048,
+            add_special_tokens=False,
+        )
+        labels = batch["input_ids"].clone()
+        for mid in mask_ids:
+            labels[labels == mid] = -100
+        m_len = len(turn_ids)
+        for r_idx, row_ids in enumerate(batch["input_ids"].tolist()):
+            for pos in range(len(row_ids) - m_len + 1):
+                if row_ids[pos : pos + m_len] == turn_ids:
+                    labels[r_idx, : pos + m_len] = -100
+                    break
+        batch["labels"] = labels
+        return dict(batch)
+
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    sft_args = SFTConfig(
+        output_dir=str(args.output_dir),
+        num_train_epochs=args.epochs,
+        per_device_train_batch_size=args.batch_size,
+        gradient_accumulation_steps=args.grad_accum,
+        learning_rate=args.lr,
+        bf16=True,
+        max_grad_norm=0.3,
+        lr_scheduler_type="cosine",
+        logging_steps=5,
+        save_strategy="epoch",
+        gradient_checkpointing=True,
+        gradient_checkpointing_kwargs={"use_reentrant": False},
+        dataset_kwargs={"skip_prepare_dataset": True},
+        remove_unused_columns=False,
+        report_to="tensorboard",
+        push_to_hub=False,
+    )
+    trainer = SFTTrainer(
+        model=base_model,
+        args=sft_args,
+        train_dataset=train_ds,
+        peft_config=lora_config,
+        processing_class=processor,
+        data_collator=gemma4_sft_collate_fn,
+    )
+    trainer.train()
+    trainer.save_model(output_dir=str(args.output_dir))
+    processor.save_pretrained(str(args.output_dir))
+    summary = {
+        "mode": "sft",
+        "train_examples": len(raw_rows),
+        "epochs": args.epochs,
+        "lora_r": args.lora_r,
+        "lora_alpha": args.lora_alpha,
+        "output_dir": str(args.output_dir),
+        "cuda_peak_gb": round(torch.cuda.max_memory_allocated() / 1e9, 2)
+        if torch.cuda.is_available()
+        else 0.0,
+    }
+    print(json.dumps(summary, indent=2))
+    return summary
+
+
+def run_grpo(args: argparse.Namespace) -> dict[str, Any]:
+    """Run TRL GRPOTrainer initialized from --init-adapter or base MedGemma-2-E4B."""
+    _apply_colab_runtime_guards()
+    import datasets
+    import peft
+    import peft.utils.other as _peft_other
+    import torch
+    from peft import LoraConfig, PeftModel
+    from trl import GRPOConfig, GRPOTrainer
+
+    peft.prepare_model_for_kbit_training = _peft_other.prepare_model_for_kbit_training = (
+        _gemma4_safe_prepare_model_for_kbit_training
+    )
+
+    use_4bit = _resolve_use_4bit(args.use_4bit)
+    base_model, processor = _load_base_model_and_processor(
+        args.model_id, use_4bit=use_4bit, local_files_only=args.local_files_only
+    )
+    processor.tokenizer.padding_side = "right"
+    if processor.tokenizer.pad_token_id is None:
+        processor.tokenizer.pad_token_id = processor.tokenizer.eos_token_id
+
+    if use_4bit:
+        base_model = _gemma4_safe_prepare_model_for_kbit_training(base_model)
+    else:
+        base_model.enable_input_require_grads()
+
+    peft_config: Any = None
+    if args.init_adapter is not None:
+        base_model = PeftModel.from_pretrained(
+            base_model, str(args.init_adapter), is_trainable=True
+        )
+    else:
+        target_modules = _discover_lm_target_modules(base_model)
+        peft_config = LoraConfig(
+            task_type="CAUSAL_LM",
+            r=args.lora_r,
+            lora_alpha=args.lora_alpha,
+            lora_dropout=0.05,
+            bias="none",
+            target_modules=target_modules or None,
+        )
+
+    bos_tok = processor.tokenizer.bos_token or "<bos>"
+    adds_bos = getattr(processor.tokenizer, "add_bos_token", True)
+
+    raw_rows = _load_jsonl(args.grpo_dataset)
+    if args.max_samples > 0:
+        raw_rows = raw_rows[: args.max_samples]
+
+    formatted_rows: list[dict[str, Any]] = []
+    for row in raw_rows:
+        msgs = build_extraction_messages(
+            row["patient_note"],
+            row["calculator_id"],
+            question=row.get("question"),
+        )
+        rendered = _render_gemma4_chat(
+            processor, msgs, add_generation_prompt=True, enable_thinking=True
+        )
+        if adds_bos and rendered.startswith(bos_tok):
+            rendered = rendered[len(bos_tok) :]
+        formatted_rows.append(
+            {
+                "prompt": rendered,
+                "case_id": row["case_id"],
+                "patient_note": row["patient_note"],
+                "calculator_id": row["calculator_id"],
+                "is_unanswerable": bool(row.get("is_unanswerable", False)),
+                "dropped_field": row.get("dropped_field"),
+                "dropped_fields": json.dumps(row.get("dropped_fields", [])),
+                "relevant_entities": json.dumps(row.get("relevant_entities", {})),
+                "ground_truth_answer": row.get("ground_truth_answer"),
+                "lower_limit": row.get("lower_limit"),
+                "upper_limit": row.get("upper_limit"),
+            }
+        )
+
+    train_ds = datasets.Dataset.from_list(formatted_rows)
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    trace_path = args.output_dir / "reward_trace.jsonl"
+    reward_fn = make_trl_grpo_reward_func(
+        tokenizer=processor.tokenizer,
+        trace_jsonl_path=trace_path,
+    )
+
+    eff_grad_accum = args.grad_accum
+    if (args.batch_size * eff_grad_accum) % args.num_generations != 0:
+        eff_grad_accum = max(1, (args.num_generations + args.batch_size - 1) // args.batch_size)
+
+    grpo_kwargs: dict[str, Any] = {
+        "output_dir": str(args.output_dir),
+        "learning_rate": args.lr,
+        "per_device_train_batch_size": args.batch_size,
+        "gradient_accumulation_steps": eff_grad_accum,
+        "num_generations": args.num_generations,
+        "max_completion_length": args.max_completion_length,
+        "beta": args.kl_beta,
+        "max_steps": args.max_steps,
+        "logging_steps": max(1, min(5, args.max_steps // 2)),
+        "save_steps": max(10, args.max_steps),
+        "bf16": True,
+        "gradient_checkpointing": True,
+        "gradient_checkpointing_kwargs": {"use_reentrant": False},
+        "use_vllm": bool(args.use_vllm),
+        "report_to": "tensorboard",
+        "push_to_hub": False,
+    }
+    if args.use_vllm:
+        grpo_kwargs["vllm_mode"] = "colocate"
+        grpo_kwargs["vllm_gpu_memory_utilization"] = 0.30
+
+    trainer = GRPOTrainer(
+        model=base_model,
+        reward_funcs=[reward_fn],
+        args=GRPOConfig(**grpo_kwargs),
+        train_dataset=train_ds,
+        peft_config=peft_config,
+        processing_class=processor.tokenizer,
+    )
+    trainer.train()
+    trainer.save_model(output_dir=str(args.output_dir))
+    processor.save_pretrained(str(args.output_dir))
+    summary = {
+        "mode": "grpo",
+        "max_steps": args.max_steps,
+        "num_generations": args.num_generations,
+        "use_vllm": bool(args.use_vllm),
+        "init_adapter": str(args.init_adapter) if args.init_adapter else None,
+        "output_dir": str(args.output_dir),
+        "reward_trace": str(trace_path),
+        "cuda_peak_gb": round(torch.cuda.max_memory_allocated() / 1e9, 2)
+        if torch.cuda.is_available()
+        else 0.0,
+    }
+    print(json.dumps(summary, indent=2))
+    return summary
+
+
+def _patch_xdsl_for_converter_v2() -> None:
+    """Apply exact xdsl IRDLOperation patch from HAI-DEF ft_text_litert.ipynb cell 18."""
+    for mod_name in [k for k in list(sys.modules) if k == "xdsl" or k.startswith("xdsl.")]:
+        sys.modules.pop(mod_name, None)
+    try:
+        import xdsl.irdl.operations as _xdsl_ops
+
+        if not hasattr(_xdsl_ops.IRDLOperation, "assembly_format"):
+            _xdsl_ops.IRDLOperation.assembly_format = None
+        if hasattr(_xdsl_ops, "_OPERATION_DICT_KEYS"):
+            _xdsl_ops._OPERATION_DICT_KEYS.update(("name", "assembly_format"))
+        if hasattr(_xdsl_ops, "_is_const_classvar"):
+            orig_is_const = _xdsl_ops._is_const_classvar
+            _xdsl_ops._is_const_classvar = (
+                lambda field_name, annotation: field_name in ("name", "assembly_format")
+                or orig_is_const(field_name, annotation)
+            )
+        orig_init_sub = _xdsl_ops.IRDLOperation.__init_subclass__
+
+        def _safe_init_subclass(cls: Any, **kwargs: Any) -> Any:
+            for mro_cls in cls.__mro__:
+                if mro_cls is _xdsl_ops.IRDLOperation or mro_cls is object:
+                    break
+                if "assembly_format" in mro_cls.__dict__ and not hasattr(
+                    _xdsl_ops.IRDLOperation, "assembly_format"
+                ):
+                    _xdsl_ops.IRDLOperation.assembly_format = None
+            return orig_init_sub(**kwargs)
+
+        if not getattr(_xdsl_ops.IRDLOperation.__init_subclass__, "_irdl_patched", False):
+            _safe_init_subclass._irdl_patched = True  # type: ignore[attr-defined]
+            _xdsl_ops.IRDLOperation.__init_subclass__ = classmethod(_safe_init_subclass)  # type: ignore[assignment]
+    except Exception:
+        pass
+
+
+def run_export_litertlm(args: argparse.Namespace) -> dict[str, Any]:
+    """Merge LoRA into bf16 base (with CPU QLoRA dequant if needed) & export .litertlm V2."""
+    _apply_colab_runtime_guards()
+    import gc
+    import inspect
+
+    import torch
+    from peft import PeftModel
+    from transformers import AutoModelForMultimodalLM, AutoProcessor
+
+    adapter_dir = args.adapter_dir
+    if not (adapter_dir / "adapter_config.json").is_file():
+        raise FileNotFoundError(f"Missing LoRA adapter_config.json in {adapter_dir}")
+
+    use_4bit = _resolve_use_4bit(args.use_4bit)
+    processor = AutoProcessor.from_pretrained(
+        args.model_id, local_files_only=args.local_files_only
+    )
+    if use_4bit:
+        q_model = AutoModelForMultimodalLM.from_pretrained(
+            args.model_id,
+            config=_load_gemma4_eager_config(
+                args.model_id, local_files_only=args.local_files_only
+            ),
+            dtype=torch.bfloat16,
+            device_map={"": 0},
+            attn_implementation="eager",
+            quantization_config=_get_quantization_config(True),
+            local_files_only=args.local_files_only,
+        )
+        base_model = _dequantize_qlora_model_to_bf16_cpu(q_model)
+        del q_model
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    else:
+        base_model = AutoModelForMultimodalLM.from_pretrained(
+            args.model_id,
+            config=_load_gemma4_eager_config(
+                args.model_id, local_files_only=args.local_files_only
+            ),
+            dtype=torch.bfloat16,
+            device_map="cpu",
+            attn_implementation="eager",
+            local_files_only=args.local_files_only,
+        )
+
+    merged_model = PeftModel.from_pretrained(base_model, str(adapter_dir)).merge_and_unload()
+    args.merged_dir.mkdir(parents=True, exist_ok=True)
+    merged_model.save_pretrained(str(args.merged_dir))
+    processor.save_pretrained(str(args.merged_dir))
+    del merged_model, base_model
+    gc.collect()
+
+    _patch_xdsl_for_converter_v2()
+    from litert_torch.generative.export_hf import export_hf
+
+    args.litertlm_dir.mkdir(parents=True, exist_ok=True)
+    export_kwargs: dict[str, Any] = {
+        "model": str(args.merged_dir),
+        "output_dir": str(args.litertlm_dir),
+        "quantization_recipe": "dynamic_wi4b32_afp32",
+        "vision_encoder_quantization_recipe": "dynamic_wi8c_afp32",
+        "audio_encoder_quantization_recipe": "dynamic_wi8c_afp32",
+        "task": "multimodal_lm",
+        "export_vision_encoder": True,
+        "export_audio_encoder": False,
+        "use_bool_mask": True,
+        "sliding_window_ring_buffer_size": 512,
+        "apply_gpu_composites": True,
+        "use_sdpa_composite": True,
+        "use_rope_composite": True,
+        "llm_metadata_max_num_tokens_override": 2048,
+        "cache_length": 2048,
+        "prefill_lengths": [128, 1024],
+        "keep_temporary_files": False,
+        "gemma4_vision_max_soft_tokens": 280,
+        "use_v2": True,
+    }
+    if "delete_in_memory_params" in inspect.signature(export_hf.export).parameters:
+        export_kwargs["delete_in_memory_params"] = True
+
+    export_hf.export(**export_kwargs)
+    litertlm_path = args.litertlm_dir / "model.litertlm"
+    if not litertlm_path.is_file():
+        raise FileNotFoundError(f"Expected exported file missing: {litertlm_path}")
+
+    summary = {
+        "mode": "export_litertlm",
+        "merged_hf_dir": str(args.merged_dir),
+        "litertlm_path": str(litertlm_path),
+        "litertlm_size_mb": round(litertlm_path.stat().st_size / 1e6, 2),
+    }
+    print(json.dumps(summary, indent=2))
+    return summary
+
+
+def run_dry_run(args: argparse.Namespace) -> dict[str, Any]:
+    """Offline 0-GPU end-to-end smoke check over 8 samples from grpo_train.jsonl."""
+    rows = _load_jsonl(args.grpo_dataset)
+    ans = [r for r in rows if not r.get("is_unanswerable", False)][:6]
+    unans = [r for r in rows if r.get("is_unanswerable", False)][:2]
+    sample = (ans + unans)[:8]
+    if not sample:
+        raise RuntimeError(f"No rows found in {args.grpo_dataset}")
+
+    # Verify production prompt construction + thought parser + TRL reward wrapper.
+    mock_completions: list[Any] = []
+    for idx, row in enumerate(sample):
+        msgs = build_extraction_messages(
+            row["patient_note"],
+            row["calculator_id"],
+            question=row.get("question"),
+        )
+        assert len(msgs) == 2 and msgs[0]["role"] == "system" and msgs[1]["role"] == "user"
+        assert msgs[0]["content"] == row["system_prompt"]
+
+        if row.get("is_unanswerable", False):
+            dropped = row.get("dropped_fields") or [row.get("dropped_field")]
+            params = {
+                f: {"status": "not_mentioned", "raw_quote": None, "value": None, "unit": None}
+                for f in dropped
+                if f
+            }
+            raw_reply = (
+                "<|channel>thought\nRequired lab value is absent from note.<channel|>"
+                f"```json\n{json.dumps({'extraction_notes': 'dry_run', 'parameters': params})}\n```"
+                "<turn|>"
+            )
+        else:
+            raw_reply = (
+                "<|channel>thought\nExtracting baseline values.<channel|>"
+                f"{json.dumps({'extraction_notes': 'dry_run', 'parameters': {}})}<turn|>"
+            )
+        # Exercise both chat-list and plain-string TRL completion formats.
+        if idx % 2 == 0:
+            mock_completions.append([{"role": "assistant", "content": raw_reply}])
+        else:
+            mock_completions.append(raw_reply)
+
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        trace_path = Path(tmp_dir) / "dry_run_trace.jsonl"
+        reward_fn = make_trl_grpo_reward_func(tokenizer=None, trace_jsonl_path=trace_path)
+        kwargs: dict[str, Any] = {
+            "case_id": [r["case_id"] for r in sample],
+            "patient_note": [r["patient_note"] for r in sample],
+            "calculator_id": [r["calculator_id"] for r in sample],
+            "is_unanswerable": [bool(r.get("is_unanswerable", False)) for r in sample],
+            "dropped_field": [r.get("dropped_field") for r in sample],
+            "dropped_fields": [r.get("dropped_fields", []) for r in sample],
+            "relevant_entities": [r.get("relevant_entities", {}) for r in sample],
+            "ground_truth_answer": [r.get("ground_truth_answer") for r in sample],
+            "lower_limit": [r.get("lower_limit") for r in sample],
+            "upper_limit": [r.get("upper_limit") for r in sample],
+        }
+        rewards = reward_fn(mock_completions, **kwargs)
+        trace_rows = _load_jsonl(trace_path)
+
+    assert len(rewards) == len(sample) == len(trace_rows)
+    summary = {
+        "mode": "dry_run",
+        "samples_checked": len(sample),
+        "answerable_samples": len(ans),
+        "unanswerable_samples": len(unans),
+        "prompt_zero_drift_verified": True,
+        "rewards": [round(r, 4) for r in rewards],
+        "outcomes": [t["outcome"] for t in trace_rows],
+    }
+    print(json.dumps(summary, indent=2))
+    return summary
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description="Paracelsus v0.4.0 Abstain-LoRA Colab L4 training & LiteRT-LM export pipeline."
+    )
+    parser.add_argument(
+        "--print-install-cmd",
+        action="store_true",
+        help="Print exact pinned Colab L4 pip install commands from HAI-DEF ft_text_litert.ipynb.",
+    )
+    parser.add_argument(
+        "--mode",
+        choices=("dry_run", "rft_collect", "sft", "grpo", "export_litertlm"),
+        default="dry_run",
+    )
+    parser.add_argument("--model-id", default=DEFAULT_MODEL_ID)
+    parser.add_argument("--local-files-only", action="store_true")
+    parser.add_argument(
+        "--use-4bit",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Override 4-bit QLoRA auto-config (default: auto-enable when GPU VRAM < 22 GB).",
+    )
+    parser.add_argument(
+        "--sft-prompts",
+        type=Path,
+        default=REPO_ROOT / "data/abstain_lora/sft_warmup_prompts.jsonl",
+    )
+    parser.add_argument(
+        "--sft-clean-out",
+        type=Path,
+        default=REPO_ROOT / "data/abstain_lora/sft_rft_clean.jsonl",
+    )
+    parser.add_argument(
+        "--grpo-dataset",
+        type=Path,
+        default=REPO_ROOT / "data/abstain_lora/grpo_train.jsonl",
+    )
+    parser.add_argument("--init-adapter", type=Path, default=None)
+    parser.add_argument("--adapter-dir", type=Path, default=Path("./abstain_lora_grpo_adapter"))
+    parser.add_argument("--output-dir", type=Path, default=Path("./abstain_lora_output"))
+    parser.add_argument("--merged-dir", type=Path, default=Path("./abstain_lora_merged_hf"))
+    parser.add_argument("--litertlm-dir", type=Path, default=Path("./abstain_lora_litertlm"))
+    parser.add_argument("--batch-size", type=int, default=1)
+    parser.add_argument("--grad-accum", type=int, default=4)
+    parser.add_argument("--num-samples", type=int, default=4)
+    parser.add_argument("--top-k", type=int, default=1)
+    parser.add_argument("--temperature", type=float, default=0.7)
+    parser.add_argument("--min-reward", type=float, default=0.99)
+    parser.add_argument("--max-samples", type=int, default=0)
+    parser.add_argument("--epochs", type=int, default=2)
+    parser.add_argument("--lora-r", type=int, default=8)
+    parser.add_argument("--lora-alpha", type=int, default=16)
+    parser.add_argument("--lr", type=float, default=5e-6)
+    parser.add_argument("--num-generations", type=int, default=4)
+    parser.add_argument("--max-completion-length", type=int, default=1024)
+    parser.add_argument("--kl-beta", type=float, default=0.02)
+    parser.add_argument("--max-steps", type=int, default=20)
+    parser.add_argument("--use-vllm", action="store_true")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_arg_parser()
+    args = parser.parse_args(argv)
+    if args.print_install_cmd:
+        print(COLAB_INSTALL_CMD)
+        return 0
+    if args.mode == "dry_run":
+        run_dry_run(args)
+    elif args.mode == "rft_collect":
+        run_rft_collect(args)
+    elif args.mode == "sft":
+        run_sft(args)
+    elif args.mode == "grpo":
+        run_grpo(args)
+    elif args.mode == "export_litertlm":
+        run_export_litertlm(args)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
