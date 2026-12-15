@@ -28,7 +28,10 @@ from paracelsus_harness.training.gemma4_format import (  # noqa: E402
     make_trl_grpo_reward_func,
     split_gemma4_thought_and_content,
 )
-from paracelsus_harness.training.grpo_reward import score_grpo_completion  # noqa: E402
+from paracelsus_harness.training.grpo_reward import (  # noqa: E402
+    RewardResult,
+    score_grpo_completion,
+)
 
 DEFAULT_MODEL_ID = "google/medgemma-2-E4B-it"
 LLM_INT8_SKIP_MODULES: tuple[str, ...] = (
@@ -335,6 +338,123 @@ def _resolve_gemma4_eos_ids(tokenizer: Any) -> list[int]:
     return eos_ids
 
 
+def _is_clean_rft_candidate(
+    res: RewardResult,
+    *,
+    is_unanswerable: bool,
+    min_reward: float,
+) -> bool:
+    """Accept clean ANSWERED, clean unanswerable ABSTAIN, and clean PARTIAL score traces."""
+    if res.violations or res.warnings:
+        return False
+    if is_unanswerable:
+        return res.outcome == "ABSTAIN" and res.reward >= min_reward
+    if res.outcome == "ANSWERED":
+        return res.reward >= min_reward
+    if res.outcome == "PARTIAL":
+        return (
+            res.components.get("base", 0.0) >= 0.50
+            and res.components.get("lazy_abstain_penalty", 0.0) == 0.0
+        )
+    return False
+
+
+def _build_grpo_config_kwargs(
+    *,
+    output_dir: Path,
+    lr: float,
+    batch_size: int,
+    grad_accum: int,
+    num_generations: int,
+    max_completion_length: int,
+    kl_beta: float,
+    max_steps: int,
+    use_vllm: bool,
+    eos_ids: list[int],
+    report_to: str,
+) -> dict[str, Any]:
+    """Build TRL GRPOConfig kwargs with proper generation_kwargs for HF vs vLLM backends."""
+    eff_grad_accum = grad_accum
+    if (batch_size * eff_grad_accum) % num_generations != 0:
+        eff_grad_accum = max(1, (num_generations + batch_size - 1) // batch_size)
+
+    grpo_kwargs: dict[str, Any] = {
+        "output_dir": str(output_dir),
+        "learning_rate": lr,
+        "per_device_train_batch_size": batch_size,
+        "gradient_accumulation_steps": eff_grad_accum,
+        "num_generations": num_generations,
+        "max_completion_length": max_completion_length,
+        "beta": kl_beta,
+        "max_steps": max_steps,
+        "logging_steps": max(1, min(5, max_steps // 2)),
+        "save_steps": max(10, max_steps),
+        "bf16": True,
+        "gradient_checkpointing": True,
+        "gradient_checkpointing_kwargs": {"use_reentrant": False},
+        "use_vllm": bool(use_vllm),
+        "report_to": report_to,
+        "push_to_hub": False,
+    }
+    if use_vllm:
+        grpo_kwargs["vllm_mode"] = "colocate"
+        grpo_kwargs["vllm_gpu_memory_utilization"] = 0.30
+        grpo_kwargs["generation_kwargs"] = {"stop_token_ids": list(eos_ids)}
+    else:
+        grpo_kwargs["generation_kwargs"] = {"use_cache": True}
+    return grpo_kwargs
+
+
+def _configure_grpo_trainer_generation(
+    trainer: Any,
+    eos_ids: list[int],
+    *,
+    use_vllm: bool,
+) -> None:
+    """Patch TRL GRPOTrainer's own generation_config after init (TRL overwrites model config)."""
+    if use_vllm:
+        return
+    gen_cfg = getattr(trainer, "generation_config", None)
+    if gen_cfg is not None:
+        gen_cfg.eos_token_id = list(eos_ids)
+        gen_cfg.use_cache = True
+
+
+def _warn_if_pre_ampere_gpu(mode: str) -> None:
+    import torch
+
+    if not torch.cuda.is_available():
+        return
+    major, minor = torch.cuda.get_device_capability(0)
+    if major < 8:
+        gpu_name = torch.cuda.get_device_name(0)
+        print(
+            f"[WARN] [{mode}] Pre-Ampere GPU detected ({gpu_name}, SM {major}.{minor}): "
+            "no native bf16 Tensor Cores; suitable for short smoke tests only. "
+            "Use SM >= 8 (e.g. Colab L4) for full training runs.",
+            file=sys.stderr,
+        )
+
+
+def _warn_if_thinking_drift(enable_thinking: bool) -> None:
+    """Production adapters (LiteRTAdapter & OpenAICompatibleAdapter) run enable_thinking=False."""
+    if enable_thinking:
+        print(
+            "[WARN] --enable-thinking is True, whereas production adapters "
+            "(LiteRTAdapter.enable_thinking=False and OpenAICompatibleAdapter "
+            "chat_template_kwargs={'enable_thinking': False}) disable thinking. "
+            "Ensure serving chat template matches training to avoid train/serve drift.",
+            file=sys.stderr,
+        )
+
+
+def _parse_prefill_lengths(raw: str) -> list[int]:
+    values = [int(tok.strip()) for tok in raw.split(",") if tok.strip()]
+    if not values or any(v <= 0 for v in values):
+        raise ValueError(f"Invalid --export-prefill-lengths value: {raw!r}")
+    return values
+
+
 def _load_base_model_and_processor(
     model_id: str,
     *,
@@ -389,8 +509,10 @@ def run_rft_collect(args: argparse.Namespace) -> dict[str, Any]:
     total_completion_tokens = 0
     total_scored = 0
     first_failed_preview: str | None = None
-    answerable_kept = 0
+    answered_kept = 0
+    partial_kept = 0
     unanswerable_kept = 0
+    _warn_if_thinking_drift(bool(args.enable_thinking))
 
     with torch.inference_mode():
         for start in range(0, len(prompts), args.batch_size):
@@ -435,8 +557,9 @@ def run_rft_collect(args: argparse.Namespace) -> dict[str, Any]:
             ]
 
             for row_idx, row in enumerate(batch_rows):
-                candidates: list[tuple[int, str, float]] = []
+                candidates: list[tuple[int, str, float, str]] = []
                 seen_content: set[str] = set()
+                is_unans = bool(row.get("is_unanswerable", False))
                 for k_idx in range(args.num_samples):
                     flat_i = row_idx * args.num_samples + k_idx
                     raw_out = decoded[flat_i]
@@ -454,17 +577,19 @@ def run_rft_collect(args: argparse.Namespace) -> dict[str, Any]:
                     outcomes_dist[res.outcome] += 1
                     for v_label in res.violations:
                         violations_counter[v_label] += 1
-                    if res.reward < args.min_reward:
+                    if not _is_clean_rft_candidate(
+                        res, is_unanswerable=is_unans, min_reward=args.min_reward
+                    ):
                         if first_failed_preview is None:
                             first_failed_preview = raw_out[:200]
                         continue
                     if not content or content in seen_content:
                         continue
                     seen_content.add(content)
-                    candidates.append((n_tok, content, res.reward))
+                    candidates.append((n_tok, content, res.reward, res.outcome))
 
                 candidates.sort(key=lambda item: item[0])
-                for n_tok, content, reward in candidates[: args.top_k]:
+                for n_tok, content, reward, outcome in candidates[: args.top_k]:
                     msgs = build_extraction_messages(
                         row["patient_note"],
                         row["calculator_id"],
@@ -475,18 +600,21 @@ def run_rft_collect(args: argparse.Namespace) -> dict[str, Any]:
                         {
                             "case_id": row["case_id"],
                             "calculator_id": row["calculator_id"],
-                            "is_unanswerable": bool(row.get("is_unanswerable", False)),
+                            "is_unanswerable": is_unans,
                             "dropped_fields": row.get("dropped_fields", []),
+                            "outcome": outcome,
                             "reward": reward,
                             "completion_tokens": n_tok,
                             "messages": msgs,
                         }
                     )
                     coverage_by_calc[row["calculator_id"]] += 1
-                    if row.get("is_unanswerable", False):
+                    if is_unans:
                         unanswerable_kept += 1
+                    elif outcome == "PARTIAL":
+                        partial_kept += 1
                     else:
-                        answerable_kept += 1
+                        answered_kept += 1
 
     args.sft_clean_out.parent.mkdir(parents=True, exist_ok=True)
     with args.sft_clean_out.open("w", encoding="utf-8") as f:
@@ -498,7 +626,8 @@ def run_rft_collect(args: argparse.Namespace) -> dict[str, Any]:
         "prompts_total": len(prompts),
         "samples_scored": total_scored,
         "clean_traces_kept": len(clean_records),
-        "answerable_kept": answerable_kept,
+        "answered_kept": answered_kept,
+        "partial_kept": partial_kept,
         "unanswerable_kept": unanswerable_kept,
         "mean_completion_tokens": (
             round(total_completion_tokens / total_scored, 1) if total_scored else 0.0
@@ -533,6 +662,8 @@ def run_sft(args: argparse.Namespace) -> dict[str, Any]:
     if hasattr(_sft_trainer_mod, "peft_module_casting_to_bf16"):
         _sft_trainer_mod.peft_module_casting_to_bf16 = lambda m: m
 
+    _warn_if_pre_ampere_gpu("sft")
+    _warn_if_thinking_drift(bool(args.enable_thinking))
     use_4bit = _resolve_use_4bit(args.use_4bit)
     base_model, processor = _load_base_model_and_processor(
         args.model_id, use_4bit=use_4bit, local_files_only=args.local_files_only
@@ -556,7 +687,32 @@ def run_sft(args: argparse.Namespace) -> dict[str, Any]:
         base_model.enable_input_require_grads()
 
     raw_rows = _load_jsonl(args.sft_clean_out)
-    train_ds = datasets.Dataset.from_list(raw_rows)
+    # Filter examples exceeding --sft-max-length so SFT never trains on truncated JSON outputs.
+    filtered_rows: list[dict[str, Any]] = []
+    dropped_truncated_examples = 0
+    for row in raw_rows:
+        rendered_full = _render_gemma4_chat(
+            processor,
+            row["messages"],
+            add_generation_prompt=False,
+            enable_thinking=bool(args.enable_thinking),
+        ).strip()
+        tok_len = len(processor.tokenizer(rendered_full, add_special_tokens=False)["input_ids"])
+        if tok_len > args.sft_max_length:
+            dropped_truncated_examples += 1
+        else:
+            filtered_rows.append(row)
+    if dropped_truncated_examples:
+        print(
+            f"[INFO] [sft] Dropped {dropped_truncated_examples}/{len(raw_rows)} examples "
+            f"exceeding sft_max_length={args.sft_max_length}.",
+            file=sys.stderr,
+        )
+    if not filtered_rows:
+        raise RuntimeError(
+            f"All {len(raw_rows)} SFT examples exceeded --sft-max-length={args.sft_max_length}."
+        )
+    train_ds = datasets.Dataset.from_list(filtered_rows)
 
     turn_ids = processor.tokenizer.encode("<|turn>model\n", add_special_tokens=False)
     mask_ids = {
@@ -585,7 +741,7 @@ def run_sft(args: argparse.Namespace) -> dict[str, Any]:
             return_tensors="pt",
             padding=True,
             truncation=True,
-            max_length=2048,
+            max_length=args.sft_max_length,
             add_special_tokens=False,
         )
         labels = batch["input_ids"].clone()
@@ -632,7 +788,9 @@ def run_sft(args: argparse.Namespace) -> dict[str, Any]:
     processor.save_pretrained(str(args.output_dir))
     summary = {
         "mode": "sft",
-        "train_examples": len(raw_rows),
+        "train_examples": len(filtered_rows),
+        "dropped_truncated_examples": dropped_truncated_examples,
+        "sft_max_length": args.sft_max_length,
         "epochs": args.epochs,
         "lora_r": args.lora_r,
         "lora_alpha": args.lora_alpha,
@@ -659,11 +817,14 @@ def run_grpo(args: argparse.Namespace) -> dict[str, Any]:
         _gemma4_safe_prepare_model_for_kbit_training
     )
 
+    _warn_if_pre_ampere_gpu("grpo")
+    _warn_if_thinking_drift(bool(args.enable_thinking))
     use_4bit = _resolve_use_4bit(args.use_4bit)
     base_model, processor = _load_base_model_and_processor(
         args.model_id, use_4bit=use_4bit, local_files_only=args.local_files_only
     )
-    processor.tokenizer.padding_side = "right"
+    # Left padding is mandatory for batched GRPOTrainer rollout generation.
+    processor.tokenizer.padding_side = "left"
     if processor.tokenizer.pad_token_id is None:
         processor.tokenizer.pad_token_id = processor.tokenizer.eos_token_id
 
@@ -744,31 +905,19 @@ def run_grpo(args: argparse.Namespace) -> dict[str, Any]:
         trace_jsonl_path=trace_path,
     )
 
-    eff_grad_accum = args.grad_accum
-    if (args.batch_size * eff_grad_accum) % args.num_generations != 0:
-        eff_grad_accum = max(1, (args.num_generations + args.batch_size - 1) // args.batch_size)
-
-    grpo_kwargs: dict[str, Any] = {
-        "output_dir": str(args.output_dir),
-        "learning_rate": args.lr,
-        "per_device_train_batch_size": args.batch_size,
-        "gradient_accumulation_steps": eff_grad_accum,
-        "num_generations": args.num_generations,
-        "max_completion_length": args.max_completion_length,
-        "beta": args.kl_beta,
-        "max_steps": args.max_steps,
-        "logging_steps": max(1, min(5, args.max_steps // 2)),
-        "save_steps": max(10, args.max_steps),
-        "bf16": True,
-        "gradient_checkpointing": True,
-        "gradient_checkpointing_kwargs": {"use_reentrant": False},
-        "use_vllm": bool(args.use_vllm),
-        "report_to": args.report_to,
-        "push_to_hub": False,
-    }
-    if args.use_vllm:
-        grpo_kwargs["vllm_mode"] = "colocate"
-        grpo_kwargs["vllm_gpu_memory_utilization"] = 0.30
+    grpo_kwargs = _build_grpo_config_kwargs(
+        output_dir=args.output_dir,
+        lr=args.lr,
+        batch_size=args.batch_size,
+        grad_accum=args.grad_accum,
+        num_generations=args.num_generations,
+        max_completion_length=args.max_completion_length,
+        kl_beta=args.kl_beta,
+        max_steps=args.max_steps,
+        use_vllm=bool(args.use_vllm),
+        eos_ids=eos_ids,
+        report_to=args.report_to,
+    )
 
     trainer = GRPOTrainer(
         model=base_model,
@@ -778,6 +927,7 @@ def run_grpo(args: argparse.Namespace) -> dict[str, Any]:
         peft_config=peft_config,
         processing_class=processor.tokenizer,
     )
+    _configure_grpo_trainer_generation(trainer, eos_ids, use_vllm=bool(args.use_vllm))
     trainer.train()
     trainer.save_model(output_dir=str(args.output_dir))
     processor.save_pretrained(str(args.output_dir))
@@ -890,6 +1040,7 @@ def run_export_litertlm(args: argparse.Namespace) -> dict[str, Any]:
     _patch_xdsl_for_converter_v2()
     from litert_torch.generative.export_hf import export_hf
 
+    prefill_lengths = _parse_prefill_lengths(args.export_prefill_lengths)
     args.litertlm_dir.mkdir(parents=True, exist_ok=True)
     export_kwargs: dict[str, Any] = {
         "model": str(args.merged_dir),
@@ -905,9 +1056,9 @@ def run_export_litertlm(args: argparse.Namespace) -> dict[str, Any]:
         "apply_gpu_composites": True,
         "use_sdpa_composite": True,
         "use_rope_composite": True,
-        "llm_metadata_max_num_tokens_override": 2048,
-        "cache_length": 2048,
-        "prefill_lengths": [128, 1024],
+        "llm_metadata_max_num_tokens_override": args.export_cache_length,
+        "cache_length": args.export_cache_length,
+        "prefill_lengths": prefill_lengths,
         "keep_temporary_files": False,
         "gemma4_vision_max_soft_tokens": 280,
         "use_v2": True,
@@ -1060,6 +1211,24 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--lr", type=float, default=5e-6)
     parser.add_argument("--num-generations", type=int, default=4)
     parser.add_argument("--max-completion-length", type=int, default=1024)
+    parser.add_argument(
+        "--sft-max-length",
+        type=int,
+        default=4096,
+        help="Max sequence length for SFT examples; longer examples are filtered out.",
+    )
+    parser.add_argument(
+        "--export-cache-length",
+        type=int,
+        default=4096,
+        help="KV-cache / max_num_tokens context length for LiteRT-LM export (default: 4096).",
+    )
+    parser.add_argument(
+        "--export-prefill-lengths",
+        type=str,
+        default="128,1024,2048",
+        help="Comma-separated prefill lengths for LiteRT-LM export (default: 128,1024,2048).",
+    )
     parser.add_argument("--kl-beta", type=float, default=0.02)
     parser.add_argument("--max-steps", type=int, default=20)
     parser.add_argument("--use-vllm", action="store_true")
@@ -1067,7 +1236,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--enable-thinking",
         action=argparse.BooleanOptionalAction,
         default=False,
-        help="Enable Gemma 4 thinking channel (default: False for production JSON parity).",
+        help=(
+            "Enable Gemma 4 thinking channel (default: False, matching production "
+            "LiteRTAdapter.enable_thinking=False and OpenAICompatibleAdapter)."
+        ),
     )
     parser.add_argument(
         "--report-to",

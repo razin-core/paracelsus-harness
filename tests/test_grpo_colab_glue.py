@@ -15,6 +15,7 @@ from paracelsus_harness.training.gemma4_format import (
     make_trl_grpo_reward_func,
     split_gemma4_thought_and_content,
 )
+from paracelsus_harness.training.grpo_reward import RewardResult
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -122,6 +123,12 @@ class TestSplitGemma4ThoughtAndContent:
         _, content_no_params = split_gemma4_thought_and_content(raw_no_params)
         assert content_no_params == raw_no_params
 
+    def test_trailing_text_after_valid_json_block_is_stripped(self) -> None:
+        raw_with_trailing = f"{VALID_ANION_GAP_JSON}\nDone."
+        thought, content = split_gemma4_thought_and_content(raw_with_trailing)
+        assert thought == ""
+        assert content == VALID_ANION_GAP_JSON
+
 
 class TestBuildExtractionMessages:
     @pytest.mark.parametrize("calc_id", ["anion_gap", "cha2ds2_vasc", "wells_pe", "curb_65"])
@@ -200,6 +207,65 @@ class TestMakeTrlGrpoRewardFunc:
         assert trace_lines[2]["outcome"] == "INVALID_JSON"
         assert trace_lines[2]["truncated_in_thought"] is True
 
+    def test_completion_ids_reconstructs_special_tokens_and_zero_phi_flags(
+        self, tmp_path: Path
+    ) -> None:
+        trace_path = tmp_path / "ids_trace.jsonl"
+
+        class _IdTokenizer:
+            pad_token_id = 0
+
+            def __init__(self, mapping: dict[int, str]) -> None:
+                self._mapping = mapping
+
+            def decode(self, ids: list[int], *, skip_special_tokens: bool = False) -> str:
+                assert skip_special_tokens is False
+                return "".join(self._mapping[i] for i in ids)
+
+        tok = _IdTokenizer(
+            {
+                10: "<|channel>thought\n",
+                11: "Checking BMP.",
+                12: "<channel|>",
+                13: VALID_ANION_GAP_JSON,
+                14: "<turn|>",
+            }
+        )
+        reward_fn = make_trl_grpo_reward_func(tokenizer=tok, trace_jsonl_path=trace_path)
+
+        # Simulate TRL passing stripped completions alongside raw completion_ids with trailing pads.
+        scores = reward_fn(
+            completions=["Checking BMP. stripped", "Checking BMP. truncated"],
+            completion_ids=[
+                [10, 11, 12, 13, 14, 0, 0],  # 5 non-pad tokens, full thought + JSON + <turn|>
+                [10, 11, 0, 0, 0],  # 2 non-pad tokens, truncated mid-thought
+            ],
+            case_id=["c_ok", "c_trunc"],
+            patient_note=[ANION_GAP_NOTE, ANION_GAP_NOTE],
+            calculator_id=["anion_gap", "anion_gap"],
+            is_unanswerable=[False, False],
+            ground_truth_answer=[16.0, 16.0],
+            lower_limit=[15.2, 15.2],
+            upper_limit=[16.8, 16.8],
+        )
+        assert scores == pytest.approx([1.0, -1.0])
+        rows = [json.loads(line) for line in trace_path.read_text(encoding="utf-8").splitlines()]
+        assert rows[0]["completion_tokens"] == 5
+        assert rows[0]["saw_thought_open"] is True
+        assert rows[0]["saw_thought_close"] is True
+        assert rows[0]["saw_turn_end"] is True
+        assert rows[0]["starts_with_brace"] is True
+        assert rows[0]["has_thought"] is True
+        assert rows[0]["truncated_in_thought"] is False
+
+        assert rows[1]["completion_tokens"] == 2
+        assert rows[1]["saw_thought_open"] is True
+        assert rows[1]["saw_thought_close"] is False
+        assert rows[1]["saw_turn_end"] is False
+        assert rows[1]["starts_with_brace"] is False
+        assert rows[1]["has_thought"] is True
+        assert rows[1]["truncated_in_thought"] is True
+
 
 class TestColabPipelineScriptCli:
     def test_print_install_cmd_exits_zero(self) -> None:
@@ -220,12 +286,21 @@ class TestColabPipelineScriptCli:
     def test_cli_defaults_and_gemma4_eos_ids_helper(self) -> None:
         if str(REPO_ROOT) not in sys.path:
             sys.path.insert(0, str(REPO_ROOT))
-        from scripts.train_abstain_lora_colab import _resolve_gemma4_eos_ids, build_arg_parser
+        from scripts.train_abstain_lora_colab import (
+            _build_grpo_config_kwargs,
+            _configure_grpo_trainer_generation,
+            _is_clean_rft_candidate,
+            _resolve_gemma4_eos_ids,
+            build_arg_parser,
+        )
 
         parser = build_arg_parser()
         default_args = parser.parse_args([])
         assert default_args.enable_thinking is False
         assert default_args.report_to == "none"
+        assert default_args.sft_max_length == 4096
+        assert default_args.export_cache_length == 4096
+        assert default_args.export_prefill_lengths == "128,1024,2048"
 
         thinking_args = parser.parse_args(["--enable-thinking", "--report-to", "tensorboard"])
         assert thinking_args.enable_thinking is True
@@ -238,7 +313,108 @@ class TestColabPipelineScriptCli:
             def convert_tokens_to_ids(self, token: str) -> int:
                 return 106 if token == "<turn|>" else 0
 
-        assert _resolve_gemma4_eos_ids(_FakeTok()) == [1, 106]
+        eos_ids = _resolve_gemma4_eos_ids(_FakeTok())
+        assert eos_ids == [1, 106]
+
+        # Test _build_grpo_config_kwargs + _configure_grpo_trainer_generation (HF vs vLLM)
+        hf_kwargs = _build_grpo_config_kwargs(
+            output_dir=Path("/tmp/out"),
+            lr=5e-6,
+            batch_size=1,
+            grad_accum=4,
+            num_generations=4,
+            max_completion_length=1024,
+            kl_beta=0.02,
+            max_steps=20,
+            use_vllm=False,
+            eos_ids=eos_ids,
+            report_to="none",
+        )
+        assert hf_kwargs["generation_kwargs"] == {"use_cache": True}
+
+        class _FakeGenCfg:
+            eos_token_id: list[int] | int | None = 1
+            use_cache: bool = False
+
+        class _FakeTrainer:
+            generation_config = _FakeGenCfg()
+
+        fake_trainer = _FakeTrainer()
+        _configure_grpo_trainer_generation(fake_trainer, eos_ids, use_vllm=False)
+        assert fake_trainer.generation_config.eos_token_id == [1, 106]
+        assert fake_trainer.generation_config.use_cache is True
+
+        vllm_kwargs = _build_grpo_config_kwargs(
+            output_dir=Path("/tmp/out"),
+            lr=5e-6,
+            batch_size=1,
+            grad_accum=4,
+            num_generations=4,
+            max_completion_length=1024,
+            kl_beta=0.02,
+            max_steps=20,
+            use_vllm=True,
+            eos_ids=eos_ids,
+            report_to="none",
+        )
+        assert vllm_kwargs["generation_kwargs"] == {"stop_token_ids": [1, 106]}
+
+        # Test _is_clean_rft_candidate rules
+        clean_partial = RewardResult(
+            reward=0.64,
+            outcome="PARTIAL",
+            clean_ratio=1.0,
+            violations=[],
+            warnings=[],
+            components={"base": 0.64, "lazy_abstain_penalty": 0.0},
+        )
+        lazy_partial = RewardResult(
+            reward=0.39,
+            outcome="PARTIAL",
+            clean_ratio=1.0,
+            violations=[],
+            warnings=[],
+            components={"base": 0.64, "lazy_abstain_penalty": -0.25},
+        )
+        warn_partial = RewardResult(
+            reward=0.54,
+            outcome="PARTIAL",
+            clean_ratio=1.0,
+            violations=[],
+            warnings=["boolean_anchor_unverified"],
+            components={"base": 0.64, "lazy_abstain_penalty": 0.0},
+        )
+        miss_partial = RewardResult(
+            reward=-0.4,
+            outcome="PARTIAL",
+            clean_ratio=1.0,
+            violations=[],
+            warnings=[],
+            components={"base": -0.4, "lazy_abstain_penalty": 0.0},
+        )
+        clean_answered = RewardResult(
+            reward=1.0,
+            outcome="ANSWERED",
+            clean_ratio=1.0,
+            violations=[],
+            warnings=[],
+            components={"base": 1.0},
+        )
+        clean_abstain = RewardResult(
+            reward=1.0,
+            outcome="ABSTAIN",
+            clean_ratio=1.0,
+            violations=[],
+            warnings=[],
+            components={"base": 1.0},
+        )
+        assert _is_clean_rft_candidate(clean_partial, is_unanswerable=False, min_reward=0.99)
+        assert not _is_clean_rft_candidate(lazy_partial, is_unanswerable=False, min_reward=0.99)
+        assert not _is_clean_rft_candidate(warn_partial, is_unanswerable=False, min_reward=0.99)
+        assert not _is_clean_rft_candidate(miss_partial, is_unanswerable=False, min_reward=0.99)
+        assert _is_clean_rft_candidate(clean_answered, is_unanswerable=False, min_reward=0.99)
+        assert _is_clean_rft_candidate(clean_abstain, is_unanswerable=True, min_reward=0.99)
+        assert not _is_clean_rft_candidate(clean_abstain, is_unanswerable=False, min_reward=0.99)
 
     def test_dry_run_mode_exits_zero_offline(self) -> None:
         dataset_path = REPO_ROOT / "data/abstain_lora/grpo_train.jsonl"

@@ -60,12 +60,18 @@ def _clean_content(text: str) -> str:
     cleaned = text.replace("<turn|>", "").replace("<eos>", "").strip()
     fence_match = _CODE_FENCE_RE.match(cleaned)
     if fence_match is not None:
-        return fence_match.group(1).strip()
-    if cleaned and not cleaned.startswith("{"):
+        cleaned = fence_match.group(1).strip()
+    if not cleaned:
+        return cleaned
+    try:
+        parsed = json.loads(cleaned)
+    except (json.JSONDecodeError, ValueError):
         extracted = _extract_last_parameters_json_block(cleaned)
-        if extracted is not None:
-            return extracted
-    return cleaned
+        return extracted if extracted is not None else cleaned
+    if isinstance(parsed, dict):
+        return cleaned
+    extracted = _extract_last_parameters_json_block(cleaned)
+    return extracted if extracted is not None else cleaned
 
 
 def split_gemma4_thought_and_content(raw_text: str) -> tuple[str, str]:
@@ -127,17 +133,33 @@ def _completion_to_text(completion: Any) -> str:
     return str(completion)
 
 
+def _extract_non_pad_ids(completion_ids: Any, pad_token_id: int | None) -> list[int] | None:
+    if completion_ids is None:
+        return None
+    if hasattr(completion_ids, "tolist"):
+        raw_ids = completion_ids.tolist()
+    elif isinstance(completion_ids, (list, tuple)):
+        raw_ids = list(completion_ids)
+    else:
+        return None
+    if not isinstance(raw_ids, list):
+        return None
+    return [int(tid) for tid in raw_ids if pad_token_id is None or int(tid) != pad_token_id]
+
+
 def _count_completion_tokens(
     raw_text: str,
     *,
     tokenizer: Any = None,
     completion_ids: Any = None,
 ) -> int:
+    pad_id = getattr(tokenizer, "pad_token_id", None) if tokenizer is not None else None
+    non_pad_ids = _extract_non_pad_ids(completion_ids, pad_id if isinstance(pad_id, int) else None)
+    if non_pad_ids is not None:
+        return len(non_pad_ids)
     if tokenizer is not None and hasattr(tokenizer, "encode"):
         encoded = tokenizer.encode(raw_text, add_special_tokens=False)
         return len(encoded)
-    if completion_ids is not None and hasattr(completion_ids, "__len__"):
-        return len(completion_ids)
     if not raw_text.strip():
         return 0
     return max(1, int(len(raw_text.split()) * 1.33))
@@ -185,18 +207,33 @@ def make_trl_grpo_reward_func(
         comp_ids_col = kwargs.get("completion_ids")
 
         for idx, completion in enumerate(completions):
-            raw_text = _completion_to_text(completion)
             c_ids = (
                 comp_ids_col[idx]
                 if isinstance(comp_ids_col, (list, tuple)) and idx < len(comp_ids_col)
                 else None
             )
-            n_tokens = _count_completion_tokens(
-                raw_text,
-                tokenizer=tokenizer,
-                completion_ids=c_ids,
+            pad_id = getattr(tokenizer, "pad_token_id", None) if tokenizer is not None else None
+            non_pad_ids = _extract_non_pad_ids(
+                c_ids, pad_id if isinstance(pad_id, int) else None
             )
+            if (
+                non_pad_ids is not None
+                and tokenizer is not None
+                and hasattr(tokenizer, "decode")
+            ):
+                n_tokens = len(non_pad_ids)
+                raw_text = str(tokenizer.decode(non_pad_ids, skip_special_tokens=False))
+            else:
+                raw_text = _completion_to_text(completion)
+                n_tokens = _count_completion_tokens(
+                    raw_text,
+                    tokenizer=tokenizer,
+                    completion_ids=c_ids,
+                )
             thought, content = split_gemma4_thought_and_content(raw_text)
+            saw_thought_open = "<|channel>thought" in raw_text
+            saw_thought_close = "<channel|>" in raw_text
+            saw_turn_end = "<turn|>" in raw_text
 
             patient_note = str(_get_col_value(kwargs, "patient_note", idx, ""))
             calculator_id = _get_col_value(kwargs, "calculator_id", idx, "")
@@ -249,10 +286,12 @@ def make_trl_grpo_reward_func(
                         "outcome": res.outcome,
                         "components": dict(res.components),
                         "completion_tokens": n_tokens,
+                        "saw_thought_open": saw_thought_open,
+                        "saw_thought_close": saw_thought_close,
+                        "saw_turn_end": saw_turn_end,
+                        "starts_with_brace": content.startswith("{"),
                         "has_thought": bool(thought),
-                        "truncated_in_thought": (
-                            "<|channel>thought" in raw_text and "<channel|>" not in raw_text
-                        ),
+                        "truncated_in_thought": saw_thought_open and not saw_thought_close,
                         "violations": list(res.violations),
                         "warnings": list(res.warnings),
                     }
