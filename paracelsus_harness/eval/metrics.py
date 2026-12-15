@@ -26,7 +26,9 @@ def wilson_ci95(successes: int, total: int, z: float = WILSON_Z_95) -> tuple[flo
     denom = 1.0 + z2 / total
     center = (p + z2 / (2.0 * total)) / denom
     margin = (z / denom) * math.sqrt((p * (1.0 - p) / total) + (z2 / (4.0 * total * total)))
-    return (max(0.0, center - margin), min(1.0, center + margin))
+    lo = 0.0 if successes == 0 else max(0.0, center - margin)
+    hi = 1.0 if successes == total else min(1.0, center + margin)
+    return (lo, hi)
 
 
 def percentile(values: list[float], pct: float) -> float:

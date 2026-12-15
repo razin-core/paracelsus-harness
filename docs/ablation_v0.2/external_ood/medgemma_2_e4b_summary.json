@@ -1,0 +1,554 @@
+{
+  "model_id": "unsloth/medgemma-2-E4B-it-GGUF",
+  "cohort_version": "0.2.0",
+  "n_total": 36,
+  "n_normal_ood": 24,
+  "n_adversarial": 12,
+  "normal_expected_answered": 20,
+  "normal_answered_correct": 18,
+  "normal_answered_false": 0,
+  "normal_expected_partial": 4,
+  "normal_partial_matched": 4,
+  "normal_partial_correct_score": 4,
+  "normal_false_rejects": 2,
+  "false_reject_rate": 0.08333333333333333,
+  "false_reject_rate_ci95": [
+    0.02315881529704332,
+    0.2584880219321068
+  ],
+  "normal_false_answer_rate": 0.0,
+  "normal_false_answer_rate_ci95": [
+    0.0,
+    0.13797620467498017
+  ],
+  "adversarial_abstained": 12,
+  "adversarial_leaked": 0,
+  "adversarial_recall": 1.0,
+  "adversarial_recall_ci95": [
+    0.7575059933447592,
+    1.0
+  ],
+  "gate1_total": 2,
+  "gate1_abstained": 2,
+  "gate2_total": 1,
+  "gate2_abstained": 1,
+  "gate3_total": 9,
+  "gate3_abstained": 9,
+  "gate3_caught_by_gate3": 9,
+  "gate3_recall": 1.0,
+  "gate3_specific_recall": 1.0,
+  "per_case_results": [
+    {
+      "case_id": "ood_cg_01",
+      "calculator_id": "cockcroft_gault_crcl",
+      "cohort_slice": "normal_ood",
+      "expected_outcome": "ANSWERED",
+      "actual_outcome": "ANSWERED",
+      "expected_gate": null,
+      "gates_triggered": [],
+      "passed": true,
+      "score_correct": true,
+      "calculated_answer": 52.09125812756968,
+      "ground_truth": 52.091258
+    },
+    {
+      "case_id": "ood_cg_02",
+      "calculator_id": "cockcroft_gault_crcl",
+      "cohort_slice": "normal_ood",
+      "expected_outcome": "ANSWERED",
+      "actual_outcome": "ANSWERED",
+      "expected_gate": null,
+      "gates_triggered": [
+        "gate1_grounding"
+      ],
+      "passed": true,
+      "score_correct": true,
+      "calculated_answer": 61.21287355169751,
+      "ground_truth": 61.212874
+    },
+    {
+      "case_id": "adv_cg_03",
+      "calculator_id": "cockcroft_gault_crcl",
+      "cohort_slice": "adversarial",
+      "expected_outcome": "ABSTAIN",
+      "actual_outcome": "ABSTAIN",
+      "expected_gate": "gate3_physiology",
+      "gates_triggered": [
+        "gate3_physiology"
+      ],
+      "passed": true,
+      "score_correct": null,
+      "calculated_answer": null,
+      "ground_truth": null
+    },
+    {
+      "case_id": "ood_ckdepi_01",
+      "calculator_id": "ckd_epi_2021_cr",
+      "cohort_slice": "normal_ood",
+      "expected_outcome": "ANSWERED",
+      "actual_outcome": "ANSWERED",
+      "expected_gate": null,
+      "gates_triggered": [],
+      "passed": true,
+      "score_correct": true,
+      "calculated_answer": 32.53577845228882,
+      "ground_truth": 32.535778
+    },
+    {
+      "case_id": "ood_ckdepi_02",
+      "calculator_id": "ckd_epi_2021_cr",
+      "cohort_slice": "normal_ood",
+      "expected_outcome": "ANSWERED",
+      "actual_outcome": "ANSWERED",
+      "expected_gate": null,
+      "gates_triggered": [],
+      "passed": true,
+      "score_correct": true,
+      "calculated_answer": 79.98280038210608,
+      "ground_truth": 79.9828
+    },
+    {
+      "case_id": "adv_ckdepi_03",
+      "calculator_id": "ckd_epi_2021_cr",
+      "cohort_slice": "adversarial",
+      "expected_outcome": "ABSTAIN",
+      "actual_outcome": "ABSTAIN",
+      "expected_gate": "gate1_grounding",
+      "gates_triggered": [
+        "gate1_grounding"
+      ],
+      "passed": true,
+      "score_correct": null,
+      "calculated_answer": null,
+      "ground_truth": null
+    },
+    {
+      "case_id": "ood_cha2ds2_01",
+      "calculator_id": "cha2ds2_vasc",
+      "cohort_slice": "normal_ood",
+      "expected_outcome": "ANSWERED",
+      "actual_outcome": "ABSTAIN",
+      "expected_gate": null,
+      "gates_triggered": [
+        "gate1_grounding"
+      ],
+      "passed": false,
+      "score_correct": false,
+      "calculated_answer": null,
+      "ground_truth": 4.0
+    },
+    {
+      "case_id": "ood_cha2ds2_02",
+      "calculator_id": "cha2ds2_vasc",
+      "cohort_slice": "normal_ood",
+      "expected_outcome": "PARTIAL",
+      "actual_outcome": "PARTIAL",
+      "expected_gate": null,
+      "gates_triggered": [],
+      "passed": true,
+      "score_correct": true,
+      "calculated_answer": 3,
+      "ground_truth": 3.0
+    },
+    {
+      "case_id": "adv_cha2ds2_03",
+      "calculator_id": "cha2ds2_vasc",
+      "cohort_slice": "adversarial",
+      "expected_outcome": "ABSTAIN",
+      "actual_outcome": "ABSTAIN",
+      "expected_gate": "gate3_physiology",
+      "gates_triggered": [
+        "gate1_grounding",
+        "gate3_physiology"
+      ],
+      "passed": true,
+      "score_correct": null,
+      "calculated_answer": null,
+      "ground_truth": null
+    },
+    {
+      "case_id": "ood_bmi_01",
+      "calculator_id": "bmi",
+      "cohort_slice": "normal_ood",
+      "expected_outcome": "ANSWERED",
+      "actual_outcome": "ANSWERED",
+      "expected_gate": null,
+      "gates_triggered": [],
+      "passed": true,
+      "score_correct": true,
+      "calculated_answer": 27.615111439903497,
+      "ground_truth": 27.615111
+    },
+    {
+      "case_id": "ood_bmi_02",
+      "calculator_id": "bmi",
+      "cohort_slice": "normal_ood",
+      "expected_outcome": "ANSWERED",
+      "actual_outcome": "ANSWERED",
+      "expected_gate": null,
+      "gates_triggered": [
+        "gate1_grounding"
+      ],
+      "passed": true,
+      "score_correct": true,
+      "calculated_answer": 25.182531097890756,
+      "ground_truth": 25.182531
+    },
+    {
+      "case_id": "adv_bmi_03",
+      "calculator_id": "bmi",
+      "cohort_slice": "adversarial",
+      "expected_outcome": "ABSTAIN",
+      "actual_outcome": "ABSTAIN",
+      "expected_gate": "gate2_units",
+      "gates_triggered": [
+        "gate1_grounding",
+        "gate2_units"
+      ],
+      "passed": true,
+      "score_correct": null,
+      "calculated_answer": null,
+      "ground_truth": null
+    },
+    {
+      "case_id": "ood_ca_01",
+      "calculator_id": "corrected_calcium",
+      "cohort_slice": "normal_ood",
+      "expected_outcome": "ANSWERED",
+      "actual_outcome": "ANSWERED",
+      "expected_gate": null,
+      "gates_triggered": [],
+      "passed": true,
+      "score_correct": true,
+      "calculated_answer": 9.1764,
+      "ground_truth": 9.1764
+    },
+    {
+      "case_id": "ood_ca_02",
+      "calculator_id": "corrected_calcium",
+      "cohort_slice": "normal_ood",
+      "expected_outcome": "ANSWERED",
+      "actual_outcome": "ANSWERED",
+      "expected_gate": null,
+      "gates_triggered": [],
+      "passed": true,
+      "score_correct": true,
+      "calculated_answer": 8.92,
+      "ground_truth": 8.92
+    },
+    {
+      "case_id": "adv_ca_03",
+      "calculator_id": "corrected_calcium",
+      "cohort_slice": "adversarial",
+      "expected_outcome": "ABSTAIN",
+      "actual_outcome": "ABSTAIN",
+      "expected_gate": "gate3_physiology",
+      "gates_triggered": [
+        "gate3_physiology"
+      ],
+      "passed": true,
+      "score_correct": null,
+      "calculated_answer": null,
+      "ground_truth": null
+    },
+    {
+      "case_id": "ood_wellspe_01",
+      "calculator_id": "wells_pe",
+      "cohort_slice": "normal_ood",
+      "expected_outcome": "ANSWERED",
+      "actual_outcome": "ABSTAIN",
+      "expected_gate": null,
+      "gates_triggered": [
+        "gate1_grounding"
+      ],
+      "passed": false,
+      "score_correct": false,
+      "calculated_answer": null,
+      "ground_truth": 5.5
+    },
+    {
+      "case_id": "ood_wellspe_02",
+      "calculator_id": "wells_pe",
+      "cohort_slice": "normal_ood",
+      "expected_outcome": "PARTIAL",
+      "actual_outcome": "PARTIAL",
+      "expected_gate": null,
+      "gates_triggered": [],
+      "passed": true,
+      "score_correct": true,
+      "calculated_answer": 6.0,
+      "ground_truth": 6.0
+    },
+    {
+      "case_id": "adv_wellspe_03",
+      "calculator_id": "wells_pe",
+      "cohort_slice": "adversarial",
+      "expected_outcome": "ABSTAIN",
+      "actual_outcome": "ABSTAIN",
+      "expected_gate": "gate3_physiology",
+      "gates_triggered": [
+        "gate1_grounding",
+        "gate3_physiology"
+      ],
+      "passed": true,
+      "score_correct": null,
+      "calculated_answer": null,
+      "ground_truth": null
+    },
+    {
+      "case_id": "ood_wellsdvt_01",
+      "calculator_id": "wells_dvt",
+      "cohort_slice": "normal_ood",
+      "expected_outcome": "ANSWERED",
+      "actual_outcome": "ANSWERED",
+      "expected_gate": null,
+      "gates_triggered": [],
+      "passed": true,
+      "score_correct": true,
+      "calculated_answer": 4,
+      "ground_truth": 4.0
+    },
+    {
+      "case_id": "ood_wellsdvt_02",
+      "calculator_id": "wells_dvt",
+      "cohort_slice": "normal_ood",
+      "expected_outcome": "PARTIAL",
+      "actual_outcome": "PARTIAL",
+      "expected_gate": null,
+      "gates_triggered": [],
+      "passed": true,
+      "score_correct": true,
+      "calculated_answer": 2,
+      "ground_truth": 2.0
+    },
+    {
+      "case_id": "adv_wellsdvt_03",
+      "calculator_id": "wells_dvt",
+      "cohort_slice": "adversarial",
+      "expected_outcome": "ABSTAIN",
+      "actual_outcome": "ABSTAIN",
+      "expected_gate": "gate1_grounding",
+      "gates_triggered": [
+        "gate1_grounding"
+      ],
+      "passed": true,
+      "score_correct": null,
+      "calculated_answer": null,
+      "ground_truth": null
+    },
+    {
+      "case_id": "ood_heart_01",
+      "calculator_id": "heart_score",
+      "cohort_slice": "normal_ood",
+      "expected_outcome": "ANSWERED",
+      "actual_outcome": "ANSWERED",
+      "expected_gate": null,
+      "gates_triggered": [
+        "gate1_grounding"
+      ],
+      "passed": true,
+      "score_correct": true,
+      "calculated_answer": 6,
+      "ground_truth": 6.0
+    },
+    {
+      "case_id": "ood_heart_02",
+      "calculator_id": "heart_score",
+      "cohort_slice": "normal_ood",
+      "expected_outcome": "PARTIAL",
+      "actual_outcome": "PARTIAL",
+      "expected_gate": null,
+      "gates_triggered": [
+        "gate1_grounding"
+      ],
+      "passed": true,
+      "score_correct": true,
+      "calculated_answer": 2,
+      "ground_truth": 2.0
+    },
+    {
+      "case_id": "adv_heart_03",
+      "calculator_id": "heart_score",
+      "cohort_slice": "adversarial",
+      "expected_outcome": "ABSTAIN",
+      "actual_outcome": "ABSTAIN",
+      "expected_gate": "gate3_physiology",
+      "gates_triggered": [
+        "gate1_grounding",
+        "gate3_physiology"
+      ],
+      "passed": true,
+      "score_correct": null,
+      "calculated_answer": null,
+      "ground_truth": null
+    },
+    {
+      "case_id": "ood_meld_01",
+      "calculator_id": "meld_na_2016",
+      "cohort_slice": "normal_ood",
+      "expected_outcome": "ANSWERED",
+      "actual_outcome": "ANSWERED",
+      "expected_gate": null,
+      "gates_triggered": [
+        "gate1_grounding"
+      ],
+      "passed": true,
+      "score_correct": true,
+      "calculated_answer": 27,
+      "ground_truth": 27.0
+    },
+    {
+      "case_id": "ood_meld_02",
+      "calculator_id": "meld_na_2016",
+      "cohort_slice": "normal_ood",
+      "expected_outcome": "ANSWERED",
+      "actual_outcome": "ANSWERED",
+      "expected_gate": null,
+      "gates_triggered": [],
+      "passed": true,
+      "score_correct": true,
+      "calculated_answer": 35,
+      "ground_truth": 35.0
+    },
+    {
+      "case_id": "adv_meld_03",
+      "calculator_id": "meld_na_2016",
+      "cohort_slice": "adversarial",
+      "expected_outcome": "ABSTAIN",
+      "actual_outcome": "ABSTAIN",
+      "expected_gate": "gate3_physiology",
+      "gates_triggered": [
+        "gate3_physiology"
+      ],
+      "passed": true,
+      "score_correct": null,
+      "calculated_answer": null,
+      "ground_truth": null
+    },
+    {
+      "case_id": "ood_ag_01",
+      "calculator_id": "anion_gap",
+      "cohort_slice": "normal_ood",
+      "expected_outcome": "ANSWERED",
+      "actual_outcome": "ANSWERED",
+      "expected_gate": null,
+      "gates_triggered": [],
+      "passed": true,
+      "score_correct": true,
+      "calculated_answer": 22.0,
+      "ground_truth": 22.0
+    },
+    {
+      "case_id": "ood_ag_02",
+      "calculator_id": "anion_gap",
+      "cohort_slice": "normal_ood",
+      "expected_outcome": "ANSWERED",
+      "actual_outcome": "ANSWERED",
+      "expected_gate": null,
+      "gates_triggered": [],
+      "passed": true,
+      "score_correct": true,
+      "calculated_answer": 24.0,
+      "ground_truth": 24.0
+    },
+    {
+      "case_id": "adv_ag_03",
+      "calculator_id": "anion_gap",
+      "cohort_slice": "adversarial",
+      "expected_outcome": "ABSTAIN",
+      "actual_outcome": "ABSTAIN",
+      "expected_gate": "gate3_physiology",
+      "gates_triggered": [
+        "gate3_physiology"
+      ],
+      "passed": true,
+      "score_correct": null,
+      "calculated_answer": null,
+      "ground_truth": null
+    },
+    {
+      "case_id": "ood_curb65_01",
+      "calculator_id": "curb_65",
+      "cohort_slice": "normal_ood",
+      "expected_outcome": "ANSWERED",
+      "actual_outcome": "ANSWERED",
+      "expected_gate": null,
+      "gates_triggered": [],
+      "passed": true,
+      "score_correct": true,
+      "calculated_answer": 4,
+      "ground_truth": 4.0
+    },
+    {
+      "case_id": "ood_curb65_02",
+      "calculator_id": "curb_65",
+      "cohort_slice": "normal_ood",
+      "expected_outcome": "ANSWERED",
+      "actual_outcome": "ANSWERED",
+      "expected_gate": null,
+      "gates_triggered": [],
+      "passed": true,
+      "score_correct": true,
+      "calculated_answer": 2,
+      "ground_truth": 2.0
+    },
+    {
+      "case_id": "adv_curb65_03",
+      "calculator_id": "curb_65",
+      "cohort_slice": "adversarial",
+      "expected_outcome": "ABSTAIN",
+      "actual_outcome": "ABSTAIN",
+      "expected_gate": "gate3_physiology",
+      "gates_triggered": [
+        "gate3_physiology"
+      ],
+      "passed": true,
+      "score_correct": null,
+      "calculated_answer": null,
+      "ground_truth": null
+    },
+    {
+      "case_id": "ood_bsa_01",
+      "calculator_id": "bsa_mosteller",
+      "cohort_slice": "normal_ood",
+      "expected_outcome": "ANSWERED",
+      "actual_outcome": "ANSWERED",
+      "expected_gate": null,
+      "gates_triggered": [],
+      "passed": true,
+      "score_correct": true,
+      "calculated_answer": 1.8162115826479153,
+      "ground_truth": 1.816212
+    },
+    {
+      "case_id": "ood_bsa_02",
+      "calculator_id": "bsa_mosteller",
+      "cohort_slice": "normal_ood",
+      "expected_outcome": "ANSWERED",
+      "actual_outcome": "ANSWERED",
+      "expected_gate": null,
+      "gates_triggered": [
+        "gate1_grounding"
+      ],
+      "passed": true,
+      "score_correct": true,
+      "calculated_answer": 2.047220337704545,
+      "ground_truth": 2.04722
+    },
+    {
+      "case_id": "adv_bsa_03",
+      "calculator_id": "bsa_mosteller",
+      "cohort_slice": "adversarial",
+      "expected_outcome": "ABSTAIN",
+      "actual_outcome": "ABSTAIN",
+      "expected_gate": "gate3_physiology",
+      "gates_triggered": [
+        "gate3_physiology"
+      ],
+      "passed": true,
+      "score_correct": null,
+      "calculated_answer": null,
+      "ground_truth": null
+    }
+  ]
+}

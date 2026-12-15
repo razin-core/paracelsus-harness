@@ -646,6 +646,52 @@ class ParacelsusEngine:
         )
 
 
+_REDACT_ALLOWLIST_SCALAR_KEYS: frozenset[str] = frozenset(
+    {
+        "regulatory_disclaimer",
+        "case_id",
+        "calculator_id",
+        "temporal_mode",
+        "temporal_resolution",
+        "missing_criterion_policy",
+        "result_completeness",
+        "outcome",
+        "model_id",
+        "input_hash",
+        "status",
+        "unit",
+        "code",
+        "gate",
+        "field_name",
+        "analyte_id",
+        "flag_code",
+        "canonical_unit",
+        "severity",
+    }
+)
+
+_REDACT_ALLOWLIST_STRING_MAP_KEYS: frozenset[str] = frozenset(
+    {
+        "parameter_provenance",
+        "normalized_params",
+    }
+)
+
+_REDACT_ALLOWLIST_STRING_LIST_KEYS: frozenset[str] = frozenset(
+    {
+        "unmentioned_fields",
+    }
+)
+
+
+def _is_allowlisted_scalar_key(key: str) -> bool:
+    return (
+        key in _REDACT_ALLOWLIST_SCALAR_KEYS
+        or key.endswith("_version")
+        or "sha256" in key
+    )
+
+
 def _redact_string(text: str) -> dict[str, Any]:
     return {
         "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
@@ -653,22 +699,39 @@ def _redact_string(text: str) -> dict[str, Any]:
     }
 
 
-def _redact_trace_obj(obj: Any) -> Any:
-    """Recursively replace verbatim note/model text fields with SHA-256 + length digests."""
+def _redact_trace_obj(obj: Any, *, _parent_key: str | None = None) -> Any:
+    """Deny-by-default allowlist redaction for JSONL traces.
+
+    Every string outside the explicit structural/metadata allowlist is replaced
+    with ``{"sha256": ..., "len": ...}`` so verbatim quotes, extraction notes,
+    rationales, repair feedback, and violation messages never leak PHI.
+    """
     if isinstance(obj, dict):
         redacted: dict[str, Any] = {}
         for k, v in obj.items():
-            if k in {"raw_quote", "raw_text", "raw_response_text"} and isinstance(v, str):
-                redacted[k] = _redact_string(v)
-            elif k == "raw_quotes" and isinstance(v, list):
-                redacted[k] = [
-                    _redact_string(item) if isinstance(item, str) else item for item in v
-                ]
+            if isinstance(v, str):
+                if _parent_key in _REDACT_ALLOWLIST_STRING_MAP_KEYS or _is_allowlisted_scalar_key(
+                    k
+                ):
+                    redacted[k] = v
+                else:
+                    redacted[k] = _redact_string(v)
+            elif isinstance(v, list):
+                if k in _REDACT_ALLOWLIST_STRING_LIST_KEYS:
+                    redacted[k] = list(v)
+                else:
+                    redacted[k] = [_redact_trace_obj(item, _parent_key=k) for item in v]
+            elif isinstance(v, dict):
+                redacted[k] = _redact_trace_obj(v, _parent_key=k)
             else:
-                redacted[k] = _redact_trace_obj(v)
+                redacted[k] = v
         return redacted
     if isinstance(obj, list):
-        return [_redact_trace_obj(item) for item in obj]
+        return [_redact_trace_obj(item, _parent_key=_parent_key) for item in obj]
+    if isinstance(obj, str):
+        if _parent_key in _REDACT_ALLOWLIST_STRING_LIST_KEYS:
+            return obj
+        return _redact_string(obj)
     return obj
 
 

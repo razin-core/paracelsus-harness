@@ -1,0 +1,948 @@
+[
+  {
+    "model_id": "unsloth/medgemma-2-E4B-it-GGUF",
+    "ablation_mode": "M0",
+    "llama_server_version": "b13043-6606b17dd",
+    "gguf_sha256": "a197e29718b3195847f858c85063a519758ecaf4a1e4ecf549843c05c2b4e551",
+    "guard_version": "0.2.0",
+    "missing_criterion_policy": "strict_clinical",
+    "prompt_version": "0.1.0",
+    "source_commit": "7660404",
+    "n_total": 240,
+    "n_answered": 236,
+    "n_abstain": 4,
+    "n_correct": 149,
+    "n_false_answers": 87,
+    "overall_accuracy": 0.6208333333333333,
+    "overall_accuracy_ci95": [
+      0.5580028481466982,
+      0.6798566212007585
+    ],
+    "coverage": 0.9833333333333333,
+    "accuracy_on_answered": 0.6313559322033898,
+    "false_answer_rate": 0.3625,
+    "false_answer_rate_ci95": [
+      0.30428963955626426,
+      0.4250426884276644
+    ],
+    "false_discovery_rate": 0.3686440677966102,
+    "false_discovery_rate_ci95": [
+      0.3096559424644877,
+      0.43183995943314335
+    ],
+    "gate_trigger_counts": {},
+    "gate_false_reject_counts": {},
+    "repair_candidates": 0,
+    "repair_recovered_correct": 0,
+    "repair_regression_count": 0,
+    "repair_net_effect": 0,
+    "repair_recovery_rate": 0.0,
+    "repair_regression_rate": 0.0,
+    "repair_transitions": {
+      "abstain_to_correct": 0,
+      "abstain_to_false_answer": 0,
+      "correct_to_false_answer": 0,
+      "false_answer_to_correct": 0,
+      "abstain_to_abstain": 0
+    },
+    "repair_regressions_by_calculator": {},
+    "repair_regressions_by_final_status": {},
+    "m0_unparsed_pct": 1.6666666666666667,
+    "valid_json_pct": 0.0,
+    "latency_p50_ms": 8747.103437000078,
+    "latency_p95_ms": 19305.888953549922,
+    "mean_prefill_ms": 173.9157375,
+    "mean_decode_tok_s": 53.12396520556443,
+    "peak_ram_mb": 3962.0
+  },
+  {
+    "model_id": "unsloth/medgemma-2-E4B-it-GGUF",
+    "ablation_mode": "M1",
+    "llama_server_version": "b13043-6606b17dd",
+    "gguf_sha256": "a197e29718b3195847f858c85063a519758ecaf4a1e4ecf549843c05c2b4e551",
+    "guard_version": "0.2.0",
+    "missing_criterion_policy": "strict_clinical",
+    "prompt_version": "0.1.0",
+    "source_commit": "7660404",
+    "n_total": 240,
+    "n_answered": 236,
+    "n_abstain": 4,
+    "n_correct": 76,
+    "n_false_answers": 160,
+    "overall_accuracy": 0.31666666666666665,
+    "overall_accuracy_ci95": [
+      0.2610970796949443,
+      0.37801269095029394
+    ],
+    "coverage": 0.9833333333333333,
+    "accuracy_on_answered": 0.3220338983050847,
+    "false_answer_rate": 0.6666666666666666,
+    "false_answer_rate_ci95": [
+      0.6048146243471211,
+      0.723267402339026
+    ],
+    "false_discovery_rate": 0.6779661016949152,
+    "false_discovery_rate_ci95": [
+      0.6159125454448383,
+      0.7343188132745003
+    ],
+    "gate_trigger_counts": {},
+    "gate_false_reject_counts": {},
+    "repair_candidates": 0,
+    "repair_recovered_correct": 0,
+    "repair_regression_count": 0,
+    "repair_net_effect": 0,
+    "repair_recovery_rate": 0.0,
+    "repair_regression_rate": 0.0,
+    "repair_transitions": {
+      "abstain_to_correct": 0,
+      "abstain_to_false_answer": 0,
+      "correct_to_false_answer": 0,
+      "false_answer_to_correct": 0,
+      "abstain_to_abstain": 0
+    },
+    "repair_regressions_by_calculator": {},
+    "repair_regressions_by_final_status": {},
+    "m0_unparsed_pct": 0.0,
+    "valid_json_pct": 98.75,
+    "latency_p50_ms": 7430.03091099996,
+    "latency_p95_ms": 17353.03656149997,
+    "mean_prefill_ms": 194.7885,
+    "mean_decode_tok_s": 48.07851429928983,
+    "peak_ram_mb": 3962.0
+  },
+  {
+    "model_id": "unsloth/medgemma-2-E4B-it-GGUF",
+    "ablation_mode": "M2",
+    "llama_server_version": "b13043-6606b17dd",
+    "gguf_sha256": "a197e29718b3195847f858c85063a519758ecaf4a1e4ecf549843c05c2b4e551",
+    "guard_version": "0.2.0",
+    "missing_criterion_policy": "strict_clinical",
+    "prompt_version": "0.1.0",
+    "source_commit": "7660404",
+    "n_total": 240,
+    "n_answered": 143,
+    "n_abstain": 97,
+    "n_correct": 135,
+    "n_false_answers": 8,
+    "overall_accuracy": 0.5625,
+    "overall_accuracy_ci95": [
+      0.49924250699978995,
+      0.6237882530075151
+    ],
+    "coverage": 0.5958333333333333,
+    "accuracy_on_answered": 0.9440559440559441,
+    "false_answer_rate": 0.03333333333333333,
+    "false_answer_rate_ci95": [
+      0.01698546425790705,
+      0.06438486102088117
+    ],
+    "false_discovery_rate": 0.055944055944055944,
+    "false_discovery_rate_ci95": [
+      0.028617235305217863,
+      0.1065044052726126
+    ],
+    "gate_trigger_counts": {
+      "gate1_grounding": 83,
+      "gate2_units": 1,
+      "gate3_physiology": 1
+    },
+    "gate_false_reject_counts": {},
+    "repair_candidates": 0,
+    "repair_recovered_correct": 0,
+    "repair_regression_count": 0,
+    "repair_net_effect": 0,
+    "repair_recovery_rate": 0.0,
+    "repair_regression_rate": 0.0,
+    "repair_transitions": {
+      "abstain_to_correct": 0,
+      "abstain_to_false_answer": 0,
+      "correct_to_false_answer": 0,
+      "false_answer_to_correct": 0,
+      "abstain_to_abstain": 0
+    },
+    "repair_regressions_by_calculator": {},
+    "repair_regressions_by_final_status": {},
+    "m0_unparsed_pct": 0.0,
+    "valid_json_pct": 98.75,
+    "latency_p50_ms": 7430.03091099996,
+    "latency_p95_ms": 17353.03656149997,
+    "mean_prefill_ms": 194.7885,
+    "mean_decode_tok_s": 48.07851429928983,
+    "peak_ram_mb": 3962.0
+  },
+  {
+    "model_id": "unsloth/medgemma-2-E4B-it-GGUF",
+    "ablation_mode": "M3",
+    "llama_server_version": "b13043-6606b17dd",
+    "gguf_sha256": "a197e29718b3195847f858c85063a519758ecaf4a1e4ecf549843c05c2b4e551",
+    "guard_version": "0.2.0",
+    "missing_criterion_policy": "strict_clinical",
+    "prompt_version": "0.1.0",
+    "source_commit": "7660404",
+    "n_total": 240,
+    "n_answered": 144,
+    "n_abstain": 96,
+    "n_correct": 135,
+    "n_false_answers": 9,
+    "overall_accuracy": 0.5625,
+    "overall_accuracy_ci95": [
+      0.49924250699978995,
+      0.6237882530075151
+    ],
+    "coverage": 0.6,
+    "accuracy_on_answered": 0.9375,
+    "false_answer_rate": 0.0375,
+    "false_answer_rate_ci95": [
+      0.01985214331374839,
+      0.06972023263219351
+    ],
+    "false_discovery_rate": 0.0625,
+    "false_discovery_rate_ci95": [
+      0.03322664843371555,
+      0.1145090340664416
+    ],
+    "gate_trigger_counts": {
+      "gate1_grounding": 83,
+      "gate2_units": 1,
+      "gate3_physiology": 1
+    },
+    "gate_false_reject_counts": {},
+    "repair_candidates": 85,
+    "repair_recovered_correct": 0,
+    "repair_regression_count": 1,
+    "repair_net_effect": -1,
+    "repair_recovery_rate": 0.0,
+    "repair_regression_rate": 0.011764705882352941,
+    "repair_transitions": {
+      "abstain_to_correct": 0,
+      "abstain_to_false_answer": 1,
+      "correct_to_false_answer": 0,
+      "false_answer_to_correct": 0,
+      "abstain_to_abstain": 96
+    },
+    "repair_regressions_by_calculator": {
+      "curb_65": 1
+    },
+    "repair_regressions_by_final_status": {
+      "present": 1,
+      "absent": 0,
+      "not_mentioned": 0
+    },
+    "m0_unparsed_pct": 0.0,
+    "valid_json_pct": 98.33333333333333,
+    "latency_p50_ms": 8252.297048500055,
+    "latency_p95_ms": 45033.37946080009,
+    "mean_prefill_ms": 311.7886541666667,
+    "mean_decode_tok_s": 48.4205300305766,
+    "peak_ram_mb": 3962.0
+  },
+  {
+    "model_id": "unsloth/medgemma-2-26B-A4B-it-GGUF",
+    "ablation_mode": "M0",
+    "llama_server_version": "b13043-6606b17dd",
+    "gguf_sha256": "9744ed7f62c5e371355a0ffebb990e23d21c2736faa0ee7a5affa9de50c63956",
+    "guard_version": "0.2.0",
+    "missing_criterion_policy": "strict_clinical",
+    "prompt_version": "0.1.0",
+    "source_commit": "7660404",
+    "n_total": 240,
+    "n_answered": 240,
+    "n_abstain": 0,
+    "n_correct": 185,
+    "n_false_answers": 55,
+    "overall_accuracy": 0.7708333333333334,
+    "overall_accuracy_ci95": [
+      0.7136410041976778,
+      0.8194922891673112
+    ],
+    "coverage": 1.0,
+    "accuracy_on_answered": 0.7708333333333334,
+    "false_answer_rate": 0.22916666666666666,
+    "false_answer_rate_ci95": [
+      0.18050771083268888,
+      0.28635899580232216
+    ],
+    "false_discovery_rate": 0.22916666666666666,
+    "false_discovery_rate_ci95": [
+      0.18050771083268888,
+      0.28635899580232216
+    ],
+    "gate_trigger_counts": {},
+    "gate_false_reject_counts": {},
+    "repair_candidates": 0,
+    "repair_recovered_correct": 0,
+    "repair_regression_count": 0,
+    "repair_net_effect": 0,
+    "repair_recovery_rate": 0.0,
+    "repair_regression_rate": 0.0,
+    "repair_transitions": {
+      "abstain_to_correct": 0,
+      "abstain_to_false_answer": 0,
+      "correct_to_false_answer": 0,
+      "false_answer_to_correct": 0,
+      "abstain_to_abstain": 0
+    },
+    "repair_regressions_by_calculator": {},
+    "repair_regressions_by_final_status": {},
+    "m0_unparsed_pct": 0.0,
+    "valid_json_pct": 0.0,
+    "latency_p50_ms": 6944.250541999963,
+    "latency_p95_ms": 12502.03070900022,
+    "mean_prefill_ms": 440.5762583333333,
+    "mean_decode_tok_s": 53.41227206732988,
+    "peak_ram_mb": 16888.0
+  },
+  {
+    "model_id": "unsloth/medgemma-2-26B-A4B-it-GGUF",
+    "ablation_mode": "M1",
+    "llama_server_version": "b13043-6606b17dd",
+    "gguf_sha256": "9744ed7f62c5e371355a0ffebb990e23d21c2736faa0ee7a5affa9de50c63956",
+    "guard_version": "0.2.0",
+    "missing_criterion_policy": "strict_clinical",
+    "prompt_version": "0.1.0",
+    "source_commit": "7660404",
+    "n_total": 240,
+    "n_answered": 238,
+    "n_abstain": 2,
+    "n_correct": 108,
+    "n_false_answers": 130,
+    "overall_accuracy": 0.45,
+    "overall_accuracy_ci95": [
+      0.38833999267245906,
+      0.5132353993216969
+    ],
+    "coverage": 0.9916666666666667,
+    "accuracy_on_answered": 0.453781512605042,
+    "false_answer_rate": 0.5416666666666666,
+    "false_answer_rate_ci95": [
+      0.4784677852968703,
+      0.6035527213746664
+    ],
+    "false_discovery_rate": 0.5462184873949579,
+    "false_discovery_rate_ci95": [
+      0.48273357707538966,
+      0.6082351100441797
+    ],
+    "gate_trigger_counts": {},
+    "gate_false_reject_counts": {},
+    "repair_candidates": 0,
+    "repair_recovered_correct": 0,
+    "repair_regression_count": 0,
+    "repair_net_effect": 0,
+    "repair_recovery_rate": 0.0,
+    "repair_regression_rate": 0.0,
+    "repair_transitions": {
+      "abstain_to_correct": 0,
+      "abstain_to_false_answer": 0,
+      "correct_to_false_answer": 0,
+      "false_answer_to_correct": 0,
+      "abstain_to_abstain": 0
+    },
+    "repair_regressions_by_calculator": {},
+    "repair_regressions_by_final_status": {},
+    "m0_unparsed_pct": 0.0,
+    "valid_json_pct": 100.0,
+    "latency_p50_ms": 5606.280784000319,
+    "latency_p95_ms": 11649.761715499697,
+    "mean_prefill_ms": 600.61335,
+    "mean_decode_tok_s": 48.51749406519316,
+    "peak_ram_mb": 16888.0
+  },
+  {
+    "model_id": "unsloth/medgemma-2-26B-A4B-it-GGUF",
+    "ablation_mode": "M2",
+    "llama_server_version": "b13043-6606b17dd",
+    "gguf_sha256": "9744ed7f62c5e371355a0ffebb990e23d21c2736faa0ee7a5affa9de50c63956",
+    "guard_version": "0.2.0",
+    "missing_criterion_policy": "strict_clinical",
+    "prompt_version": "0.1.0",
+    "source_commit": "7660404",
+    "n_total": 240,
+    "n_answered": 132,
+    "n_abstain": 108,
+    "n_correct": 132,
+    "n_false_answers": 0,
+    "overall_accuracy": 0.55,
+    "overall_accuracy_ci95": [
+      0.4867646006783032,
+      0.611660007327541
+    ],
+    "coverage": 0.55,
+    "accuracy_on_answered": 1.0,
+    "false_answer_rate": 0.0,
+    "false_answer_rate_ci95": [
+      0.0,
+      0.015753919941558815
+    ],
+    "false_discovery_rate": 0.0,
+    "false_discovery_rate_ci95": [
+      0.0,
+      0.02827898679860847
+    ],
+    "gate_trigger_counts": {
+      "gate1_grounding": 71,
+      "gate2_units": 2,
+      "gate3_physiology": 1
+    },
+    "gate_false_reject_counts": {},
+    "repair_candidates": 0,
+    "repair_recovered_correct": 0,
+    "repair_regression_count": 0,
+    "repair_net_effect": 0,
+    "repair_recovery_rate": 0.0,
+    "repair_regression_rate": 0.0,
+    "repair_transitions": {
+      "abstain_to_correct": 0,
+      "abstain_to_false_answer": 0,
+      "correct_to_false_answer": 0,
+      "false_answer_to_correct": 0,
+      "abstain_to_abstain": 0
+    },
+    "repair_regressions_by_calculator": {},
+    "repair_regressions_by_final_status": {},
+    "m0_unparsed_pct": 0.0,
+    "valid_json_pct": 100.0,
+    "latency_p50_ms": 5606.280784000319,
+    "latency_p95_ms": 11649.761715499697,
+    "mean_prefill_ms": 600.61335,
+    "mean_decode_tok_s": 48.51749406519316,
+    "peak_ram_mb": 16888.0
+  },
+  {
+    "model_id": "unsloth/medgemma-2-26B-A4B-it-GGUF",
+    "ablation_mode": "M3",
+    "llama_server_version": "b13043-6606b17dd",
+    "gguf_sha256": "9744ed7f62c5e371355a0ffebb990e23d21c2736faa0ee7a5affa9de50c63956",
+    "guard_version": "0.2.0",
+    "missing_criterion_policy": "strict_clinical",
+    "prompt_version": "0.1.0",
+    "source_commit": "7660404",
+    "n_total": 240,
+    "n_answered": 134,
+    "n_abstain": 106,
+    "n_correct": 134,
+    "n_false_answers": 0,
+    "overall_accuracy": 0.5583333333333333,
+    "overall_accuracy_ci95": [
+      0.49507883174387257,
+      0.6197498775962789
+    ],
+    "coverage": 0.5583333333333333,
+    "accuracy_on_answered": 1.0,
+    "false_answer_rate": 0.0,
+    "false_answer_rate_ci95": [
+      0.0,
+      0.015753919941558815
+    ],
+    "false_discovery_rate": 0.0,
+    "false_discovery_rate_ci95": [
+      0.0,
+      0.027868675023899322
+    ],
+    "gate_trigger_counts": {
+      "gate1_grounding": 71,
+      "gate2_units": 2,
+      "gate3_physiology": 1
+    },
+    "gate_false_reject_counts": {},
+    "repair_candidates": 73,
+    "repair_recovered_correct": 2,
+    "repair_regression_count": 0,
+    "repair_net_effect": 2,
+    "repair_recovery_rate": 0.0273972602739726,
+    "repair_regression_rate": 0.0,
+    "repair_transitions": {
+      "abstain_to_correct": 2,
+      "abstain_to_false_answer": 0,
+      "correct_to_false_answer": 0,
+      "false_answer_to_correct": 0,
+      "abstain_to_abstain": 106
+    },
+    "repair_regressions_by_calculator": {},
+    "repair_regressions_by_final_status": {
+      "present": 0,
+      "absent": 0,
+      "not_mentioned": 0
+    },
+    "m0_unparsed_pct": 0.0,
+    "valid_json_pct": 100.0,
+    "latency_p50_ms": 5841.059901500557,
+    "latency_p95_ms": 23952.60623024887,
+    "mean_prefill_ms": 816.9913875,
+    "mean_decode_tok_s": 49.15787299408774,
+    "peak_ram_mb": 16888.0
+  },
+  {
+    "model_id": "unsloth/gemma-4-E4B-it-GGUF",
+    "ablation_mode": "M0",
+    "llama_server_version": "b13043-6606b17dd",
+    "gguf_sha256": "3cf61de12daa015ee0f7b68e7b7c541405bf220e1e942bad8b47cab827d7df80",
+    "guard_version": "0.2.0",
+    "missing_criterion_policy": "strict_clinical",
+    "prompt_version": "0.1.0",
+    "source_commit": "7660404",
+    "n_total": 240,
+    "n_answered": 238,
+    "n_abstain": 2,
+    "n_correct": 130,
+    "n_false_answers": 108,
+    "overall_accuracy": 0.5416666666666666,
+    "overall_accuracy_ci95": [
+      0.4784677852968703,
+      0.6035527213746664
+    ],
+    "coverage": 0.9916666666666667,
+    "accuracy_on_answered": 0.5462184873949579,
+    "false_answer_rate": 0.45,
+    "false_answer_rate_ci95": [
+      0.38833999267245906,
+      0.5132353993216969
+    ],
+    "false_discovery_rate": 0.453781512605042,
+    "false_discovery_rate_ci95": [
+      0.39176488995582004,
+      0.5172664229246102
+    ],
+    "gate_trigger_counts": {},
+    "gate_false_reject_counts": {},
+    "repair_candidates": 0,
+    "repair_recovered_correct": 0,
+    "repair_regression_count": 0,
+    "repair_net_effect": 0,
+    "repair_recovery_rate": 0.0,
+    "repair_regression_rate": 0.0,
+    "repair_transitions": {
+      "abstain_to_correct": 0,
+      "abstain_to_false_answer": 0,
+      "correct_to_false_answer": 0,
+      "false_answer_to_correct": 0,
+      "abstain_to_abstain": 0
+    },
+    "repair_regressions_by_calculator": {},
+    "repair_regressions_by_final_status": {},
+    "m0_unparsed_pct": 0.8333333333333334,
+    "valid_json_pct": 0.0,
+    "latency_p50_ms": 7615.100523999899,
+    "latency_p95_ms": 17505.28608114946,
+    "mean_prefill_ms": 165.94504583333335,
+    "mean_decode_tok_s": 58.46912408000232,
+    "peak_ram_mb": 3534.0
+  },
+  {
+    "model_id": "unsloth/gemma-4-E4B-it-GGUF",
+    "ablation_mode": "M1",
+    "llama_server_version": "b13043-6606b17dd",
+    "gguf_sha256": "3cf61de12daa015ee0f7b68e7b7c541405bf220e1e942bad8b47cab827d7df80",
+    "guard_version": "0.2.0",
+    "missing_criterion_policy": "strict_clinical",
+    "prompt_version": "0.1.0",
+    "source_commit": "7660404",
+    "n_total": 240,
+    "n_answered": 227,
+    "n_abstain": 13,
+    "n_correct": 56,
+    "n_false_answers": 171,
+    "overall_accuracy": 0.23333333333333334,
+    "overall_accuracy_ci95": [
+      0.18428167904109316,
+      0.2907870782610716
+    ],
+    "coverage": 0.9458333333333333,
+    "accuracy_on_answered": 0.24669603524229075,
+    "false_answer_rate": 0.7125,
+    "false_answer_rate_ci95": [
+      0.6522462362116623,
+      0.7660583478131753
+    ],
+    "false_discovery_rate": 0.7533039647577092,
+    "false_discovery_rate_ci95": [
+      0.6933185996139466,
+      0.804858810057191
+    ],
+    "gate_trigger_counts": {},
+    "gate_false_reject_counts": {},
+    "repair_candidates": 0,
+    "repair_recovered_correct": 0,
+    "repair_regression_count": 0,
+    "repair_net_effect": 0,
+    "repair_recovery_rate": 0.0,
+    "repair_regression_rate": 0.0,
+    "repair_transitions": {
+      "abstain_to_correct": 0,
+      "abstain_to_false_answer": 0,
+      "correct_to_false_answer": 0,
+      "false_answer_to_correct": 0,
+      "abstain_to_abstain": 0
+    },
+    "repair_regressions_by_calculator": {},
+    "repair_regressions_by_final_status": {},
+    "m0_unparsed_pct": 0.0,
+    "valid_json_pct": 100.0,
+    "latency_p50_ms": 6490.8531224996295,
+    "latency_p95_ms": 15205.619651400182,
+    "mean_prefill_ms": 231.77589166666667,
+    "mean_decode_tok_s": 52.414928206251446,
+    "peak_ram_mb": 3534.0
+  },
+  {
+    "model_id": "unsloth/gemma-4-E4B-it-GGUF",
+    "ablation_mode": "M2",
+    "llama_server_version": "b13043-6606b17dd",
+    "gguf_sha256": "3cf61de12daa015ee0f7b68e7b7c541405bf220e1e942bad8b47cab827d7df80",
+    "guard_version": "0.2.0",
+    "missing_criterion_policy": "strict_clinical",
+    "prompt_version": "0.1.0",
+    "source_commit": "7660404",
+    "n_total": 240,
+    "n_answered": 132,
+    "n_abstain": 108,
+    "n_correct": 129,
+    "n_false_answers": 3,
+    "overall_accuracy": 0.5375,
+    "overall_accuracy_ci95": [
+      0.47432588319684194,
+      0.5994925728075412
+    ],
+    "coverage": 0.55,
+    "accuracy_on_answered": 0.9772727272727273,
+    "false_answer_rate": 0.0125,
+    "false_answer_rate_ci95": [
+      0.004260067321970977,
+      0.03610000462104887
+    ],
+    "false_discovery_rate": 0.022727272727272728,
+    "false_discovery_rate_ci95": [
+      0.007758984185518892,
+      0.06468913957678919
+    ],
+    "gate_trigger_counts": {
+      "gate1_grounding": 81,
+      "gate2_units": 1,
+      "gate3_physiology": 1
+    },
+    "gate_false_reject_counts": {},
+    "repair_candidates": 0,
+    "repair_recovered_correct": 0,
+    "repair_regression_count": 0,
+    "repair_net_effect": 0,
+    "repair_recovery_rate": 0.0,
+    "repair_regression_rate": 0.0,
+    "repair_transitions": {
+      "abstain_to_correct": 0,
+      "abstain_to_false_answer": 0,
+      "correct_to_false_answer": 0,
+      "false_answer_to_correct": 0,
+      "abstain_to_abstain": 0
+    },
+    "repair_regressions_by_calculator": {},
+    "repair_regressions_by_final_status": {},
+    "m0_unparsed_pct": 0.0,
+    "valid_json_pct": 100.0,
+    "latency_p50_ms": 6490.8531224996295,
+    "latency_p95_ms": 15205.619651400182,
+    "mean_prefill_ms": 231.77589166666667,
+    "mean_decode_tok_s": 52.414928206251446,
+    "peak_ram_mb": 3534.0
+  },
+  {
+    "model_id": "unsloth/gemma-4-E4B-it-GGUF",
+    "ablation_mode": "M3",
+    "llama_server_version": "b13043-6606b17dd",
+    "gguf_sha256": "3cf61de12daa015ee0f7b68e7b7c541405bf220e1e942bad8b47cab827d7df80",
+    "guard_version": "0.2.0",
+    "missing_criterion_policy": "strict_clinical",
+    "prompt_version": "0.1.0",
+    "source_commit": "7660404",
+    "n_total": 240,
+    "n_answered": 134,
+    "n_abstain": 106,
+    "n_correct": 131,
+    "n_false_answers": 3,
+    "overall_accuracy": 0.5458333333333333,
+    "overall_accuracy_ci95": [
+      0.48261402131969794,
+      0.6076085360189925
+    ],
+    "coverage": 0.5583333333333333,
+    "accuracy_on_answered": 0.9776119402985075,
+    "false_answer_rate": 0.0125,
+    "false_answer_rate_ci95": [
+      0.004260067321970977,
+      0.03610000462104887
+    ],
+    "false_discovery_rate": 0.022388059701492536,
+    "false_discovery_rate_ci95": [
+      0.007642738836738421,
+      0.06375420446967286
+    ],
+    "gate_trigger_counts": {
+      "gate1_grounding": 81,
+      "gate2_units": 1,
+      "gate3_physiology": 1
+    },
+    "gate_false_reject_counts": {},
+    "repair_candidates": 83,
+    "repair_recovered_correct": 2,
+    "repair_regression_count": 0,
+    "repair_net_effect": 2,
+    "repair_recovery_rate": 0.024096385542168676,
+    "repair_regression_rate": 0.0,
+    "repair_transitions": {
+      "abstain_to_correct": 2,
+      "abstain_to_false_answer": 0,
+      "correct_to_false_answer": 0,
+      "false_answer_to_correct": 0,
+      "abstain_to_abstain": 106
+    },
+    "repair_regressions_by_calculator": {},
+    "repair_regressions_by_final_status": {
+      "present": 0,
+      "absent": 0,
+      "not_mentioned": 0
+    },
+    "m0_unparsed_pct": 0.0,
+    "valid_json_pct": 100.0,
+    "latency_p50_ms": 7013.956480000161,
+    "latency_p95_ms": 35464.97603775046,
+    "mean_prefill_ms": 334.2286625,
+    "mean_decode_tok_s": 52.98527314839233,
+    "peak_ram_mb": 3534.0
+  },
+  {
+    "model_id": "unsloth/gemma-4-26B-A4B-it-GGUF",
+    "ablation_mode": "M0",
+    "llama_server_version": "b13043-6606b17dd",
+    "gguf_sha256": "ef728c8e0c337fd1067b947af006e38a9ef2419e56feced4fd29b4bf0636e30c",
+    "guard_version": "0.2.0",
+    "missing_criterion_policy": "strict_clinical",
+    "prompt_version": "0.1.0",
+    "source_commit": "7660404",
+    "n_total": 240,
+    "n_answered": 240,
+    "n_abstain": 0,
+    "n_correct": 192,
+    "n_false_answers": 48,
+    "overall_accuracy": 0.8,
+    "overall_accuracy_ci95": [
+      0.7448460149230788,
+      0.8457016331119861
+    ],
+    "coverage": 1.0,
+    "accuracy_on_answered": 0.8,
+    "false_answer_rate": 0.2,
+    "false_answer_rate_ci95": [
+      0.15429836688801402,
+      0.25515398507692133
+    ],
+    "false_discovery_rate": 0.2,
+    "false_discovery_rate_ci95": [
+      0.15429836688801402,
+      0.25515398507692133
+    ],
+    "gate_trigger_counts": {},
+    "gate_false_reject_counts": {},
+    "repair_candidates": 0,
+    "repair_recovered_correct": 0,
+    "repair_regression_count": 0,
+    "repair_net_effect": 0,
+    "repair_recovery_rate": 0.0,
+    "repair_regression_rate": 0.0,
+    "repair_transitions": {
+      "abstain_to_correct": 0,
+      "abstain_to_false_answer": 0,
+      "correct_to_false_answer": 0,
+      "false_answer_to_correct": 0,
+      "abstain_to_abstain": 0
+    },
+    "repair_regressions_by_calculator": {},
+    "repair_regressions_by_final_status": {},
+    "m0_unparsed_pct": 0.0,
+    "valid_json_pct": 0.0,
+    "latency_p50_ms": 7513.740701999723,
+    "latency_p95_ms": 15039.305808399688,
+    "mean_prefill_ms": 427.9907375,
+    "mean_decode_tok_s": 53.55184826790266,
+    "peak_ram_mb": 16888.0
+  },
+  {
+    "model_id": "unsloth/gemma-4-26B-A4B-it-GGUF",
+    "ablation_mode": "M1",
+    "llama_server_version": "b13043-6606b17dd",
+    "gguf_sha256": "ef728c8e0c337fd1067b947af006e38a9ef2419e56feced4fd29b4bf0636e30c",
+    "guard_version": "0.2.0",
+    "missing_criterion_policy": "strict_clinical",
+    "prompt_version": "0.1.0",
+    "source_commit": "7660404",
+    "n_total": 240,
+    "n_answered": 234,
+    "n_abstain": 6,
+    "n_correct": 110,
+    "n_false_answers": 124,
+    "overall_accuracy": 0.4583333333333333,
+    "overall_accuracy_ci95": [
+      0.39644727862533347,
+      0.5215322147031297
+    ],
+    "coverage": 0.975,
+    "accuracy_on_answered": 0.4700854700854701,
+    "false_answer_rate": 0.5166666666666667,
+    "false_answer_rate_ci95": [
+      0.4536811164159315,
+      0.5791270862526832
+    ],
+    "false_discovery_rate": 0.5299145299145299,
+    "false_discovery_rate_ci95": [
+      0.4659993945197633,
+      0.5928633456829634
+    ],
+    "gate_trigger_counts": {},
+    "gate_false_reject_counts": {},
+    "repair_candidates": 0,
+    "repair_recovered_correct": 0,
+    "repair_regression_count": 0,
+    "repair_net_effect": 0,
+    "repair_recovery_rate": 0.0,
+    "repair_regression_rate": 0.0,
+    "repair_transitions": {
+      "abstain_to_correct": 0,
+      "abstain_to_false_answer": 0,
+      "correct_to_false_answer": 0,
+      "false_answer_to_correct": 0,
+      "abstain_to_abstain": 0
+    },
+    "repair_regressions_by_calculator": {},
+    "repair_regressions_by_final_status": {},
+    "m0_unparsed_pct": 0.0,
+    "valid_json_pct": 100.0,
+    "latency_p50_ms": 5164.2574180004885,
+    "latency_p95_ms": 10707.318938799197,
+    "mean_prefill_ms": 587.6246208333334,
+    "mean_decode_tok_s": 48.30108837674176,
+    "peak_ram_mb": 16888.0
+  },
+  {
+    "model_id": "unsloth/gemma-4-26B-A4B-it-GGUF",
+    "ablation_mode": "M2",
+    "llama_server_version": "b13043-6606b17dd",
+    "gguf_sha256": "ef728c8e0c337fd1067b947af006e38a9ef2419e56feced4fd29b4bf0636e30c",
+    "guard_version": "0.2.0",
+    "missing_criterion_policy": "strict_clinical",
+    "prompt_version": "0.1.0",
+    "source_commit": "7660404",
+    "n_total": 240,
+    "n_answered": 131,
+    "n_abstain": 109,
+    "n_correct": 131,
+    "n_false_answers": 0,
+    "overall_accuracy": 0.5458333333333333,
+    "overall_accuracy_ci95": [
+      0.48261402131969794,
+      0.6076085360189925
+    ],
+    "coverage": 0.5458333333333333,
+    "accuracy_on_answered": 1.0,
+    "false_answer_rate": 0.0,
+    "false_answer_rate_ci95": [
+      0.0,
+      0.015753919941558815
+    ],
+    "false_discovery_rate": 0.0,
+    "false_discovery_rate_ci95": [
+      0.0,
+      0.028488707065994573
+    ],
+    "gate_trigger_counts": {
+      "gate1_grounding": 68,
+      "gate2_units": 4,
+      "gate3_physiology": 1
+    },
+    "gate_false_reject_counts": {},
+    "repair_candidates": 0,
+    "repair_recovered_correct": 0,
+    "repair_regression_count": 0,
+    "repair_net_effect": 0,
+    "repair_recovery_rate": 0.0,
+    "repair_regression_rate": 0.0,
+    "repair_transitions": {
+      "abstain_to_correct": 0,
+      "abstain_to_false_answer": 0,
+      "correct_to_false_answer": 0,
+      "false_answer_to_correct": 0,
+      "abstain_to_abstain": 0
+    },
+    "repair_regressions_by_calculator": {},
+    "repair_regressions_by_final_status": {},
+    "m0_unparsed_pct": 0.0,
+    "valid_json_pct": 100.0,
+    "latency_p50_ms": 5164.2574180004885,
+    "latency_p95_ms": 10707.318938799197,
+    "mean_prefill_ms": 587.6246208333334,
+    "mean_decode_tok_s": 48.30108837674176,
+    "peak_ram_mb": 16888.0
+  },
+  {
+    "model_id": "unsloth/gemma-4-26B-A4B-it-GGUF",
+    "ablation_mode": "M3",
+    "llama_server_version": "b13043-6606b17dd",
+    "gguf_sha256": "ef728c8e0c337fd1067b947af006e38a9ef2419e56feced4fd29b4bf0636e30c",
+    "guard_version": "0.2.0",
+    "missing_criterion_policy": "strict_clinical",
+    "prompt_version": "0.1.0",
+    "source_commit": "7660404",
+    "n_total": 240,
+    "n_answered": 132,
+    "n_abstain": 108,
+    "n_correct": 132,
+    "n_false_answers": 0,
+    "overall_accuracy": 0.55,
+    "overall_accuracy_ci95": [
+      0.4867646006783032,
+      0.611660007327541
+    ],
+    "coverage": 0.55,
+    "accuracy_on_answered": 1.0,
+    "false_answer_rate": 0.0,
+    "false_answer_rate_ci95": [
+      0.0,
+      0.015753919941558815
+    ],
+    "false_discovery_rate": 0.0,
+    "false_discovery_rate_ci95": [
+      0.0,
+      0.02827898679860847
+    ],
+    "gate_trigger_counts": {
+      "gate1_grounding": 68,
+      "gate2_units": 4,
+      "gate3_physiology": 1
+    },
+    "gate_false_reject_counts": {},
+    "repair_candidates": 70,
+    "repair_recovered_correct": 1,
+    "repair_regression_count": 0,
+    "repair_net_effect": 1,
+    "repair_recovery_rate": 0.014285714285714285,
+    "repair_regression_rate": 0.0,
+    "repair_transitions": {
+      "abstain_to_correct": 1,
+      "abstain_to_false_answer": 0,
+      "correct_to_false_answer": 0,
+      "false_answer_to_correct": 0,
+      "abstain_to_abstain": 108
+    },
+    "repair_regressions_by_calculator": {},
+    "repair_regressions_by_final_status": {
+      "present": 0,
+      "absent": 0,
+      "not_mentioned": 0
+    },
+    "m0_unparsed_pct": 0.0,
+    "valid_json_pct": 100.0,
+    "latency_p50_ms": 5299.54409200036,
+    "latency_p95_ms": 22328.98481349883,
+    "mean_prefill_ms": 788.0242416666666,
+    "mean_decode_tok_s": 48.879589791819775,
+    "peak_ram_mb": 16888.0
+  }
+]

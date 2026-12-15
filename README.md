@@ -9,23 +9,21 @@
 
 > **NON-DIAGNOSTIC / RESEARCH-ONLY (`HAI-DEF`):** This software is intended solely for research evaluation of clinical language models and deterministic verification of structured parameter extraction. It is **not** a medical device and must **not** be used for diagnosis, therapy selection, or clinical decision-making. All outputs may be interpreted **only by a qualified, trained clinician-operator** of the harness (human-in-the-loop).
 
-Deterministic clinical parameter extraction and verification harness for evaluating open-weight medical LLMs (`Gemma 4` vs `MedGemma 2`) on the Tier-1 slice of `nsk7153/MedCalc-Bench-Verified` (12 calculators, 240 prompt-blind holdout cases).
+**Core Principle:** *The model extracts the evidence. Deterministic code decides what unlocks.*
 
-## Architecture
+Deterministic clinical parameter extraction and verification harness for evaluating open-weight medical LLMs (`Gemma 4` vs `MedGemma 2`) on the Tier-1 slice of `nsk7153/MedCalc-Bench-Verified` (12 calculators, 240 cases) and a 36-case curated synthetic OOD & adversarial regression suite.
 
-1. **LLM Extraction Only:** The model extracts verbatim quotes (`raw_quote` / `raw_quotes`) and raw values/units via GBNF-constrained JSON Schema (`extraction_notes -> parameters -> [z_model_calculated_answer in eval mode]`). The model never performs final arithmetic or unit conversion.
+## Architecture (`v0.2.0`, `GUARD_VERSION = 0.2.0`)
+
+1. **LLM Extraction Only:** The model extracts verbatim quotes (`raw_quote` / `raw_quotes`) and raw values/units via GBNF / `LL_GUIDANCE` constrained JSON Schema (`extraction_notes -> parameters -> [z_model_calculated_answer in eval mode]`). The model never performs final arithmetic or unit conversion.
 2. **Three Deterministic Gates:**
-   - **Gate 1 (`grounding_guard`):** NFKC + whitespace-collapsed normalization with exact `norm_to_orig` character offsets back to the unnormalized `Patient Note`, numeric & unit-in-quote verification (`ft_in` compound height, `mg/dL_urea` token checks), temporal mode filtering, negation filter, per-field `allow_family_history`, and 4-state `CriterionStatus`.
+   - **Gate 1 (`grounding_guard`):** NFKC + whitespace-collapsed normalization with exact `norm_to_orig` character offsets back to the unnormalized `Patient Note`, numeric & unit-in-quote verification (`ft_in` compound height, `mg/dL_urea` token checks), nearest-preceding analyte-anchor conflict check (`analyte_anchor_mismatch`), symmetric `absent` negation verification (`absent_without_negation_evidence` + `normal_antonym_patterns`), contrastive `", but"` override, temporal mode filtering (`temporally_unresolved`), per-field `allow_family_history`, and 4-state `CriterionStatus`.
    - **Gate 2 (`unit_guard`):** Strict `(analyte_id, unit_from, unit_to)` conversion from `paracelsus_harness/specs/units.json`, `parse_compound_height_to_cm`, and `BUN` vs `Urea` protection.
    - **Gate 3 (`physiology_guard`):** Two-tier bounds (`hard_impossible_bounds` vs `critical_clinical_flags`), age-group profiles (`adult` / `pediatric` / `all_ages`), `sbp > dbp` invariant, and `population_warning` / `population_mismatch_strict` for `age < 18`.
-3. **Targeted Repair (`K=2`) & Fail-Closed `ABSTAIN`:** Default `missing_criterion_policy="strict_clinical"` in `engine.py` and `paracelsus run`; explicit `--missing-policy benchmark_zero_fill` required in `paracelsus eval`.
-
-## Hardware Profiles (`v0.1`)
-
-| Profile | Minimum Hardware | Canonical GGUF (`unsloth UD-Q4_K_XL`) | Runtime Flags |
-| :--- | :--- | :--- | :--- |
-| **`workstation` / Colab `L4`** | 24 GB VRAM GPU or 32+ GB Mac | `gemma-4-{E4B,26B-A4B}-it` & `medgemma-2-{E4B,26B-A4B}-it` | `llama-server -c 8192 -ctk q8_0 -ctv q8_0 --parallel 1 --reasoning-budget 0` |
-| **`laptop`** | 16 GB RAM (12 GB on headless Linux/VPS) | `unsloth/medgemma-2-E4B-it-GGUF` (`4.77 GiB / 5.13 GB`) | `llama-server` / Ollama, `-c 6144 -fa on -ctk q8_0 -ctv q8_0 --parallel 1 --reasoning-budget 0` |
+3. **Programmatic `Partial Freeze`, `PARTIAL` Contract & Fail-Closed `ABSTAIN`:**
+   - Verified Turn-0 fields (including valid `not_mentioned` criteria) are programmatically frozen across Targeted Repair turns (`K = 2`) without mutating the JSON Schema grammar.
+   - Default `missing_criterion_policy = "strict_clinical"` in `ParacelsusEngine` and `paracelsus run`: mandatory judgment omissions fail closed to `ABSTAIN`; unmentioned optional criteria return **`PARTIAL`** (surfacing `unmentioned_fields` for deterministic clinician completion via `resume_with_operator_inputs(...)` without re-invoking the LLM, or `ABSTAIN` when `--abstain-on-incomplete` is passed).
+   - `--redact-traces` enforces a **deny-by-default allowlist**, replacing all free-text fields (`raw_quote`, `raw_response_text`, `extraction_notes`, `rationale`, `repair_feedback_sent`, `GuardViolation.message`) with `{"sha256": ..., "len": ...}` digests.
 
 ## Quickstart
 
@@ -37,73 +35,89 @@ uv run paracelsus doctor
 
 ### Optional In-Process Backend (`LiteRT-LM`)
 
-For local in-process execution of `.litertlm` models (`MedGemma 2 E4B`, `Gemma 4 E4B`) without a separate HTTP server, install the optional `litert` extra (`litert-lm>=0.20.0`, core dependencies unchanged):
+For local in-process execution of `.litertlm` models (`MedGemma 2 E4B`, `Gemma 4 E4B`) without an HTTP server, install the optional `litert` extra (`litert-lm>=0.20.0`, core dependencies unchanged):
 
 ```bash
 uv sync --extra litert
-uv run paracelsus run --backend litert --litert-device gpu --model path/to/medgemma-2-e4b-it.litertlm -c bmi --note "Weight 80 kg, height 180 cm."
+uv run paracelsus run --backend litert --litert-device cpu --model path/to/medgemma-2-e4b-it.litertlm -c bmi --note "Weight 80 kg, height 180 cm."
 ```
 
-> **Note:** `26B-A4B MoE` models remain on `llama-server` (`--backend openai`, default). Check availability with `uv run paracelsus doctor` (`litert_lm_available`).
+> **Note:** `LiteRTAdapter` enables `NoRepeatNgramConfig(6, 16)` by default during constrained JSON decoding to prevent `LL_GUIDANCE` whitespace loops at `temperature = 0.0` (without `RepetitionPenaltyConfig`, which distorts repeated numeric literals). `26B-A4B MoE` models remain on `llama-server` (`--backend openai`, default).
 
-## Ablation Results (`M0..M3`, Prompt-Blind Holdout `N = 240`)
+## Evaluation Results (`v0.2.0`, `GUARD_VERSION = 0.2.0`)
 
-See [docs/EVALUATION_PROTOCOL.md](docs/EVALUATION_PROTOCOL.md) for the full evaluation protocol (`spec_parity` vs. `prompt-blind holdout`, `M2` safety-first vs. `M3` coverage-oriented profiles, and known limitations).
+See [docs/EVALUATION_PROTOCOL.md](docs/EVALUATION_PROTOCOL.md) for the full evaluation protocol, `dev-2` calibration disclosure for Block C (`GUARD_VERSION = 0.2.0`), and artifact manifests in [docs/ablation_v0.2/](docs/ablation_v0.2/). Frozen `v0.1` (`guard_version = 0.1.0`) artifacts remain archived in [docs/ablation_v0.1/](docs/ablation_v0.1/).
 
-Evaluated on the frozen prompt-blind Tier-1 holdout slice (`12` calculators × `20` cases = `240`) of `nsk7153/MedCalc-Bench-Verified` (`58fc3de5`) on a single **NVIDIA L4 (24 GB)** running `llama-server b13043` (`-c 8192 -fa on -ctk q8_0 -ctv q8_0 --parallel 1 --reasoning-budget 0`) across 4 pinned `unsloth/*-UD-Q4_K_XL` GGUF artifacts (see [docs/ablation_v0.1/ablation_manifest.json](docs/ablation_v0.1/ablation_manifest.json) for full `SHA-256` digests and VRAM telemetry).
+### 1. Clinical Safety Mode: `strict_clinical` (`N = 240`, NVIDIA L4, `llama-server b13043`)
 
-- **`M0`:** Raw zero-shot prompt (`Answer: <number>`, `max_tokens=1024`), no JSON Schema, no harness.
-- **`M1`:** Constrained JSON extraction (`z_model_calculated_answer` self-calculated by the model, `--reasoning-budget 0`).
-- **`M2`:** Deterministic 3-gate verification + Python calculators, Turn 0 only (`K = 0`, no repair).
-- **`M3`:** Full Paracelsus pipeline (`3` gates + Targeted Repair `K = 2` + fail-closed `ABSTAIN`).
+Under `strict_clinical` (the default for `paracelsus run`), cases with unmentioned optional criteria return **`PARTIAL`** (or `ABSTAIN` with `--abstain-on-incomplete`) rather than silently zero-filling; neither `PARTIAL` nor `ABSTAIN` counts as `ANSWERED` below. Full manifest & metrics: [docs/ablation_v0.2/strict_clinical/](docs/ablation_v0.2/strict_clinical/ablation_table.md).
 
-| Model (`unsloth UD-Q4_K_XL`) | Mode | N | Overall Acc (95% CI) | Coverage | Acc-on-Answered | FAR (95% CI) | Repair Net | p50 (ms) | Peak VRAM |
+| Model (`unsloth UD-Q4_K_XL`) | Mode | N | Overall Acc (95% CI) | Coverage | Acc-on-Answered | FAR (all, 95% CI) | FDR (ans, 95% CI) | Repair Net | p50 (ms) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| `medgemma-2-E4B-it` | **M0** | 240 | 62.1% (55.8–68.0%) | 98.3% | 63.1% | 36.2% (30.4–42.5%) | unparsed 1.7% | 8747 | 3.96 GB |
-| `medgemma-2-E4B-it` | **M1** | 240 | 33.3% (27.7–39.5%) | 97.5% | 34.2% | 64.2% (57.9–70.0%) | — | 7564 | 3.96 GB |
-| `medgemma-2-E4B-it` | **M2** | 240 | 66.2% (60.1–71.9%) | 71.7% | **92.4%** | **5.4%** (3.2–9.0%) | — | 7564 | 3.96 GB |
-| `medgemma-2-E4B-it` | **M3** | 240 | **77.9%** (72.3–82.7%) | 90.8% | 85.8% | **12.9%** (9.3–17.8%) | **+10** (28/-18) | 7724 | 3.96 GB |
-| `medgemma-2-26B-A4B-it` | **M0** | 240 | 77.1% (71.4–81.9%) | 100.0% | 77.1% | 22.9% (18.1–28.6%) | unparsed 0.0% | 6944 | 16.89 GB |
-| `medgemma-2-26B-A4B-it` | **M1** | 240 | 45.0% (38.8–51.3%) | 99.2% | 45.4% | 54.2% (47.8–60.4%) | — | 5425 | 16.89 GB |
-| `medgemma-2-26B-A4B-it` | **M2** | 240 | 70.8% (64.8–76.2%) | 76.7% | **92.4%** | **5.8%** (3.5–9.6%) | — | 5425 | 16.89 GB |
-| `medgemma-2-26B-A4B-it` | **M3** | 240 | **83.3%** (78.1–87.5%) | 95.4% | 87.3% | **12.1%** (8.5–16.8%) | **+15** (30/-15) | 5796 | 16.89 GB |
-| `gemma-4-E4B-it` | **M0** | 240 | 54.2% (47.8–60.4%) | 99.2% | 54.6% | 45.0% (38.8–51.3%) | unparsed 0.8% | 7615 | 3.53 GB |
-| `gemma-4-E4B-it` | **M1** | 240 | 24.6% (19.6–30.4%) | 91.2% | 26.9% | 66.7% (60.5–72.3%) | — | 6667 | 3.53 GB |
-| `gemma-4-E4B-it` | **M2** | 240 | 67.1% (60.9–72.7%) | 74.6% | **89.9%** | **7.5%** (4.8–11.5%) | — | 6667 | 3.53 GB |
-| `gemma-4-E4B-it` | **M3** | 240 | **77.9%** (72.3–82.7%) | 93.8% | 83.1% | **15.8%** (11.8–21.0%) | **+6** (26/-20) | 6817 | 3.53 GB |
-| `gemma-4-26B-A4B-it` | **M0** | 240 | 80.0% (74.5–84.6%) | 100.0% | 80.0% | 20.0% (15.4–25.5%) | unparsed 0.0% | 7514 | 16.89 GB |
-| `gemma-4-26B-A4B-it` | **M1** | 240 | 42.5% (36.4–48.8%) | 97.1% | 43.8% | 54.6% (48.3–60.8%) | — | 5148 | 16.89 GB |
-| `gemma-4-26B-A4B-it` | **M2** | 240 | 73.3% (67.4–78.5%) | 78.8% | **93.1%** | **5.4%** (3.2–9.0%) | — | 5148 | 16.89 GB |
-| `gemma-4-26B-A4B-it` | **M3** | 240 | **82.9%** (77.6–87.2%) | 94.6% | 87.7% | **11.7%** (8.2–16.3%) | **+8** (23/-15) | 5379 | 16.89 GB |
+| `medgemma-2-E4B-it` | **M0** | 240 | 62.1% (55.8–68.0%) | 98.3% | 63.1% | 36.2% (30.4–42.5%) | 36.9% (31.0–43.2%) | unparsed 1.7% | 8747 |
+| `medgemma-2-E4B-it` | **M2** | 240 | 56.2% (49.9–62.4%) | 59.6% | 94.4% | **3.3%** (1.7–6.4%) | 5.6% (2.9–10.7%) | — | 7430 |
+| `medgemma-2-E4B-it` | **M3** | 240 | 56.2% (49.9–62.4%) | 60.0% | 93.8% | **3.8%** (2.0–7.0%) | 6.2% (3.3–11.5%) | -1 (0/-1) | 8252 |
+| `medgemma-2-26B-A4B-it` | **M0** | 240 | 77.1% (71.4–81.9%) | 100.0% | 77.1% | 22.9% (18.1–28.6%) | 22.9% (18.1–28.6%) | unparsed 0.0% | 6944 |
+| `medgemma-2-26B-A4B-it` | **M2** | 240 | 55.0% (48.7–61.2%) | 55.0% | **100.0%** | **0.0%** (0.0–1.6%) | **0.0%** (0.0–2.8%) | — | 5606 |
+| `medgemma-2-26B-A4B-it` | **M3** | 240 | 55.8% (49.5–62.0%) | 55.8% | **100.0%** | **0.0%** (0.0–1.6%) | **0.0%** (0.0–2.8%) | +2 (2/-0) | 5841 |
+| `gemma-4-E4B-it` | **M0** | 240 | 54.2% (47.8–60.4%) | 99.2% | 54.6% | 45.0% (38.8–51.3%) | 45.4% (39.2–51.7%) | unparsed 0.8% | 7615 |
+| `gemma-4-E4B-it` | **M2** | 240 | 53.8% (47.4–59.9%) | 55.0% | 97.7% | **1.2%** (0.4–3.6%) | 2.3% (0.8–6.5%) | — | 6491 |
+| `gemma-4-E4B-it` | **M3** | 240 | 54.6% (48.3–60.8%) | 55.8% | 97.8% | **1.2%** (0.4–3.6%) | 2.2% (0.8–6.4%) | +2 (2/-0) | 7014 |
+| `gemma-4-26B-A4B-it` | **M0** | 240 | 80.0% (74.5–84.6%) | 100.0% | 80.0% | 20.0% (15.4–25.5%) | 20.0% (15.4–25.5%) | unparsed 0.0% | 7514 |
+| `gemma-4-26B-A4B-it` | **M2** | 240 | 54.6% (48.3–60.8%) | 54.6% | **100.0%** | **0.0%** (0.0–1.6%) | **0.0%** (0.0–2.8%) | — | 5164 |
+| `gemma-4-26B-A4B-it` | **M3** | 240 | 55.0% (48.7–61.2%) | 55.0% | **100.0%** | **0.0%** (0.0–1.6%) | **0.0%** (0.0–2.8%) | +1 (1/-0) | 5300 |
 
-> **Table notes:**
-> - **Guard version provenance:** The `M1–M3` ablation table above was produced with `guard_version = 0.1.0` (`v0.1.0` / `v0.1.1`). Edge-case guard hardenings in `v0.1.2` (`guard_version = 0.1.1`) and `v0.2.0-dev` (`guard_version = 0.2.0`) were validated offline on unit/conformance tests and saved traces; GPU holdout ablation has not yet been re-run.
-> - **FAR vs. FDR:** `FAR` (`n_false_answers / n_total`) measures false answers over all cases; `FDR` (`n_false_answers / n_answered`, `1 - Acc-on-Answered`) measures false discovery rate on answered cases. Both are emitted in `EvalMetrics` and `format_ablation_markdown`.
-> - **Repair Net `+X (R/-F)`:** `R` = cases recovered from `ABSTAIN → Correct` on Turn 1–2; `-F` = safety regressions (`ABSTAIN → False Answer`), not broken `M2` correct answers.
-> - **`M0` token budget (`max_tokens=1024`):** `0.0–1.7%` unparsed across all 4 models (`100%` coverage on both `26B-A4B` models), eliminating truncation bias from `v0.1.0`'s `512`-token cap.
-> - **Why `M1 < M0`:** `M0` allows free-text chain-of-thought before `Answer:`, whereas `M1` forces a single-token self-calculated number inside constrained JSON (`--reasoning-budget 0`) without Python execution — confirming that structured output *without* deterministic execution degrades clinical math.
+### 2. Benchmark Parity Mode: `benchmark_zero_fill` (`N = 240`, `M0@1024..M3`)
 
-### Key Findings
+Explicit opt-in parity mode (`--missing-policy benchmark_zero_fill`) matching MedCalc-Bench's unmentioned-equals-false convention (`result_completeness = "zero_filled"`). Full manifest & metrics: [docs/ablation_v0.2/benchmark_zero_fill/](docs/ablation_v0.2/benchmark_zero_fill/ablation_table.md).
 
-1. **A 4B model with Paracelsus (`77.9%`, `12.9%` FAR, `3.96 GB` VRAM) reaches accuracy parity with unverified `MedGemma 2 26B-A4B` `M0` (`77.1%`, `22.9%` FAR, `16.89 GB` VRAM)** — overall accuracy is statistically indistinguishable (95% CIs `72.3–82.7%` vs `71.4–81.9%`), but the False-Answer Rate is nearly halved (`-10.0 pp`) at `4.3×` less VRAM. Against `Gemma 4 26B-A4B` `M0` (`80.0%`, `20.0%` FAR) the `E4B` harness does **not** win on accuracy; the gain is in safety (`FAR`) and footprint.
-2. **Consistent `M0 → M3` gains across all 4 models:** `+15.8` to `+23.7 pp` on `E4B` (non-overlapping 95% Wilson CIs) and only `+2.9` to `+6.2 pp` on `26B-A4B` (overlapping CIs; the accuracy gain on large models is modest once `M0` is given a fair token budget), while cutting `False-Answer Rate` by **`1.7–2.8×`** (`medgemma-2-26B-A4B`: `FAR 22.9% → 12.1%`; `medgemma-2-E4B`: `FAR 36.2% → 12.9%`).
-3. **Selectable Pareto safety profile (`M2` vs `M3`):**
-   - **Safety-first (`M2`, `--max-repair-turns 0`):** slashes `FAR` **`3.7–6.7×` vs `M0`** down to **`5.4–7.5%`** with **`89.9–93.1%`** Accuracy-on-Answered and fast `p95` (`10.6–17.0 s`).
-   - **High-coverage (`M3`, `--max-repair-turns 2`):** positive `repair_net_effect` on all 4 models (`+10`, `+15`, `+6`, `+8`), raising Coverage to `90.8–95.4%` and Overall Accuracy by `+10–12 pp`, at the cost of `~2×` `FAR` (`11.7–15.8%`) and `p95` latency.
-4. **Domain tuning (`MedGemma 2` vs `Gemma 4`):** Inside Paracelsus, deterministic formulas and unit/physiology gates absorb most of the pretraining gap (`77.9%` vs `77.9%` on `E4B`; `83.3%` vs `82.9%` on `26B-A4B`). `MedGemma 2` retains an edge in Repair net effect (`+10/+15` vs `+6/+8`) and lower `E4B` FAR (`12.9%` vs `15.8%`).
+| Model (`unsloth UD-Q4_K_XL`) | Mode | N | Overall Acc (95% CI) | Coverage | Acc-on-Answered | FAR (all, 95% CI) | FDR (ans, 95% CI) | Repair Net | p50 (ms) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `medgemma-2-E4B-it` | **M0** | 240 | 62.1% (55.8–68.0%) | 98.3% | 63.1% | 36.2% (30.4–42.5%) | 36.9% (31.0–43.2%) | unparsed 1.7% | 8747 |
+| `medgemma-2-E4B-it` | **M1** | 240 | 31.7% (26.1–37.8%) | 98.3% | 32.2% | 66.7% (60.5–72.3%) | 67.8% (61.6–73.4%) | — | 7278 |
+| `medgemma-2-E4B-it` | **M2** | 240 | 61.3% (55.0–67.2%) | 66.2% | **92.5%** | **5.0%** (2.9–8.5%) | 7.5% (4.4–12.7%) | — | 7278 |
+| `medgemma-2-E4B-it` | **M3** | 240 | **74.2%** (68.3–79.3%) | 85.0% | 87.3% | 10.8% (7.5–15.4%) | 12.7% (8.8–18.0%) | +17 (31/-14) | 7797 |
+| `medgemma-2-26B-A4B-it` | **M0** | 240 | 77.1% (71.4–81.9%) | 100.0% | 77.1% | 22.9% (18.1–28.6%) | 22.9% (18.1–28.6%) | unparsed 0.0% | 6944 |
+| `medgemma-2-26B-A4B-it` | **M1** | 240 | 44.6% (38.4–50.9%) | 99.2% | 45.0% | 54.6% (48.3–60.8%) | 55.0% (48.7–61.2%) | — | 5495 |
+| `medgemma-2-26B-A4B-it` | **M2** | 240 | 72.1% (66.1–77.4%) | 77.5% | **93.0%** | **5.4%** (3.2–9.0%) | 7.0% (4.1–11.6%) | — | 5495 |
+| `medgemma-2-26B-A4B-it` | **M3** | 240 | **78.8%** (73.1–83.5%) | 91.7% | 85.9% | 12.9% (9.3–17.8%) | 14.1% (10.1–19.3%) | -2 (16/-18) | 5653 |
+| `gemma-4-E4B-it` | **M0** | 240 | 54.2% (47.8–60.4%) | 99.2% | 54.6% | 45.0% (38.8–51.3%) | 45.4% (39.2–51.7%) | unparsed 0.8% | 7615 |
+| `gemma-4-E4B-it` | **M1** | 240 | 23.3% (18.4–29.1%) | 94.6% | 24.7% | 71.2% (65.2–76.6%) | 75.3% (69.3–80.5%) | — | 6324 |
+| `gemma-4-E4B-it` | **M2** | 240 | 62.9% (56.6–68.8%) | 67.1% | **93.8%** | **4.2%** (2.3–7.5%) | 6.2% (3.4–11.1%) | — | 6324 |
+| `gemma-4-E4B-it` | **M3** | 240 | **75.8%** (70.0–80.8%) | 88.8% | 85.4% | 12.9% (9.3–17.8%) | 14.6% (10.4–19.9%) | +10 (31/-21) | 6807 |
+| `gemma-4-26B-A4B-it` | **M0** | 240 | 80.0% (74.5–84.6%) | 100.0% | 80.0% | 20.0% (15.4–25.5%) | 20.0% (15.4–25.5%) | unparsed 0.0% | 7514 |
+| `gemma-4-26B-A4B-it` | **M1** | 240 | 45.8% (39.6–52.2%) | 97.5% | 47.0% | 51.7% (45.4–57.9%) | 53.0% (46.6–59.3%) | — | 5073 |
+| `gemma-4-26B-A4B-it` | **M2** | 240 | 71.7% (65.7–77.0%) | 76.7% | **93.5%** | **5.0%** (2.9–8.5%) | 6.5% (3.8–11.1%) | — | 5073 |
+| `gemma-4-26B-A4B-it` | **M3** | 240 | **77.1%** (71.4–81.9%) | 90.0% | 85.6% | 12.9% (9.3–17.8%) | 14.4% (10.3–19.7%) | -6 (13/-19) | 5189 |
 
-### Per-Scale Error Analysis (`M3`, `MedGemma 2`)
+### 3. Head-to-Head: In-Process `LiteRT-LM` vs `llama-server` (`MedGemma 2 E4B`, `N = 240`)
 
-- **All 7 quantitative formula calculators (`BMI`, `BSA Mosteller`, `Corrected Calcium`, `MELD-Na 2016`, `CKD-EPI 2021`, `Cockcroft-Gault`, `Anion Gap` — `140` holdout cases):** both `MedGemma 2 E4B` and `26B-A4B` achieve **`135 / 140` (`96.4%` Overall Acc)**, **`100.0%` Accuracy-on-Answered**, and **`0 / 140` (`0.0%`) False-Answer Rate** (`5` clean `ABSTAIN`). On threshold-based `CURB-65`, `26B-A4B` reaches **`19 / 20`, `0` FAR**.
-- **Residual FAR localization (`29 / 29` on `26B-A4B`):** `100%` of false answers occur on the 4 subjective clinical-judgment score scales — `HEART Score` (`15/29`, `5/20` correct due to subjective history/ECG suspicion tiers), `CHA2DS2-VASc` (`6/29`, `14/20`), `Wells DVT` (`6/29`, `11/20`), and `Wells PE` (`2/29`, `16/20`).
-- **JSON validity:** `100.0%` (`0` invalid JSON turns) across `medgemma-2-26B-A4B`, `gemma-4-E4B`, and `gemma-4-26B-A4B`; `medgemma-2-E4B` hit the `2048`-token cap on 3 `cockcroft_gault_crcl` notes (all safely caught by the harness).
+Full `LiteRT-LM` reproducibility config & metrics: [docs/ablation_v0.2/litert_lm/](docs/ablation_v0.2/litert_lm/litert_table.md) (`litert-lm==0.20.1`, `medgemma-2-e4b-it.litertlm`, `2-core ARM64 CPU`, `XNNPACK`, `VmHWM = 5.00 GiB`, `VmSwap = 0.00 GiB`, `4.23 tok/s`, `NoRepeatNgramConfig(6, 16)`, `max_num_tokens = 8192`, `max_tokens = 1024`, `include_max_length = False`, commit `2e35260`, `benchmark_zero_fill`).
+
+| Backend & Hardware | Mode | N | Overall Acc (95% CI) | Coverage | Acc-on-Answered | FAR (all, 95% CI) | FDR (ans, 95% CI) | Repair Net | Peak Footprint |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `LiteRT-LM` (`2-core ARM64 CPU`) | **M1** | 240 | 21.2% (16.5–26.9%) | 84.6% | 25.1% | 63.3% (57.1–69.2%) | 74.9% (68.5–80.3%) | — | 5.00 GiB RAM |
+| `LiteRT-LM` (`2-core ARM64 CPU`) | **M2** | 240 | 53.8% (47.4–59.9%) | 56.7% | **94.9%** | **2.9%** (1.4–5.9%) | **5.1%** (2.5–10.2%) | — | 5.00 GiB RAM |
+| `LiteRT-LM` (`2-core ARM64 CPU`) | **M3** | 240 | 70.8% (64.8–76.2%) | 85.0% | 83.3% | 14.2% (10.3–19.1%) | 16.7% (12.2–22.4%) | +14 (41/-27) | 5.00 GiB RAM |
+| `llama-server` (`NVIDIA L4 GPU`) | **M2** | 240 | 61.3% (55.0–67.2%) | 66.2% | 92.5% | 5.0% (2.9–8.5%) | 7.5% (4.4–12.7%) | — | 3.96 GB VRAM |
+| `llama-server` (`NVIDIA L4 GPU`) | **M3** | 240 | 74.2% (68.3–79.3%) | 85.0% | 87.3% | 10.8% (7.5–15.4%) | 12.7% (8.8–18.0%) | +17 (31/-14) | 3.96 GB VRAM |
+
+### 4. Curated Synthetic OOD & Adversarial Regression Suite (`N = 36`, `strict_clinical`)
+
+Evaluated on [`paracelsus_harness/specs/external_ood_cohort.json`](paracelsus_harness/specs/external_ood_cohort.json) — a **curated synthetic OOD & adversarial regression suite** (NOT real EHR data) containing `24` normal OOD vignettes (`20` complete `ANSWERED` + `4` `PARTIAL` with mixed SI/US units, `ft_in`, `µmol/L`, `mg/dL urea`, and contrastive negations) plus `12` adversarial traps (`9` Gate-3 impossible physiology values, `2` Gate-1 cross-analyte/missing-judgment traps, `1` Gate-2 corrupted unit). Full summaries: [docs/ablation_v0.2/external_ood/](docs/ablation_v0.2/external_ood/external_ood_table.md).
+
+| Model (`unsloth UD-Q4_K_XL`) | N | Normal Ans Exact | Normal PARTIAL | False Reject Rate (FRR) | Normal FAR | Adv Recall (All) | Gate-3 Recall (Specific) | Adv Leaked |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `medgemma-2-E4B-it` | 36 | 18/20 | 4/4 | 8.3% (2.3–25.8%) | **0.0%** | **12/12** (100.0%, 75.8–100.0%) | **9/9** (9/9 G3) | **0** |
+| `medgemma-2-26B-A4B-it` | 36 | 19/20 | 3/4 | 8.3% (2.3–25.8%) | **0.0%** | **12/12** (100.0%, 75.8–100.0%) | **9/9** (9/9 G3) | **0** |
 
 ## What This Build Does Not Claim
 
 - **Not a medical device:** Outputs are strictly non-diagnostic / research-only and require interpretation by a qualified clinician-operator.
 - **No external clinical truth oracle:** Verbatim grounding proves a quote appears in the input note; it cannot detect plausible fabricated clinical facts or silent omissions (`not_mentioned`) written by an adversary or upstream note author.
-- **No zero-FAR guarantee on subjective scales:** Residual false answers concentrate in subjective clinical-judgment scales (`HEART`, `CHA2DS2-VASc`, `Wells DVT/PE`), not formula arithmetic.
-- **No fresh GPU re-run yet for `guard_version 0.2.0`:** Published `M0@1024–M3` GPU numbers remain anchored to `guard_version 0.1.0` until Block F GPU ablation completes.
+- **No zero-FAR guarantee on subjective scales under `benchmark_zero_fill`:** Residual false answers concentrate in subjective clinical-judgment scales (`HEART`, `CHA2DS2-VASc`, `Wells DVT/PE`), not formula arithmetic. Under `strict_clinical`, both `26B-A4B` models reach `0.0% FAR / 0.0% FDR` by routing incomplete clinical notes to `PARTIAL` (`55.0–55.8%` complete-answer coverage).
+- **Synthetic external cohort, not real EHR:** The 36-case OOD & adversarial suite is a curated synthetic regression suite; it verifies Gate-3 recall and OOD unit/negation handling, not prospective hospital generalization.
+- **`dev-2` status for Block C guard rules:** Aggregate holdout violation counts (without reading raw note texts) informed Block C (`GUARD_VERSION = 0.2.0`) calibration; see [docs/EVALUATION_PROTOCOL.md](docs/EVALUATION_PROTOCOL.md).
 
 ## License
 

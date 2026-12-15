@@ -45,6 +45,12 @@ def test_wilson_ci95_bounds() -> None:
     assert 0.43 < lo < 0.45
     assert 0.55 < hi < 0.57
     assert wilson_ci95(0, 0) == (0.0, 0.0)
+    lo_zero, hi_zero = wilson_ci95(0, 24)
+    assert lo_zero == 0.0
+    assert hi_zero > 0.0
+    lo_full, hi_full = wilson_ci95(24, 24)
+    assert hi_full == 1.0
+    assert lo_full < 1.0
 
 
 def test_compute_eval_metrics_repair_net_effect_and_provenance() -> None:

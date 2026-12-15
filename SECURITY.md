@@ -5,7 +5,10 @@
 - **Strict Prohibition of Real PHI in Cloud Runners:** Never transmit real patient clinical notes, Protected Health Information (PHI), or identifiable hospital records to Google Colab or any external cloud worker.
 - Any remote evaluation runner (`runners/colab_l4.py`, Phase 2/3) is strictly restricted to public, de-identified benchmark datasets (`nsk7153/MedCalc-Bench-Verified`).
 - Every output JSONL trace embeds a `provenance` block with `research_only: true` and a SHA-256 `input_hash` rather than raw credentials or PII.
-- **Unredacted Trace Sensitivity:** By default, JSONL traces produced by `append_trace_jsonl()` store verbatim `raw_quote` and `raw_response_text` excerpts from the input note. Treat unredacted JSONL traces as sensitive data; pass `--redact-traces` (`redact_quotes=True`) whenever storing or sharing traces so verbatim quotes and raw model text are replaced with `{"sha256": ..., "len": ...}` digests.
+- **Unredacted Trace Sensitivity:** By default, JSONL traces produced by `append_trace_jsonl()` store verbatim `raw_quote` and `raw_response_text` excerpts from the input note. Treat unredacted JSONL traces as sensitive data; pass `--redact-traces` (`redact_quotes=True`) whenever storing or sharing traces.
+- **Deny-by-Default `--redact-traces` Allowlist (`S-04`):** When `--redact-traces` is enabled, `_redact_trace_obj()` applies a **deny-by-default allowlist**: every string outside explicit structural/metadata fields is replaced with `{"sha256": ..., "len": ...}` (including `raw_quote`, `raw_quotes`, `raw_response_text`, `parsed_payload.extraction_notes`, `rationale`, `repair_feedback_sent`, and `GuardViolation.message`). Only non-free-text structural/metadata values remain plaintext:
+  - Top-level & provenance metadata: `regulatory_disclaimer`, `case_id`, `calculator_id`, `temporal_mode`, `temporal_resolution`, `missing_criterion_policy`, `result_completeness`, `outcome`, `model_id`, `input_hash`, `*_version`, and `*sha256*` digests.
+  - Guard & parameter structure: `status`, `unit`, `code`, `gate`, `field_name`, `analyte_id`, `flag_code`, `canonical_unit`, `severity`, `parameter_provenance` values, `normalized_params` validated values, `unmentioned_fields` names, and numeric/boolean fields.
 
 ## 2. Regulatory Boundary (`HAI-DEF`)
 

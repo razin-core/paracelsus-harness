@@ -383,4 +383,83 @@ def test_append_trace_jsonl_redact_quotes(tmp_path: Path) -> None:
     assert isinstance(turn0["raw_response_text"]["len"], int)
     span0 = turn0["guard_result"]["verified_spans"][0]
     assert isinstance(span0["raw_quote"], dict)
-    assert "sha256" in span0["raw_quote"]
+    assert span0["raw_quote"]["sha256"]
+
+
+def test_redact_traces_deny_by_default_blocks_sentinels_everywhere(tmp_path: Path) -> None:
+    """Sentinels in quotes, extraction_notes, rationale, repair_feedback, and violation messages."""
+    note = (
+        "Patient ZZ-NAME-ZZ (MRN ZZ-MRN-ZZ) weighs 80 kg and height is 1.80 m. "
+        "Moderately suspicious chest pain."
+    )
+    # Turn 0 fails grounding (quote_not_found + bad_quote containing sentinel),
+    # triggering repair_feedback_sent & GuardViolation.message with sentinel text.
+    bad_turn = json.dumps(
+        {
+            "extraction_notes": "Patient ZZ-NAME-ZZ MRN ZZ-MRN-ZZ admission note.",
+            "parameters": {
+                "weight": {
+                    "status": "present",
+                    "raw_quote": "ZZ-NAME-ZZ 80 kg",
+                    "value": 80.0,
+                    "unit": "kg",
+                },
+                "height": {
+                    "status": "present",
+                    "raw_quote": "ZZ-MRN-ZZ 1.80 m",
+                    "value": 1.80,
+                    "unit": "m",
+                },
+            },
+        }
+    )
+    good_turn = json.dumps(
+        {
+            "extraction_notes": "Corrected extraction for ZZ-NAME-ZZ (ZZ-MRN-ZZ).",
+            "parameters": {
+                "weight": {
+                    "status": "present",
+                    "raw_quote": "weighs 80 kg",
+                    "value": 80.0,
+                    "unit": "kg",
+                    "rationale": "Found next to ZZ-NAME-ZZ",
+                },
+                "height": {
+                    "status": "present",
+                    "raw_quote": "height is 1.80 m",
+                    "value": 1.80,
+                    "unit": "m",
+                },
+            },
+        }
+    )
+    # Remove extra key from good_turn? Keep rationale in a clinical_judgment test or test directly:
+    adapter = ReplayAdapter(responses=[bad_turn, good_turn])
+    out = ParacelsusEngine(adapter, model_id="m", max_repair_turns=2).run_case(
+        case_id="c_sentinel", calculator_id="bmi", patient_note=note
+    )
+    assert out.outcome == "ANSWERED"
+    assert len(out.turns) == 2
+    assert out.turns[0].repair_feedback_sent is not None
+    assert "ZZ-NAME-ZZ" in out.turns[0].repair_feedback_sent
+
+    redacted_path = tmp_path / "redacted_sentinels.jsonl"
+    append_trace_jsonl(out, redacted_path, redact_quotes=True)
+    raw_line = redacted_path.read_text(encoding="utf-8")
+    assert "ZZ-NAME-ZZ" not in raw_line
+    assert "ZZ-MRN-ZZ" not in raw_line
+
+    parsed = json.loads(raw_line)
+    # Structural/metadata allowlist fields remain readable
+    assert parsed["case_id"] == "c_sentinel"
+    assert parsed["calculator_id"] == "bmi"
+    assert parsed["outcome"] == "ANSWERED"
+    assert parsed["provenance"]["model_id"] == "m"
+    assert parsed["parameter_provenance"] == {"weight": "extracted", "height": "extracted"}
+    # Free-text fields are replaced with {sha256, len}
+    t0 = parsed["turns"][0]
+    assert isinstance(t0["repair_feedback_sent"], dict)
+    assert "sha256" in t0["repair_feedback_sent"]
+    assert isinstance(t0["parsed_payload"]["extraction_notes"], dict)
+    assert isinstance(t0["guard_result"]["violations"][0]["message"], dict)
+    assert t0["guard_result"]["violations"][0]["code"] == "quote_not_found"

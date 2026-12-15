@@ -1,0 +1,207 @@
+{
+  "reproducibility_config": {
+    "runtime": "litert-lm==0.20.1",
+    "model_artifact": "medgemma-2-e4b-it.litertlm",
+    "hardware": "2-core ARM64 CPU (XNNPACK)",
+    "vm_hwm_gib": 5.0,
+    "vm_swap_gib": 0.0,
+    "mean_decode_tok_s_observed": 4.23,
+    "no_repeat_ngram_config": {
+      "no_repeat_ngram_size": 6,
+      "window_size": 16
+    },
+    "max_num_tokens": 8192,
+    "max_tokens": 1024,
+    "include_max_length": false,
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "source_commit": "2e35260"
+  },
+  "metrics": [
+    {
+      "model_id": "litert-community/medgemma-2-e4b-it-litert-lm",
+      "ablation_mode": "M1",
+      "llama_server_version": "litert-lm/0.20.1",
+      "gguf_sha256": null,
+      "guard_version": "0.2.0",
+      "missing_criterion_policy": "benchmark_zero_fill",
+      "prompt_version": "0.1.0",
+      "source_commit": "2e35260",
+      "n_total": 240,
+      "n_answered": 203,
+      "n_abstain": 37,
+      "n_correct": 51,
+      "n_false_answers": 152,
+      "overall_accuracy": 0.2125,
+      "overall_accuracy_ci95": [
+        0.16548476475374232,
+        0.26857373921265404
+      ],
+      "coverage": 0.8458333333333333,
+      "accuracy_on_answered": 0.2512315270935961,
+      "false_answer_rate": 0.6333333333333333,
+      "false_answer_rate_ci95": [
+        0.5707115541361134,
+        0.6917540672128042
+      ],
+      "false_discovery_rate": 0.7487684729064039,
+      "false_discovery_rate_ci95": [
+        0.6848608876667873,
+        0.8034358037985075
+      ],
+      "gate_trigger_counts": {},
+      "gate_false_reject_counts": {},
+      "repair_candidates": 0,
+      "repair_recovered_correct": 0,
+      "repair_regression_count": 0,
+      "repair_net_effect": 0,
+      "repair_recovery_rate": 0.0,
+      "repair_regression_rate": 0.0,
+      "repair_transitions": {
+        "abstain_to_correct": 0,
+        "abstain_to_false_answer": 0,
+        "correct_to_false_answer": 0,
+        "false_answer_to_correct": 0,
+        "abstain_to_abstain": 0
+      },
+      "repair_regressions_by_calculator": {},
+      "repair_regressions_by_final_status": {},
+      "m0_unparsed_pct": 0.0,
+      "valid_json_pct": 92.08333333333333,
+      "latency_p50_ms": 140330.4261509329,
+      "latency_p95_ms": 286512.3506905511,
+      "mean_prefill_ms": 49902.27224792084,
+      "mean_decode_tok_s": 4.231906215709979,
+      "peak_ram_mb": 5120.0
+    },
+    {
+      "model_id": "litert-community/medgemma-2-e4b-it-litert-lm",
+      "ablation_mode": "M2",
+      "llama_server_version": "litert-lm/0.20.1",
+      "gguf_sha256": null,
+      "guard_version": "0.2.0",
+      "missing_criterion_policy": "benchmark_zero_fill",
+      "prompt_version": "0.1.0",
+      "source_commit": "2e35260",
+      "n_total": 240,
+      "n_answered": 136,
+      "n_abstain": 104,
+      "n_correct": 129,
+      "n_false_answers": 7,
+      "overall_accuracy": 0.5375,
+      "overall_accuracy_ci95": [
+        0.47432588319684194,
+        0.5994925728075412
+      ],
+      "coverage": 0.5666666666666667,
+      "accuracy_on_answered": 0.9485294117647058,
+      "false_answer_rate": 0.029166666666666667,
+      "false_answer_rate_ci95": [
+        0.014198730672500263,
+        0.05896954393913429
+      ],
+      "false_discovery_rate": 0.051470588235294115,
+      "false_discovery_rate_ci95": [
+        0.025153173635273883,
+        0.10243029818455737
+      ],
+      "gate_trigger_counts": {
+        "gate1_grounding": 103,
+        "gate2_units": 1,
+        "gate3_physiology": 0
+      },
+      "gate_false_reject_counts": {},
+      "repair_candidates": 0,
+      "repair_recovered_correct": 0,
+      "repair_regression_count": 0,
+      "repair_net_effect": 0,
+      "repair_recovery_rate": 0.0,
+      "repair_regression_rate": 0.0,
+      "repair_transitions": {
+        "abstain_to_correct": 0,
+        "abstain_to_false_answer": 0,
+        "correct_to_false_answer": 0,
+        "false_answer_to_correct": 0,
+        "abstain_to_abstain": 0
+      },
+      "repair_regressions_by_calculator": {},
+      "repair_regressions_by_final_status": {},
+      "m0_unparsed_pct": 0.0,
+      "valid_json_pct": 92.08333333333333,
+      "latency_p50_ms": 140330.4261509329,
+      "latency_p95_ms": 286512.3506905511,
+      "mean_prefill_ms": 49902.27224792084,
+      "mean_decode_tok_s": 4.231906215709979,
+      "peak_ram_mb": 5120.0
+    },
+    {
+      "model_id": "litert-community/medgemma-2-e4b-it-litert-lm",
+      "ablation_mode": "M3",
+      "llama_server_version": "litert-lm/0.20.1",
+      "gguf_sha256": null,
+      "guard_version": "0.2.0",
+      "missing_criterion_policy": "benchmark_zero_fill",
+      "prompt_version": "0.1.0",
+      "source_commit": "2e35260",
+      "n_total": 240,
+      "n_answered": 204,
+      "n_abstain": 36,
+      "n_correct": 170,
+      "n_false_answers": 34,
+      "overall_accuracy": 0.7083333333333334,
+      "overall_accuracy_ci95": [
+        0.6479068175996721,
+        0.7621957157580119
+      ],
+      "coverage": 0.85,
+      "accuracy_on_answered": 0.8333333333333334,
+      "false_answer_rate": 0.14166666666666666,
+      "false_answer_rate_ci95": [
+        0.10318132533762434,
+        0.19144231728715952
+      ],
+      "false_discovery_rate": 0.16666666666666666,
+      "false_discovery_rate_ci95": [
+        0.12178844641147099,
+        0.2238666467943177
+      ],
+      "gate_trigger_counts": {
+        "gate1_grounding": 103,
+        "gate2_units": 1,
+        "gate3_physiology": 0
+      },
+      "gate_false_reject_counts": {},
+      "repair_candidates": 104,
+      "repair_recovered_correct": 41,
+      "repair_regression_count": 27,
+      "repair_net_effect": 14,
+      "repair_recovery_rate": 0.3942307692307692,
+      "repair_regression_rate": 0.25961538461538464,
+      "repair_transitions": {
+        "abstain_to_correct": 41,
+        "abstain_to_false_answer": 27,
+        "correct_to_false_answer": 0,
+        "false_answer_to_correct": 0,
+        "abstain_to_abstain": 36
+      },
+      "repair_regressions_by_calculator": {
+        "cha2ds2_vasc": 5,
+        "curb_65": 1,
+        "heart_score": 7,
+        "wells_dvt": 7,
+        "wells_pe": 7
+      },
+      "repair_regressions_by_final_status": {
+        "present": 7,
+        "absent": 1,
+        "not_mentioned": 21
+      },
+      "m0_unparsed_pct": 0.0,
+      "valid_json_pct": 94.16666666666667,
+      "latency_p50_ms": 152879.50653210282,
+      "latency_p95_ms": 771864.6541432943,
+      "mean_prefill_ms": 55235.26073535834,
+      "mean_decode_tok_s": 4.230176613133042,
+      "peak_ram_mb": 5120.0
+    }
+  ]
+}
