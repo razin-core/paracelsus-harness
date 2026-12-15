@@ -213,3 +213,45 @@ export interface ResumeResponse {
   is_correct: boolean | null;
   output: Record<string, unknown>;
 }
+
+export type LiveBackendName = "openai_compat" | "litert";
+export type LivePresetName = "safety" | "coverage";
+
+export interface LocalModelInfo {
+  name: string;
+  filename: string;
+  path: string;
+  format: "litertlm" | "gguf";
+  size_mb: number;
+}
+
+export interface LiveSamplePreset {
+  case_id: string;
+  calculator_id: string;
+  cohort_slice: string;
+  label: string;
+  patient_note: string;
+}
+
+export interface LiveStatusResponse {
+  default_endpoint_url: string;
+  llama_server_reachable: boolean;
+  llama_server_status: string;
+  litert_lm_available: boolean;
+  local_models: LocalModelInfo[];
+  allow_remote_endpoints: boolean;
+  sample_presets: LiveSamplePreset[];
+}
+
+export interface LiveRunRequestPayload {
+  patient_note: string;
+  calculator_id: string;
+  backend: LiveBackendName;
+  preset: LivePresetName;
+  abstain_on_incomplete: boolean;
+  endpoint_url?: string;
+  model_id?: string;
+  litert_model_path?: string;
+  litert_device?: "cpu" | "gpu" | "npu";
+  temporal_mode?: "admission_baseline" | "latest_current";
+}

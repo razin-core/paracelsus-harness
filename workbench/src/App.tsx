@@ -20,6 +20,7 @@ import { BrandLogo } from "./components/BrandLogo";
 import { ClinicianModal } from "./components/ClinicianModal";
 import { CommandPalette } from "./components/CommandPalette";
 import { EvidenceNoteViewer } from "./components/EvidenceNoteViewer";
+import { LiveModeWorkspace } from "./components/LiveModeWorkspace";
 import { VerificationPanel } from "./components/VerificationPanel";
 import type {
   CalculatorInfo,
@@ -32,6 +33,7 @@ import type {
 
 export default function App() {
   const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [appMode, setAppMode] = useState<"replay" | "live">("replay");
   const [calculators, setCalculators] = useState<CalculatorInfo[]>([]);
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [activeRunId, setActiveRunId] = useState<string>("");
@@ -299,70 +301,102 @@ export default function App() {
       <header className="topbar">
         <div className="topbar-left">
           <div className="brand-cluster">
-            <BrandLogo size={24} />
+            <BrandLogo size={26} />
             <span className="brand-name">paracelsus</span>
             <span className="brand-badge mono">
-              v{health?.paracelsus_version ?? "0.2.1"} · G{health?.guard_version ?? "0.3.0"}
+              v{health?.paracelsus_version ?? "0.3.0"} · G{health?.guard_version ?? "0.3.0"}
             </span>
           </div>
 
-          <button
-            type="button"
-            className="run-trigger-btn"
-            onClick={() => setPaletteOpen(true)}
-            title="Switch run, calculator, or case (Cmd+K / Ctrl+K)"
-          >
-            <span className="run-trigger-label">
-              {activeRun?.label ?? "Select replay run"}
-            </span>
-            <span className="kbd-pill mono">
-              <Command size={11} aria-hidden="true" />K
-            </span>
-          </button>
-
-          {calculatorFilter && (
+          <div className="mode-toggle" role="group" aria-label="Workbench mode">
             <button
               type="button"
-              className="active-filter-pill mono"
-              onClick={() => setCalculatorFilter(null)}
-              title="Clear calculator filter"
+              className={`mode-btn${appMode === "replay" ? " is-active" : ""}`}
+              onClick={() => setAppMode("replay")}
             >
-              calc: {calculatorFilter} ×
+              Replay
             </button>
+            <button
+              type="button"
+              className={`mode-btn${appMode === "live" ? " is-active" : ""}`}
+              onClick={() => setAppMode("live")}
+            >
+              Live
+            </button>
+          </div>
+
+          {appMode === "replay" && (
+            <>
+              <button
+                type="button"
+                className="run-trigger-btn"
+                onClick={() => setPaletteOpen(true)}
+                title="Switch run, calculator, or case (Cmd+K / Ctrl+K)"
+              >
+                <span className="run-trigger-label">
+                  {activeRun?.label ?? "Select replay run"}
+                </span>
+                <span className="kbd-pill mono">
+                  <Command size={11} aria-hidden="true" />K
+                </span>
+              </button>
+
+              {calculatorFilter && (
+                <button
+                  type="button"
+                  className="active-filter-pill mono"
+                  onClick={() => setCalculatorFilter(null)}
+                  title="Clear calculator filter"
+                >
+                  calc: {calculatorFilter} ×
+                </button>
+              )}
+            </>
           )}
         </div>
 
         <div className="topbar-right">
-          <span className="research-badge mono">RESEARCH ONLY · REPLAY MODE</span>
-          <div className="case-stepper">
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => stepCase(-1)}
-              disabled={activeCaseIndex <= 0}
-              title="Previous case (k)"
-              aria-label="Previous case"
-            >
-              <ChevronLeft size={15} />
-            </button>
-            <span className="mono stepper-count">
-              {cases.length > 0 ? `${activeCaseIndex + 1} / ${cases.length}` : "0 / 0"}
-            </span>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => stepCase(1)}
-              disabled={activeCaseIndex < 0 || activeCaseIndex >= cases.length - 1}
-              title="Next case (j)"
-              aria-label="Next case"
-            >
-              <ChevronRight size={15} />
-            </button>
-          </div>
+          <span className="research-badge mono">
+            RESEARCH ONLY · {appMode === "replay" ? "REPLAY MODE" : "LIVE MODE"}
+          </span>
+          {appMode === "replay" && (
+            <div className="case-stepper">
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => stepCase(-1)}
+                disabled={activeCaseIndex <= 0}
+                title="Previous case (k)"
+                aria-label="Previous case"
+              >
+                <ChevronLeft size={15} />
+              </button>
+              <span className="mono stepper-count">
+                {cases.length > 0 ? `${activeCaseIndex + 1} / ${cases.length}` : "0 / 0"}
+              </span>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => stepCase(1)}
+                disabled={activeCaseIndex < 0 || activeCaseIndex >= cases.length - 1}
+                title="Next case (j)"
+                aria-label="Next case"
+              >
+                <ChevronRight size={15} />
+              </button>
+            </div>
+          )}
         </div>
       </header>
 
-      {/* Filter & Navigation Ribbon */}
+      {appMode === "live" ? (
+        <LiveModeWorkspace
+          calculators={calculators}
+          onSwitchToReplay={() => setAppMode("replay")}
+        />
+      ) : (
+        <>
+          {/* Filter & Navigation Ribbon */}
       <div className="filter-bar" role="toolbar" aria-label="Case filters">
         <button
           type="button"
@@ -570,6 +604,8 @@ export default function App() {
             )}
           </div>
         </main>
+      )}
+        </>
       )}
     </div>
   );

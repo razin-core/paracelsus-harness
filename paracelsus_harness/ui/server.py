@@ -1,10 +1,18 @@
-"""FastAPI backend for the Paracelsus Evidence Workbench UI (Phase 1: Replay Mode)."""
+"""FastAPI backend for the Paracelsus Evidence Workbench UI (Replay + Live Modes)."""
 
 from __future__ import annotations
 
+import importlib.util
+import ipaddress
+import os
+import uuid
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
+from urllib.parse import urlparse
 
+import httpx
 from fastapi import FastAPI, HTTPException, Query, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -18,9 +26,13 @@ from paracelsus_harness import (
     REGULATORY_DISCLAIMER,
     __version__,
 )
+from paracelsus_harness.adapters.base import ModelAdapter
+from paracelsus_harness.adapters.litert_lm import LiteRTAdapter
+from paracelsus_harness.adapters.openai_compat import OpenAICompatibleAdapter
 from paracelsus_harness.adapters.replay import ReplayAdapter
 from paracelsus_harness.calculators.registry import CALCULATOR_SPECS, get_calculator_spec
 from paracelsus_harness.engine import ParacelsusEngine
+from paracelsus_harness.eval.external_ood import load_external_ood_cohort
 from paracelsus_harness.eval.grader import grade_prediction
 from paracelsus_harness.models import (
     AnswerBounds,
@@ -29,6 +41,7 @@ from paracelsus_harness.models import (
     GuardViolation,
     OutcomeType,
     ParameterSource,
+    TemporalMode,
     TurnTrace,
     VerifiedEvidenceSpan,
 )
@@ -217,6 +230,187 @@ class ResumeResponse(BaseModel):
     output: EngineOutput
 
 
+LiveBackendName = Literal["openai_compat", "litert"]
+LivePresetName = Literal["safety", "coverage"]
+
+
+class LocalModelInfo(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    filename: str
+    path: str
+    format: Literal["litertlm", "gguf"]
+    size_mb: float
+
+
+class LiveSamplePreset(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    case_id: str
+    calculator_id: str
+    cohort_slice: str
+    label: str
+    patient_note: str
+
+
+class LiveStatusResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    default_endpoint_url: str
+    llama_server_reachable: bool
+    llama_server_status: str
+    litert_lm_available: bool
+    local_models: list[LocalModelInfo] = Field(default_factory=list)
+    allow_remote_endpoints: bool = False
+    sample_presets: list[LiveSamplePreset] = Field(default_factory=list)
+
+
+class LiveRunRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    patient_note: str = Field(min_length=1, max_length=20_000)
+    calculator_id: str = Field(min_length=1)
+    backend: LiveBackendName = "openai_compat"
+    preset: LivePresetName = "coverage"
+    abstain_on_incomplete: bool = False
+    endpoint_url: str | None = None
+    model_id: str | None = None
+    litert_model_path: str | None = None
+    litert_device: Literal["cpu", "gpu", "npu"] = "gpu"
+    temporal_mode: TemporalMode = "admission_baseline"
+
+
+LiveAdapterFactory = Callable[[LiveRunRequest, str, str], AbstractContextManager[ModelAdapter]]
+
+_DEFAULT_LIVE_ENDPOINT = "http://127.0.0.1:8080"
+_DEFAULT_LIVE_MODEL = "unsloth/medgemma-2-E4B-it-GGUF"
+_LIVE_PRESET_IDS: tuple[str, ...] = (
+    "ood_cg_01",
+    "ood_cha2ds2_02",
+    "ood_wellspe_02",
+    "ood_ckdepi_01",
+    "adv_cg_03",
+    "ood_bmi_01",
+)
+
+
+def _validate_endpoint_url(url: str, *, allow_remote: bool) -> str:
+    """Validate endpoint URL against SSRF (loopback-only unless allow_remote=True)."""
+    cleaned = url.strip().rstrip("/")
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in {"http", "https"}:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported endpoint URL scheme: {parsed.scheme!r} (only http/https allowed).",
+        )
+    if not parsed.hostname:
+        raise HTTPException(status_code=400, detail="Endpoint URL must include a valid hostname.")
+    if parsed.username or parsed.password:
+        raise HTTPException(
+            status_code=400,
+            detail="Embedded credentials in endpoint URL are not allowed.",
+        )
+
+    host = parsed.hostname.strip("[]").lower()
+    is_loopback = host in {"localhost", "127.0.0.1", "::1"}
+    if not is_loopback:
+        try:
+            is_loopback = ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            is_loopback = False
+
+    if not is_loopback and not allow_remote:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Remote endpoint host {host!r} is blocked by default SSRF protection. "
+                "Use localhost/127.0.0.1 or set PARACELSUS_UI_ALLOW_REMOTE=1 explicitly."
+            ),
+        )
+    return cleaned
+
+
+def _discover_local_models(models_dir: Path) -> list[LocalModelInfo]:
+    if not models_dir.is_dir():
+        return []
+    found: list[LocalModelInfo] = []
+    for path in sorted(models_dir.iterdir()):
+        if not path.is_file():
+            continue
+        suffix = path.suffix.lower()
+        if suffix not in {".litertlm", ".gguf"}:
+            continue
+        fmt: Literal["litertlm", "gguf"] = "litertlm" if suffix == ".litertlm" else "gguf"
+        try:
+            size_mb = round(path.stat().st_size / (1024.0 * 1024.0), 1)
+        except OSError:
+            size_mb = 0.0
+        found.append(
+            LocalModelInfo(
+                name=path.stem,
+                filename=path.name,
+                path=str(path),
+                format=fmt,
+                size_mb=size_mb,
+            )
+        )
+    return found
+
+
+def _build_live_sample_presets() -> list[LiveSamplePreset]:
+    cohort = {c.case_id: c for c in load_external_ood_cohort()}
+    presets: list[LiveSamplePreset] = []
+    for cid in _LIVE_PRESET_IDS:
+        item = cohort.get(cid)
+        if item is None:
+            continue
+        tag = "Adversarial" if item.cohort_slice == "adversarial" else item.expected_outcome
+        presets.append(
+            LiveSamplePreset(
+                case_id=item.case_id,
+                calculator_id=item.calculator_id,
+                cohort_slice=item.cohort_slice,
+                label=f"{item.case_id} · {item.calculator_id} ({tag})",
+                patient_note=item.patient_note,
+            )
+        )
+    return presets
+
+
+def _default_live_adapter_factory(
+    req: LiveRunRequest,
+    resolved_endpoint: str,
+    resolved_model: str,
+) -> AbstractContextManager[ModelAdapter]:
+    if req.backend == "openai_compat":
+        return OpenAICompatibleAdapter(base_url=resolved_endpoint, model=resolved_model)
+    if importlib.util.find_spec("litert_lm") is None:
+        raise HTTPException(
+            status_code=503,
+            detail=(
+                "LiteRT-LM backend is not installed. "
+                "Install with: pip install 'paracelsus-harness[litert]' "
+                "(or `uv sync --extra litert`)."
+            ),
+        )
+    if not req.litert_model_path:
+        raise HTTPException(
+            status_code=400,
+            detail="Provide 'litert_model_path' pointing to a local .litertlm model file.",
+        )
+    model_file = Path(req.litert_model_path).expanduser()
+    if not model_file.is_file():
+        raise HTTPException(
+            status_code=400,
+            detail=f"LiteRT model file not found: {str(model_file)!r}",
+        )
+    return LiteRTAdapter(
+        model_path=str(model_file),
+        backend=req.litert_device,
+    )
+
+
 def _summarize_run(run: StoredRun) -> RunSummary:
     n_answered = sum(1 for c in run.cases if c.output.outcome == "ANSWERED")
     n_partial = sum(1 for c in run.cases if c.output.outcome == "PARTIAL")
@@ -305,11 +499,29 @@ def create_app(
     runs_dir: Path | None = None,
     data_dir: Path | None = None,
     static_dir: Path | None = None,
+    models_dir: Path | None = None,
+    allow_remote_endpoints: bool | None = None,
+    adapter_factory: LiveAdapterFactory | None = None,
 ) -> FastAPI:
     """Create the Evidence Workbench FastAPI application."""
     store = ReplayStore(runs_dir=runs_dir, data_dir=data_dir)
     domains = get_calculator_domains()
     accepted_units_map = get_analyte_accepted_units()
+    resolved_models_dir = (
+        models_dir
+        if models_dir is not None
+        else Path.home() / ".cache" / "paracelsus" / "models"
+    )
+    resolved_allow_remote = (
+        allow_remote_endpoints
+        if allow_remote_endpoints is not None
+        else os.environ.get("PARACELSUS_UI_ALLOW_REMOTE", "").strip().lower()
+        in {"1", "true", "yes"}
+    )
+    resolved_adapter_factory = (
+        adapter_factory if adapter_factory is not None else _default_live_adapter_factory
+    )
+    sample_presets = _build_live_sample_presets()
 
     app = FastAPI(
         title="Paracelsus Evidence Workbench API",
@@ -509,6 +721,128 @@ def create_app(
             turns=list(resumed.turns),
             is_correct=is_correct,
             output=resumed,
+        )
+
+    @app.get("/api/live/status", response_model=LiveStatusResponse)
+    def get_live_status(
+        endpoint_url: Annotated[str | None, Query()] = None,
+    ) -> LiveStatusResponse:
+        default_ep = os.environ.get("PARACELSUS_ENDPOINT_URL", _DEFAULT_LIVE_ENDPOINT)
+        raw_ep = endpoint_url if endpoint_url else default_ep
+        validated_ep = _validate_endpoint_url(raw_ep, allow_remote=resolved_allow_remote)
+
+        reachable = False
+        server_status = "unreachable"
+        try:
+            resp = httpx.get(f"{validated_ep}/health", timeout=1.5, follow_redirects=False)
+            reachable = resp.status_code == 200
+            server_status = f"http_{resp.status_code}"
+        except httpx.HTTPError as exc:
+            server_status = f"unreachable ({type(exc).__name__})"
+
+        return LiveStatusResponse(
+            default_endpoint_url=validated_ep,
+            llama_server_reachable=reachable,
+            llama_server_status=server_status,
+            litert_lm_available=importlib.util.find_spec("litert_lm") is not None,
+            local_models=_discover_local_models(resolved_models_dir),
+            allow_remote_endpoints=resolved_allow_remote,
+            sample_presets=sample_presets,
+        )
+
+    @app.post("/api/live/run", response_model=CaseDetailResponse)
+    def post_live_run(payload: LiveRunRequest) -> CaseDetailResponse:
+        try:
+            spec = get_calculator_spec(payload.calculator_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        default_ep = os.environ.get("PARACELSUS_ENDPOINT_URL", _DEFAULT_LIVE_ENDPOINT)
+        raw_ep = payload.endpoint_url if payload.endpoint_url else default_ep
+        validated_ep = (
+            _validate_endpoint_url(raw_ep, allow_remote=resolved_allow_remote)
+            if payload.backend == "openai_compat"
+            else raw_ep
+        )
+        resolved_model = (
+            payload.model_id.strip()
+            if payload.model_id and payload.model_id.strip()
+            else (
+                Path(payload.litert_model_path).name
+                if payload.backend == "litert" and payload.litert_model_path
+                else _DEFAULT_LIVE_MODEL
+            )
+        )
+        max_repair_turns = 0 if payload.preset == "safety" else 2
+        case_id = f"live_{uuid.uuid4().hex[:8]}"
+
+        try:
+            adapter_cm = resolved_adapter_factory(payload, validated_ep, resolved_model)
+            with adapter_cm as adapter:
+                engine = ParacelsusEngine(
+                    adapter=adapter,
+                    model_id=resolved_model,
+                    max_repair_turns=max_repair_turns,
+                    abstain_on_incomplete=payload.abstain_on_incomplete,
+                )
+                out = engine.run_case(
+                    case_id=case_id,
+                    calculator_id=spec.slug,
+                    patient_note=payload.patient_note,
+                    temporal_mode=payload.temporal_mode,
+                    missing_criterion_policy="strict_clinical",
+                    mode="run",
+                )
+        except HTTPException:
+            raise
+        except httpx.HTTPError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=(
+                    f"Could not reach local inference endpoint {validated_ep}: "
+                    f"{type(exc).__name__}"
+                ),
+            ) from exc
+        except Exception as exc:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Live inference failed: {exc}",
+            ) from exc
+
+        spans, violations, flags = extract_final_spans_and_diagnostics(out)
+        norm_params = (
+            dict(out.turns[-1].guard_result.normalized_params) if out.turns else {}
+        )
+        inferred_mode = "M3" if len(out.turns) > 1 else "M2"
+        return CaseDetailResponse(
+            run_id="live",
+            case_id=out.case_id,
+            calculator_id=out.calculator_id,
+            patient_note=payload.patient_note,
+            note_available=True,
+            question=None,
+            inferred_mode=inferred_mode,
+            outcome=out.outcome,
+            result_completeness=out.result_completeness,
+            missing_criterion_policy=out.missing_criterion_policy,
+            temporal_mode=out.temporal_mode,
+            temporal_resolution=out.temporal_resolution,
+            calculated_answer=out.calculated_answer,
+            provisional_answer=out.provisional_answer,
+            answer_bounds=out.answer_bounds,
+            z_model_calculated_answer=out.z_model_calculated_answer,
+            ground_truth=None,
+            lower_limit=None,
+            upper_limit=None,
+            is_correct=None,
+            unmentioned_fields=list(out.unmentioned_fields),
+            parameter_provenance=dict(out.parameter_provenance),
+            normalized_params=norm_params,
+            verified_spans=spans,
+            violations=violations,
+            warnings=flags,
+            turns=list(out.turns),
+            output=out,
         )
 
     resolved_static = (

@@ -202,3 +202,154 @@ def test_local_runs_autodiscovery_and_redacted_fallback(tmp_path: Path) -> None:
     detail = client.get(f"/api/runs/{expected_id}/cases/999999").json()
     assert detail["note_available"] is False
     assert "unavailable" in detail["patient_note"].lower()
+
+
+def test_live_status_and_local_model_discovery(tmp_path: Path) -> None:
+    models_dir = tmp_path / "models"
+    models_dir.mkdir(parents=True)
+    (models_dir / "medgemma-2-e4b-it.litertlm").write_bytes(b"0" * 1024)
+    (models_dir / "medgemma-2-e4b-q4.gguf").write_bytes(b"0" * 2048)
+    (models_dir / "ignore.txt").write_text("ignore", encoding="utf-8")
+
+    app = create_app(
+        runs_dir=tmp_path / "runs",
+        data_dir=tmp_path / "data",
+        static_dir=tmp_path / "no_static",
+        models_dir=models_dir,
+        allow_remote_endpoints=False,
+    )
+    client = TestClient(app)
+
+    resp = client.get("/api/live/status", params={"endpoint_url": "http://127.0.0.1:59999"})
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["default_endpoint_url"] == "http://127.0.0.1:59999"
+    assert body["llama_server_reachable"] is False
+    assert body["allow_remote_endpoints"] is False
+    filenames = {m["filename"] for m in body["local_models"]}
+    assert filenames == {"medgemma-2-e4b-it.litertlm", "medgemma-2-e4b-q4.gguf"}
+    assert len(body["sample_presets"]) >= 4
+
+    # SSRF guard blocks non-loopback host on /api/live/status
+    ssrf_resp = client.get(
+        "/api/live/status", params={"endpoint_url": "http://169.254.169.254/latest"}
+    )
+    assert ssrf_resp.status_code == 400
+    assert "ssrf" in ssrf_resp.json()["detail"].lower()
+
+
+def test_live_run_ssrf_guard_and_resume_chain(tmp_path: Path) -> None:
+    from contextlib import nullcontext
+
+    from paracelsus_harness.adapters.replay import ReplayAdapter
+
+    scripted_partial = json.dumps(
+        {
+            "parameters": {
+                "age": {
+                    "status": "present",
+                    "raw_quote": "67-year-old female",
+                    "value": 67,
+                    "unit": "years",
+                },
+                "sex": {
+                    "status": "present",
+                    "raw_quote": "67-year-old female",
+                    "value": "Female",
+                },
+                "chf": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "hypertension": {
+                    "status": "present",
+                    "raw_quote": "hypertension",
+                    "value": True,
+                },
+                "stroke_tia_te": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "vascular_disease": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "diabetes": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            }
+        }
+    )
+
+    def fake_factory(_req: object, _ep: str, _model: str) -> object:
+        return nullcontext(ReplayAdapter(responses=[scripted_partial]))
+
+    app = create_app(
+        runs_dir=tmp_path / "runs",
+        data_dir=tmp_path / "data",
+        static_dir=tmp_path / "no_static",
+        allow_remote_endpoints=False,
+        adapter_factory=fake_factory,  # type: ignore[arg-type]
+    )
+    client = TestClient(app)
+    note = "67-year-old female with newly diagnosed atrial fibrillation and hypertension."
+
+    # 1. SSRF / host guard rejects external hosts and non-http schemes
+    for bad_url in (
+        "http://169.254.169.254/latest/meta-data",
+        "https://evil.example.com",
+        "file:///etc/passwd",
+        "http://user:pass@127.0.0.1:8080",
+    ):
+        bad = client.post(
+            "/api/live/run",
+            json={
+                "patient_note": note,
+                "calculator_id": "cha2ds2_vasc",
+                "endpoint_url": bad_url,
+            },
+        )
+        assert bad.status_code == 400, f"Expected 400 for {bad_url}, got {bad.status_code}"
+
+    # 2. Valid local live run returns normalized PARTIAL detail with verified_spans & bounds
+    live_resp = client.post(
+        "/api/live/run",
+        json={
+            "patient_note": note,
+            "calculator_id": "cha2ds2_vasc",
+            "backend": "openai_compat",
+            "preset": "safety",
+            "abstain_on_incomplete": False,
+            "endpoint_url": "http://127.0.0.1:8080",
+        },
+    )
+    assert live_resp.status_code == 200
+    detail = live_resp.json()
+    assert detail["run_id"] == "live"
+    assert detail["outcome"] == "PARTIAL"
+    assert detail["provisional_answer"] == 3
+    assert detail["answer_bounds"] == {"min": 3.0, "max": 8.0}
+    assert len(detail["verified_spans"]) >= 2
+
+    # 3. Seamless chain into POST /api/resume (0 LLM calls) -> ANSWERED
+    resume_resp = client.post(
+        "/api/resume",
+        json={
+            "previous_output": detail["output"],
+            "operator_inputs": {
+                "chf": False,
+                "stroke_tia_te": False,
+                "vascular_disease": False,
+                "diabetes": True,
+            },
+        },
+    )
+    assert resume_resp.status_code == 200
+    resumed = resume_resp.json()
+    assert resumed["outcome"] == "ANSWERED"
+    assert resumed["calculated_answer"] == 4
+    assert resumed["parameter_provenance"]["diabetes"] == "operator_supplied"
+
+    # 4. abstain_on_incomplete=True routes PARTIAL -> ABSTAIN
+    abstain_resp = client.post(
+        "/api/live/run",
+        json={
+            "patient_note": note,
+            "calculator_id": "cha2ds2_vasc",
+            "backend": "openai_compat",
+            "preset": "safety",
+            "abstain_on_incomplete": True,
+            "endpoint_url": "http://localhost:8080",
+        },
+    )
+    assert abstain_resp.status_code == 200
+    assert abstain_resp.json()["outcome"] == "ABSTAIN"

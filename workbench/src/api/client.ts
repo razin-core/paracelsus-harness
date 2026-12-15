@@ -3,6 +3,8 @@ import type {
   CaseDetailResponse,
   CaseListResponse,
   HealthResponse,
+  LiveRunRequestPayload,
+  LiveStatusResponse,
   OutcomeType,
   ResumeRequestPayload,
   ResumeResponse,
@@ -77,6 +79,23 @@ export async function fetchCaseDetail(
 export async function postResume(payload: ResumeRequestPayload): Promise<ResumeResponse> {
   return parseJson<ResumeResponse>(
     await fetch("/api/resume", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    })
+  );
+}
+
+export async function fetchLiveStatus(endpointUrl?: string): Promise<LiveStatusResponse> {
+  const qs = endpointUrl ? `?endpoint_url=${encodeURIComponent(endpointUrl)}` : "";
+  return parseJson<LiveStatusResponse>(await fetch(`/api/live/status${qs}`));
+}
+
+export async function postLiveRun(
+  payload: LiveRunRequestPayload
+): Promise<CaseDetailResponse> {
+  return parseJson<CaseDetailResponse>(
+    await fetch("/api/live/run", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
