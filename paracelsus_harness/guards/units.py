@@ -334,4 +334,6 @@ def run_unit_guard(
         violations=violations,
         clinical_flags=clinical_flags,
         temporal_resolution=grounding_result.temporal_resolution,
+        anchor_checks_total=grounding_result.anchor_checks_total,
+        anchor_checks_vacuous=grounding_result.anchor_checks_vacuous,
     )

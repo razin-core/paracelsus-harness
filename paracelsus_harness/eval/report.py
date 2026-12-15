@@ -13,19 +13,40 @@ from paracelsus_harness.eval.metrics import CaseEvalRecord, compute_eval_metrics
 from paracelsus_harness.models import EngineOutput, EvalMetrics, MissingCriterionPolicy
 
 
+def _reconstruct_effective_final_params(out: EngineOutput) -> dict[str, Any]:
+    """Reconstruct effective final parameters after Partial Freeze across turns (S-07)."""
+    frozen: dict[str, Any] = {}
+    effective: dict[str, Any] = {}
+    for turn in out.turns:
+        if not isinstance(turn.parsed_payload, dict):
+            continue
+        raw_params = turn.parsed_payload.get("parameters")
+        if not isinstance(raw_params, dict):
+            continue
+        merged = dict(raw_params)
+        for fname, fval in frozen.items():
+            merged[fname] = fval
+        effective = merged
+        viol_fields: set[str] = set()
+        for v in turn.guard_result.violations:
+            viol_fields.add(v.field_name)
+            viol_fields.update(v.related_fields)
+        for fname in viol_fields:
+            frozen.pop(fname, None)
+        for fname, val in effective.items():
+            if fname not in viol_fields and fname not in frozen:
+                frozen[fname] = val
+    return effective
+
+
 def _tally_regression_final_statuses(
     out: EngineOutput,
     counts: dict[str, int],
 ) -> None:
-    """Attribute an M3 repair regression (ABSTAIN -> False Answer) by final field status."""
-    last_turn = out.turns[-1] if out.turns else None
-    if (
-        last_turn is None
-        or not isinstance(last_turn.parsed_payload, dict)
-        or not isinstance(last_turn.parsed_payload.get("parameters"), dict)
-    ):
+    """Attribute an M3 repair regression (ABSTAIN -> False Answer) by effective final status."""
+    params = _reconstruct_effective_final_params(out)
+    if not params:
         return
-    params: dict[str, Any] = last_turn.parsed_payload["parameters"]
     t0 = out.turns[0] if out.turns else None
     t0_violated = (
         {v.field_name for v in t0.guard_result.violations} if t0 is not None else set()
@@ -70,6 +91,10 @@ def summarize_m123_jsonl(
         "absent": 0,
         "not_mentioned": 0,
     }
+    m2_anchor_total = 0
+    m2_anchor_vacuous = 0
+    m3_anchor_total = 0
+    m3_anchor_vacuous = 0
 
     for raw_line in jsonl_path.read_text(encoding="utf-8").splitlines():
         if not raw_line.strip():
@@ -89,6 +114,12 @@ def summarize_m123_jsonl(
             continue
 
         turn0 = out.turns[0] if out.turns else None
+        if turn0 is not None:
+            m2_anchor_total += turn0.guard_result.anchor_checks_total
+            m2_anchor_vacuous += turn0.guard_result.anchor_checks_vacuous
+        if out.turns:
+            m3_anchor_total += out.turns[-1].guard_result.anchor_checks_total
+            m3_anchor_vacuous += out.turns[-1].guard_result.anchor_checks_vacuous
         t0_lat = turn0.metrics.total_latency_ms if turn0 else 0.0
         t0_prefill = turn0.metrics.prefill_ms if turn0 else 0.0
         t0_tok_s = turn0.metrics.decode_tok_s if turn0 else 0.0
@@ -230,6 +261,7 @@ def summarize_m123_jsonl(
             prompt_version=prompt_version,
             source_commit=source_commit,
             gate_trigger_counts=gate_triggers,
+            anchor_vacuous_rate=(m2_anchor_vacuous / m2_anchor_total) if m2_anchor_total else 0.0,
         ),
         "M3": compute_eval_metrics(
             model_id=model_id,
@@ -243,6 +275,8 @@ def summarize_m123_jsonl(
             source_commit=source_commit,
             gate_trigger_counts=gate_triggers,
             repair_regressions_by_final_status=regressions_by_status,
+            repair_regressions_by_class=regressions_by_status,
+            anchor_vacuous_rate=(m3_anchor_vacuous / m3_anchor_total) if m3_anchor_total else 0.0,
         ),
     }
 

@@ -10,7 +10,7 @@ from typing import Any
 from paracelsus_harness.calculators.registry import CalculatorSpec, FieldPolicy
 from paracelsus_harness.guards.anchors import (
     NUMBER_RE,
-    check_analyte_anchor,
+    check_analyte_anchor_detail,
     has_analyte_numeric_mention,
 )
 from paracelsus_harness.guards.negation import (
@@ -256,6 +256,7 @@ def _validate_numeric_field(
     violations: list[GuardViolation],
     clinical_flags: list[ClinicalFlag],
     temporal_resolution_box: list[TemporalResolution],
+    anchor_counts: list[int],
 ) -> None:
     status = field_data.get("status")
     raw_quote = field_data.get("raw_quote")
@@ -417,14 +418,18 @@ def _validate_numeric_field(
         )
         return
 
-    if not check_analyte_anchor(
+    anchor_passed, anchor_vacuous = check_analyte_anchor_detail(
         norm_note,
         norm_start,
         norm_end,
         policy.analyte_id,
         numeric_val,
         extra_anchors=policy.anchor_terms,
-    ):
+    )
+    anchor_counts[0] += 1
+    if anchor_vacuous:
+        anchor_counts[1] += 1
+    if not anchor_passed:
         violations.append(
             GuardViolation(
                 gate="grounding_guard",
@@ -760,6 +765,38 @@ def _validate_criterion_or_judgment(
                 )
                 return
 
+    # S-02 (warning-only): if boolean clinical_criterion defines anchor_terms, emit a
+    # non-blocking warning flag when none appear in the quote+sentence context.
+    if (
+        policy.field_kind == "clinical_criterion"
+        and policy.value_type == "bool"
+        and policy.anchor_terms
+        and policy.require_explicit_negation_for_absent
+    ):
+        any_anchored = False
+        for norm_start, norm_end, _, _, _q in found_spans:
+            norm_quote = norm_note[norm_start:norm_end]
+            lw = left_sentence_window(norm_note, norm_start, max_chars=160)
+            rw = right_sentence_window(norm_note, norm_end, max_chars=40)
+            ctx = f"{lw}{norm_quote} {rw}"
+            if any(
+                re.search(rf"\b{re.escape(term.casefold())}", ctx) is not None
+                for term in policy.anchor_terms
+            ):
+                any_anchored = True
+                break
+        if not any_anchored:
+            clinical_flags.append(
+                ClinicalFlag(
+                    field_name=policy.name,
+                    analyte_id=policy.analyte_id or policy.name,
+                    flag_code="boolean_anchor_unverified",
+                    canonical_value=_flag_canonical_value(raw_value),
+                    canonical_unit=None,
+                    severity="warning",
+                )
+            )
+
     if policy.value_type == "bool":
         if not isinstance(raw_value, bool):
             violations.append(
@@ -815,6 +852,7 @@ def run_grounding_guard(
     violations: list[GuardViolation] = []
     clinical_flags: list[ClinicalFlag] = []
     temporal_resolution_box: list[TemporalResolution] = ["resolved"]
+    anchor_counts: list[int] = [0, 0]  # [total, vacuous]
 
     for policy in spec.fields:
         field_data = _extract_field_dict(raw_parameters.get(policy.name))
@@ -841,6 +879,7 @@ def run_grounding_guard(
                 violations,
                 clinical_flags,
                 temporal_resolution_box,
+                anchor_counts,
             )
         else:
             _validate_criterion_or_judgment(
@@ -866,4 +905,6 @@ def run_grounding_guard(
         violations=violations,
         clinical_flags=clinical_flags,
         temporal_resolution=temporal_resolution_box[0],
+        anchor_checks_total=anchor_counts[0],
+        anchor_checks_vacuous=anchor_counts[1],
     )

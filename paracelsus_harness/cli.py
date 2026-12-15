@@ -124,6 +124,13 @@ def run_cmd(
     max_repair_turns: Annotated[
         int, typer.Option("--max-repair-turns", min=0, max=5, help="Max Targeted Repair turns.")
     ] = 2,
+    preset: Annotated[
+        str | None,
+        typer.Option(
+            "--preset",
+            help="Operating profile preset: 'safety' (M2, K=0) or 'coverage' (M3, K=2).",
+        ),
+    ] = None,
     abstain_on_incomplete: Annotated[
         bool,
         typer.Option(
@@ -158,6 +165,17 @@ def run_cmd(
     if missing_policy not in {"strict_clinical", "benchmark_zero_fill"}:
         typer.echo(f"Error: invalid --missing-policy: {missing_policy!r}", err=True)
         raise typer.Exit(code=2)
+    if preset is not None:
+        if preset == "safety":
+            max_repair_turns = 0
+        elif preset == "coverage":
+            max_repair_turns = 2
+        else:
+            typer.echo(
+                f"Error: invalid --preset: {preset!r} (expected 'safety' or 'coverage').",
+                err=True,
+            )
+            raise typer.Exit(code=2)
 
     patient_note = note if note is not None else note_file.read_text(encoding="utf-8")  # type: ignore[union-attr]
 
@@ -183,8 +201,14 @@ def run_cmd(
         )
 
     if result.outcome == "PARTIAL":
+        bounds_str = (
+            f" bounds=[{result.answer_bounds.min}, {result.answer_bounds.max}]"
+            if result.answer_bounds is not None
+            else ""
+        )
         typer.echo(
-            f"[PARTIAL] Incomplete calculation; unmentioned_fields={result.unmentioned_fields}",
+            f"[PARTIAL] Incomplete calculation; provisional_answer={result.provisional_answer}"
+            f"{bounds_str} unmentioned_fields={result.unmentioned_fields}",
             err=True,
         )
 
@@ -258,6 +282,13 @@ def eval_cmd(
         ),
     ] = False,
     max_repair_turns: Annotated[int, typer.Option("--max-repair-turns", min=0, max=5)] = 2,
+    preset: Annotated[
+        str | None,
+        typer.Option(
+            "--preset",
+            help="Operating profile preset: 'safety' (M2, K=0) or 'coverage' (M3, K=2).",
+        ),
+    ] = None,
     external_ood: Annotated[
         bool,
         typer.Option(
@@ -271,6 +302,18 @@ def eval_cmd(
 ) -> None:
     """Run benchmark evaluation or summarize a saved JSONL trace (--report)."""
     typer.echo(REGULATORY_DISCLAIMER, err=True)
+
+    if preset is not None:
+        if preset == "safety":
+            max_repair_turns = 0
+        elif preset == "coverage":
+            max_repair_turns = 2
+        else:
+            typer.echo(
+                f"Error: invalid --preset: {preset!r} (expected 'safety' or 'coverage').",
+                err=True,
+            )
+            raise typer.Exit(code=2)
 
     if external_ood:
         if report is not None:

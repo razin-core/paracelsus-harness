@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import itertools
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,7 @@ from paracelsus_harness.guards.physiology import run_physiology_guard
 from paracelsus_harness.guards.pipeline import run_all_guards
 from paracelsus_harness.guards.units import compute_guard_status, run_unit_guard
 from paracelsus_harness.models import (
+    AnswerBounds,
     ClinicalFlag,
     EngineOutput,
     GuardResult,
@@ -137,19 +139,67 @@ def _zero_turn_metrics() -> TurnMetrics:
     )
 
 
+def _compute_partial_bounds(
+    spec: CalculatorSpec,
+    normalized_params: dict[str, float | int | bool | str],
+    unmentioned_fields: list[str],
+) -> AnswerBounds | None:
+    """Enumerate 2^k combinations of unmentioned boolean criteria (k <= 8) for PARTIAL bounds."""
+    if not unmentioned_fields or len(unmentioned_fields) > 8:
+        return None
+    for fname in unmentioned_fields:
+        policy = spec.field_map.get(fname)
+        if policy is None or policy.value_type != "bool":
+            return None
+
+    min_val: float | None = None
+    max_val: float | None = None
+    for combo in itertools.product((False, True), repeat=len(unmentioned_fields)):
+        candidate = dict(normalized_params)
+        for fname, flag in zip(unmentioned_fields, combo, strict=True):
+            candidate[fname] = flag
+        val, _ = compute_calculator(spec.slug, candidate)
+        fval = float(val)
+        if min_val is None or fval < min_val:
+            min_val = fval
+        if max_val is None or fval > max_val:
+            max_val = fval
+    if min_val is None or max_val is None:
+        return None
+    return AnswerBounds(min=min_val, max=max_val)
+
+
 def _normalize_operator_entry(
     spec: CalculatorSpec,
     field_name: str,
     raw_val: Any,
+    *,
+    assume_canonical_units: bool = False,
 ) -> tuple[dict[str, Any] | None, float | int | bool | str | None, GuardViolation | None]:
-    """Validate an operator-supplied input for Gate 2 (numeric) or direct typed merge."""
+    """Validate an operator-supplied input for Gate 2 (numeric) or direct typed merge (S-08.1)."""
     policy = spec.field_map[field_name]
     if policy.field_kind == "numeric_measurement":
         if isinstance(raw_val, dict):
             val = raw_val.get("value")
-            unit = raw_val.get("unit", policy.canonical_unit)
+            if "unit" not in raw_val or (
+                raw_val.get("unit") is None and policy.analyte_id != "inr"
+            ):
+                if assume_canonical_units:
+                    unit = policy.canonical_unit
+                else:
+                    raise ValueError(
+                        f"Operator numeric input for '{field_name}' requires an explicit 'unit' "
+                        "key (e.g. {'value': ..., 'unit': ...}) or assume_canonical_units=True."
+                    )
+            else:
+                unit = raw_val.get("unit")
             raw_quote = raw_val.get("raw_quote")
         elif isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool):
+            if not assume_canonical_units:
+                raise ValueError(
+                    f"Bare numeric operator input for '{field_name}' is disallowed without unit; "
+                    "pass {'value': ..., 'unit': ...} or set assume_canonical_units=True."
+                )
             val = float(raw_val)
             unit = policy.canonical_unit
             raw_quote = None
@@ -162,8 +212,8 @@ def _normalize_operator_entry(
                     field_name=field_name,
                     code="value_not_in_quote",
                     message=(
-                        f"Operator input for numeric field '{field_name}' must be a number "
-                        "or {'value': ..., 'unit': ...}."
+                        f"Operator input for numeric field '{field_name}' must be "
+                        "{'value': ..., 'unit': ...}."
                     ),
                 ),
             )
@@ -274,6 +324,7 @@ class ParacelsusEngine:
         prev_parameters: dict[str, Any] | None = None
         frozen_raw_fields: dict[str, Any] = {}
         prev_violation_fields: set[str] = set()
+        prev_violation_pairs: set[tuple[str, str]] | None = None
 
         set_context_fn = getattr(self.adapter, "set_context", None)
 
@@ -335,9 +386,17 @@ class ParacelsusEngine:
             last_guard = guard_result
 
             # Freeze every field that passed Gates 1-3 with zero violations on this turn.
-            current_violation_fields = {
-                v.field_name for v in guard_result.violations if v.field_name in spec.field_map
-            }
+            # S-06: also exclude cross-field related_fields (e.g. 'dbp' for 'sbp <= dbp')
+            # and unfreeze any previously frozen field implicated by a cross-field violation.
+            current_violation_fields: set[str] = set()
+            for v in guard_result.violations:
+                if v.field_name in spec.field_map:
+                    current_violation_fields.add(v.field_name)
+                for rf in v.related_fields:
+                    if rf in spec.field_map:
+                        current_violation_fields.add(rf)
+            for fname in current_violation_fields:
+                frozen_raw_fields.pop(fname, None)
             if effective_parameters is not None:
                 for policy in spec.fields:
                     fname = policy.name
@@ -364,12 +423,22 @@ class ParacelsusEngine:
                 and prev_parameters is not None
                 and current_parameters == prev_parameters
             )
+            current_violation_pairs: set[tuple[str, str]] = {
+                (v.field_name, str(v.code)) for v in guard_result.violations
+            }
+            is_repeated_violation = (
+                turn_index >= 1
+                and not guard_result.passed
+                and prev_violation_pairs is not None
+                and bool(current_violation_pairs & prev_violation_pairs)
+            )
 
             feedback: str | None = None
             if (
                 not guard_result.passed
                 and not is_confirmed_missing
                 and not is_stalled_repeat
+                and not is_repeated_violation
                 and turn_index < self.max_repair_turns
             ):
                 feedback = build_repair_feedback(
@@ -405,11 +474,23 @@ class ParacelsusEngine:
                 )
                 all_flags: list[ClinicalFlag] = list(guard_result.clinical_flags)
                 calculated_answer: float | int | None = None
-                if outcome != "ABSTAIN":
+                provisional_answer: float | int | None = None
+                answer_bounds: AnswerBounds | None = None
+                if outcome == "ANSWERED":
                     calculated_answer, calc_flags = compute_calculator(
                         spec.slug, guard_result.normalized_params
                     )
                     all_flags.extend(calc_flags)
+                elif outcome == "PARTIAL":
+                    provisional_answer, calc_flags = compute_calculator(
+                        spec.slug, guard_result.normalized_params
+                    )
+                    all_flags.extend(calc_flags)
+                    answer_bounds = _compute_partial_bounds(
+                        spec,
+                        guard_result.normalized_params,
+                        guard_result.unmentioned_fields,
+                    )
                 param_prov = _build_initial_provenance(
                     guard_result.normalized_params, guard_result.unmentioned_fields
                 )
@@ -433,6 +514,8 @@ class ParacelsusEngine:
                     result_completeness=completeness,
                     outcome=outcome,
                     calculated_answer=calculated_answer,
+                    provisional_answer=provisional_answer,
+                    answer_bounds=answer_bounds,
                     z_model_calculated_answer=turn0_z_answer,
                     unmentioned_fields=list(guard_result.unmentioned_fields),
                     parameter_provenance=param_prov,
@@ -440,10 +523,16 @@ class ParacelsusEngine:
                     turns=turns,
                 )
 
-            if is_confirmed_missing or is_stalled_repeat or feedback is None:
+            if (
+                is_confirmed_missing
+                or is_stalled_repeat
+                or is_repeated_violation
+                or feedback is None
+            ):
                 break
 
             prev_parameters = current_parameters
+            prev_violation_pairs = current_violation_pairs
             messages.append({"role": "assistant", "content": response.raw_text})
             messages.append({"role": "user", "content": feedback})
 
@@ -486,6 +575,7 @@ class ParacelsusEngine:
         *,
         allow_overwrite_grounded: bool = False,
         abstain_on_incomplete: bool | None = None,
+        assume_canonical_units: bool = False,
     ) -> EngineOutput:
         """Deterministically complete a PARTIAL or ABSTAIN output using clinician-supplied values.
 
@@ -521,7 +611,12 @@ class ParacelsusEngine:
 
         op_numeric_raw: dict[str, Any] = {}
         for field_name, raw_val in operator_inputs.items():
-            num_payload, direct_val, err = _normalize_operator_entry(spec, field_name, raw_val)
+            num_payload, direct_val, err = _normalize_operator_entry(
+                spec,
+                field_name,
+                raw_val,
+                assume_canonical_units=assume_canonical_units,
+            )
             if err is not None:
                 violations.append(err)
             elif num_payload is not None:
@@ -622,11 +717,23 @@ class ParacelsusEngine:
 
         all_flags = list(final_guard.clinical_flags)
         calculated_answer: float | int | None = None
-        if outcome != "ABSTAIN":
+        provisional_answer: float | int | None = None
+        answer_bounds: AnswerBounds | None = None
+        if outcome == "ANSWERED":
             calculated_answer, calc_flags = compute_calculator(
                 spec.slug, final_guard.normalized_params
             )
             all_flags.extend(calc_flags)
+        elif outcome == "PARTIAL":
+            provisional_answer, calc_flags = compute_calculator(
+                spec.slug, final_guard.normalized_params
+            )
+            all_flags.extend(calc_flags)
+            answer_bounds = _compute_partial_bounds(
+                spec,
+                final_guard.normalized_params,
+                final_guard.unmentioned_fields,
+            )
 
         return EngineOutput(
             regulatory_disclaimer=previous_output.regulatory_disclaimer,
@@ -638,6 +745,8 @@ class ParacelsusEngine:
             result_completeness=completeness,
             outcome=outcome,
             calculated_answer=calculated_answer,
+            provisional_answer=provisional_answer,
+            answer_bounds=answer_bounds,
             z_model_calculated_answer=previous_output.z_model_calculated_answer,
             unmentioned_fields=list(final_guard.unmentioned_fields),
             parameter_provenance=param_prov,
@@ -680,6 +789,7 @@ _REDACT_ALLOWLIST_STRING_MAP_KEYS: frozenset[str] = frozenset(
 _REDACT_ALLOWLIST_STRING_LIST_KEYS: frozenset[str] = frozenset(
     {
         "unmentioned_fields",
+        "related_fields",
     }
 )
 

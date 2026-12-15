@@ -149,7 +149,13 @@ def test_summarize_m123_and_m0_and_markdown(tmp_path: Path) -> None:
 
     gate_report = run_offline_gate_ablation(jsonl_path=m123_path, cases_by_id=cases_by_id)
     assert gate_report.n_total == 2
-    assert set(gate_report.stages.keys()) == {"M2_no_guards", "M2_G1", "M2_G1_G2", "M2_full"}
+    assert set(gate_report.stages.keys()) == {
+        "M2_raw",
+        "M2_convert",
+        "M2_G1",
+        "M2_G1_G2",
+        "M2_full",
+    }
     assert gate_report.stages["M2_full"].n_answered == 1
     assert gate_report.stages["M2_full"].n_correct == 1
     assert gate_report.gate_trigger_counts["gate1_grounding"] == 1
@@ -204,7 +210,11 @@ def test_m2_partial_not_counted_as_answered_under_strict_clinical(tmp_path: Path
         mode="eval",
     )
     assert out.outcome == "PARTIAL"
-    assert out.calculated_answer == 3
+    assert out.calculated_answer is None
+    assert out.provisional_answer == 3
+    assert out.answer_bounds is not None
+    assert out.answer_bounds.min == 3.0
+    assert out.answer_bounds.max == 8.0
     assert out.unmentioned_fields
 
     m123_path = tmp_path / "strict_partial.jsonl"

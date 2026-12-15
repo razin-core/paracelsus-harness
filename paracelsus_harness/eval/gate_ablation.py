@@ -48,6 +48,8 @@ class OfflineGateAblationReport:
     gate_trigger_counts: dict[str, int]
     gate_false_reject_counts: dict[str, int]
     repair_regressions_by_final_status: dict[str, int]
+    repair_regressions_by_class: dict[str, int]
+    anchor_vacuous_rate: float = 0.0
 
 
 def _extract_unguarded_params(
@@ -170,13 +172,15 @@ def run_offline_gate_ablation(
     jsonl_path: Path,
     cases_by_id: dict[str, BenchmarkCase],
 ) -> OfflineGateAblationReport:
-    """Replay saved Turn-0 JSONL traces through M2_no_guards -> M2_G1 -> M2_G1_G2 -> M2_full."""
-    stage_names = ("M2_no_guards", "M2_G1", "M2_G1_G2", "M2_full")
+    """Replay Turn-0 JSONL traces through M2_raw -> M2_convert -> M2_G1 -> M2_G1_G2 -> M2_full."""
+    stage_names = ("M2_raw", "M2_convert", "M2_G1", "M2_G1_G2", "M2_full")
     answered_counts = {s: 0 for s in stage_names}
     correct_counts = {s: 0 for s in stage_names}
     gate_triggers = {"gate1_grounding": 0, "gate2_units": 0, "gate3_physiology": 0}
     gate_false_rejects = {"gate1_grounding": 0, "gate2_units": 0, "gate3_physiology": 0}
     reg_by_status = {"present": 0, "absent": 0, "not_mentioned": 0}
+    anchor_total = 0
+    anchor_vacuous = 0
 
     model_id = "unknown"
     n_total = 0
@@ -201,7 +205,7 @@ def run_offline_gate_ablation(
             else None
         )
 
-        # Stage 1: M2_no_guards (Python arithmetic directly on Turn-0 extracted numbers)
+        # Stage 1: M2_raw (Python arithmetic directly on Turn-0 extracted numbers, no unit conv)
         no_guard_params = (
             _extract_unguarded_params(
                 spec,
@@ -212,19 +216,19 @@ def run_offline_gate_ablation(
             if raw_params is not None
             else None
         )
-        ans_no_guards = _try_compute(spec.slug, no_guard_params)
-        corr_no_guards = grade_prediction(
-            ans_no_guards,
+        ans_raw = _try_compute(spec.slug, no_guard_params)
+        corr_raw = grade_prediction(
+            ans_raw,
             ground_truth=case.ground_truth,
             lower_limit=case.lower_limit,
             upper_limit=case.upper_limit,
         )
-        if ans_no_guards is not None:
-            answered_counts["M2_no_guards"] += 1
-            if corr_no_guards:
-                correct_counts["M2_no_guards"] += 1
+        if ans_raw is not None:
+            answered_counts["M2_raw"] += 1
+            if corr_raw:
+                correct_counts["M2_raw"] += 1
 
-        # Also check converted-unit oracle for gate false-reject attribution
+        # Stage 2: M2_convert (deterministic unit conversion without Gate 1-3 blocking)
         oracle_conv_params = (
             _extract_unguarded_params(
                 spec,
@@ -235,14 +239,19 @@ def run_offline_gate_ablation(
             if raw_params is not None
             else None
         )
+        ans_convert = _try_compute(spec.slug, oracle_conv_params)
         oracle_correct = grade_prediction(
-            _try_compute(spec.slug, oracle_conv_params),
+            ans_convert,
             ground_truth=case.ground_truth,
             lower_limit=case.lower_limit,
             upper_limit=case.upper_limit,
         )
+        if ans_convert is not None:
+            answered_counts["M2_convert"] += 1
+            if oracle_correct:
+                correct_counts["M2_convert"] += 1
 
-        # Stages 2-4: Gate 1 -> Gate 2 -> Gate 3
+        # Stages 3-5: Gate 1 -> Gate 2 -> Gate 3
         if raw_params is not None and case.patient_note is not None:
             g1 = run_grounding_guard(
                 spec,
@@ -251,6 +260,8 @@ def run_offline_gate_ablation(
                 temporal_mode=out.temporal_mode,
                 missing_criterion_policy=out.missing_criterion_policy,
             )
+            anchor_total += g1.anchor_checks_total
+            anchor_vacuous += g1.anchor_checks_vacuous
             g2 = run_unit_guard(spec, raw_params, g1)
             g3 = run_physiology_guard(
                 spec,
@@ -332,12 +343,10 @@ def run_offline_gate_ablation(
             upper_limit=case.upper_limit,
         )
         if was_candidate and m3_answered and not m3_correct:
-            last_turn = out.turns[-1]
-            if (
-                isinstance(last_turn.parsed_payload, dict)
-                and isinstance(last_turn.parsed_payload.get("parameters"), dict)
-            ):
-                fparams: dict[str, Any] = last_turn.parsed_payload["parameters"]
+            from paracelsus_harness.eval.report import _reconstruct_effective_final_params
+
+            fparams = _reconstruct_effective_final_params(out)
+            if fparams:
                 t0_viol = {v.field_name for v in t0.guard_result.violations} if t0 else set()
                 seen: set[str] = set()
                 for fname in t0_viol or set(fparams.keys()):
@@ -358,4 +367,6 @@ def run_offline_gate_ablation(
         gate_trigger_counts=gate_triggers,
         gate_false_reject_counts=gate_false_rejects,
         repair_regressions_by_final_status=reg_by_status,
+        repair_regressions_by_class=dict(reg_by_status),
+        anchor_vacuous_rate=(anchor_vacuous / anchor_total) if anchor_total else 0.0,
     )

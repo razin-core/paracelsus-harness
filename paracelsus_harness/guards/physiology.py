@@ -177,6 +177,7 @@ def run_physiology_guard(
                     ),
                     extracted_value=float(sbp_raw),
                     extracted_unit="mmHg",
+                    related_fields=["dbp"],
                 )
             )
 
@@ -190,4 +191,6 @@ def run_physiology_guard(
         violations=violations,
         clinical_flags=clinical_flags,
         temporal_resolution=unit_result.temporal_resolution,
+        anchor_checks_total=unit_result.anchor_checks_total,
+        anchor_checks_vacuous=unit_result.anchor_checks_vacuous,
     )

@@ -68,6 +68,53 @@ class CaseEvalRecord:
     m2_is_correct: bool | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class McNemarResult:
+    """Exact two-sided McNemar test over paired binary outcomes (S-07)."""
+
+    b_only_a_correct: int
+    c_only_b_correct: int
+    p_value: float
+    n_paired: int
+
+
+def mcnemar_exact_pvalue(b: int, c: int) -> float:
+    """Exact two-sided McNemar binomial p-value for discordant pair counts (b, c)."""
+    if b < 0 or c < 0:
+        raise ValueError(f"Discordant counts must be non-negative: b={b}, c={c}")
+    n = b + c
+    if n == 0:
+        return 1.0
+    k = min(b, c)
+    tail = sum(math.comb(n, i) for i in range(k + 1)) / (2.0**n)
+    return min(1.0, 2.0 * tail)
+
+
+def compute_mcnemar_test(
+    records_a: list[CaseEvalRecord],
+    records_b: list[CaseEvalRecord],
+) -> McNemarResult:
+    """Compute exact two-sided McNemar test on overall correctness for shared case_ids."""
+    a_by_id = {r.case_id: (r.answered and r.is_correct) for r in records_a}
+    b_by_id = {r.case_id: (r.answered and r.is_correct) for r in records_b}
+    shared = sorted(set(a_by_id.keys()) & set(b_by_id.keys()))
+    only_a = 0
+    only_b = 0
+    for cid in shared:
+        ca = a_by_id[cid]
+        cb = b_by_id[cid]
+        if ca and not cb:
+            only_a += 1
+        elif cb and not ca:
+            only_b += 1
+    return McNemarResult(
+        b_only_a_correct=only_a,
+        c_only_b_correct=only_b,
+        p_value=mcnemar_exact_pvalue(only_a, only_b),
+        n_paired=len(shared),
+    )
+
+
 def compute_eval_metrics(
     *,
     model_id: str,
@@ -82,6 +129,8 @@ def compute_eval_metrics(
     gate_trigger_counts: dict[str, int] | None = None,
     gate_false_reject_counts: dict[str, int] | None = None,
     repair_regressions_by_final_status: dict[str, int] | None = None,
+    repair_regressions_by_class: dict[str, int] | None = None,
+    anchor_vacuous_rate: float = 0.0,
 ) -> EvalMetrics:
     """Aggregate case-level records into EvalMetrics with Wilson CIs and repair net effect."""
     n_total = len(records)
@@ -204,6 +253,8 @@ def compute_eval_metrics(
         repair_transitions=repair_transitions,
         repair_regressions_by_calculator=dict(sorted(regressions_by_calc.items())),
         repair_regressions_by_final_status=dict(repair_regressions_by_final_status or {}),
+        repair_regressions_by_class=dict(repair_regressions_by_class or {}),
+        anchor_vacuous_rate=anchor_vacuous_rate,
         m0_unparsed_pct=m0_unparsed_pct,
         valid_json_pct=valid_json_pct,
         latency_p50_ms=percentile(latencies, 50.0),

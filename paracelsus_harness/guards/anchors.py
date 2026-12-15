@@ -79,9 +79,9 @@ _SELF_ANCHORING_UNIT_RE: dict[str, re.Pattern[str]] = {
 }
 
 
-def _find_value_offset_in_quote(norm_quote: str, value: float | None) -> int:
+def _find_value_span_in_quote(norm_quote: str, value: float | None) -> tuple[int, int]:
     if value is None:
-        return 0
+        return (0, 0)
     for match in NUMBER_RE.finditer(norm_quote):
         token = match.group(0).replace(",", "")
         try:
@@ -89,11 +89,11 @@ def _find_value_offset_in_quote(norm_quote: str, value: float | None) -> int:
         except ValueError:
             continue
         if abs(num - value) <= 1e-6 * max(1.0, abs(value)):
-            return match.start()
-    return 0
+            return (match.start(), match.end())
+    return (0, 0)
 
 
-def check_analyte_anchor(
+def check_analyte_anchor_detail(
     norm_note: str,
     norm_start: int,
     norm_end: int,
@@ -102,22 +102,26 @@ def check_analyte_anchor(
     *,
     extra_anchors: tuple[str, ...] = (),
     left_window_chars: int = 60,
-) -> bool:
-    """Verify the nearest preceding analyte anchor matches target analyte_id.
+) -> tuple[bool, bool]:
+    """Return ``(passed, is_vacuous)`` for nearest-preceding analyte-anchor check (S-03).
 
-    Prevents cross-analyte substitution on dense lab lines such as
-    'BMP: Na 140 / K 4.2 / Cr 1.2 / Bilirubin 0.8' (citing 0.8 as creatinine fails
-    because the nearest anchor before 0.8 is bilirubin, not creatinine).
+    - Rejects cross-analyte substitution on dense lab lines such as
+      ``'BMP: Na 140 / K 4.2 / Cr 1.2 / Bilirubin 0.8'``.
+    - Does NOT accept an anchor appearing *after* the value across another number or
+      competing analyte (e.g. ``'0.8 mg/dL bilirubin, creatinine 1.2 mg/dL'`` when
+      citing ``0.8`` as creatinine).
+    - ``is_vacuous=True`` when no known analyte anchor was found anywhere in the quote
+      or left window (negative-conflict fallback).
     """
     if not analyte_id or analyte_id not in ANALYTE_ANCHOR_PATTERNS:
-        return True
+        return (True, True)
 
     norm_quote = norm_note[norm_start:norm_end]
-    val_rel = _find_value_offset_in_quote(norm_quote, value)
+    val_rel, val_end = _find_value_span_in_quote(norm_quote, value)
     val_abs = norm_start + val_rel
     compatible = _COMPATIBLE_ANCHOR_GROUPS.get(analyte_id, frozenset({analyte_id}))
 
-    # If raw_quote itself explicitly names a competing analyte before the value, reject immediately.
+    # 1. Check quote_prefix (text inside raw_quote before the number)
     quote_prefix = norm_quote[:val_rel]
     if quote_prefix:
         q_nearest_end = -1
@@ -130,21 +134,52 @@ def check_analyte_anchor(
                         q_nearest_ids = {cand_id}
                     elif match.end() == q_nearest_end:
                         q_nearest_ids.add(cand_id)
+        for term in extra_anchors:
+            pat = re.compile(rf"\b{re.escape(term.casefold())}\b")
+            for match in pat.finditer(quote_prefix):
+                if match.end() > q_nearest_end:
+                    q_nearest_end = match.end()
+                    q_nearest_ids = {analyte_id}
+                elif match.end() == q_nearest_end:
+                    q_nearest_ids.add(analyte_id)
         if q_nearest_end >= 0:
-            return bool(q_nearest_ids & compatible)
+            return (bool(q_nearest_ids & compatible), False)
 
-    # Self-identifying quote (e.g. "65yo", "5'10\"", "170 lb", "100 bpm", "1.2 mg/dL creatinine")
-    # passes unless a competing anchor appeared inside quote_prefix above.
-    for pat in ANALYTE_ANCHOR_PATTERNS[analyte_id]:
-        if pat.search(norm_quote) is not None:
-            return True
-    for term in extra_anchors:
-        if re.search(rf"\b{re.escape(term.casefold())}\b", norm_quote) is not None:
-            return True
+    # 2. Check quote_suffix (text after the number, strictly BEFORE any next number or clause break)
+    quote_suffix = norm_quote[val_end:]
+    if quote_suffix:
+        next_num = NUMBER_RE.search(quote_suffix)
+        bounded_suffix = quote_suffix[: next_num.start()] if next_num is not None else quote_suffix
+        # Also stop at comma/semicolon clause boundaries to avoid stealing next lab's label
+        bounded_suffix = re.split(r"[,;]", bounded_suffix, maxsplit=1)[0]
+        s_first_start: int | None = None
+        s_first_ids: set[str] = set()
+        for cand_id, patterns in ANALYTE_ANCHOR_PATTERNS.items():
+            for pat in patterns:
+                s_match = pat.search(bounded_suffix)
+                if s_match is not None:
+                    if s_first_start is None or s_match.start() < s_first_start:
+                        s_first_start = s_match.start()
+                        s_first_ids = {cand_id}
+                    elif s_match.start() == s_first_start:
+                        s_first_ids.add(cand_id)
+        for term in extra_anchors:
+            t_match = re.search(rf"\b{re.escape(term.casefold())}\b", bounded_suffix)
+            if t_match is not None:
+                if s_first_start is None or t_match.start() < s_first_start:
+                    s_first_start = t_match.start()
+                    s_first_ids = {analyte_id}
+                elif t_match.start() == s_first_start:
+                    s_first_ids.add(analyte_id)
+        if s_first_start is not None:
+            return (bool(s_first_ids & compatible), False)
+
+    # 3. Self-identifying unit inside raw_quote (e.g. "65yo", "5'10\"", "170 lb", "100 bpm")
     self_unit_re = _SELF_ANCHORING_UNIT_RE.get(analyte_id)
     if self_unit_re is not None and self_unit_re.search(norm_quote) is not None:
-        return True
+        return (True, False)
 
+    # 4. Left sentence window before the value in norm_note
     left_ctx = left_sentence_window(norm_note, val_abs, max_chars=left_window_chars)
 
     nearest_end = -1
@@ -169,11 +204,33 @@ def check_analyte_anchor(
                 nearest_analytes.add(analyte_id)
 
     if nearest_end >= 0:
-        return bool(nearest_analytes & compatible)
+        return (bool(nearest_analytes & compatible), False)
 
-    # Negative-conflict mode: when no competing known analyte anchor appears in quote_prefix
-    # or left_ctx (e.g. tabular lab rows or long prose), do not false-reject.
-    return True
+    # Negative-conflict fallback: no known analyte anchor found -> pass vacuously
+    return (True, True)
+
+
+def check_analyte_anchor(
+    norm_note: str,
+    norm_start: int,
+    norm_end: int,
+    analyte_id: str | None,
+    value: float | None,
+    *,
+    extra_anchors: tuple[str, ...] = (),
+    left_window_chars: int = 60,
+) -> bool:
+    """Verify the nearest preceding analyte anchor matches target analyte_id."""
+    passed, _vacuous = check_analyte_anchor_detail(
+        norm_note,
+        norm_start,
+        norm_end,
+        analyte_id,
+        value,
+        extra_anchors=extra_anchors,
+        left_window_chars=left_window_chars,
+    )
+    return passed
 
 
 def has_analyte_numeric_mention(text_slice: str, analyte_id: str | None) -> bool:

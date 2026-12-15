@@ -125,11 +125,12 @@ def has_negation_without_override(segment: str, *, norm_quote: str = "") -> bool
 
 
 def has_post_negation(right_window: str) -> bool:
-    """Return True if a post-quote negation marker follows within the same clause."""
+    """Return True if a post-quote negation marker follows within the same clause (S-03)."""
+    clause = re.split(r"[,;:]", right_window, maxsplit=1)[0]
     for pat in POST_NEGATION_PATTERNS:
-        match = pat.search(right_window)
+        match = pat.search(clause)
         if match is not None:
-            before = right_window[: match.start()]
+            before = clause[: match.start()]
             if not re.search(r"\b(?:but|however|although|though)\b", before):
                 return True
     return False
@@ -140,15 +141,15 @@ def has_explicit_negation_evidence(
     norm_quote: str,
     right_window: str,
 ) -> bool:
-    """Return True if an 'absent' criterion is backed by explicit negation evidence."""
+    """Return True if an 'absent' criterion is backed by explicit negation evidence (S-01)."""
     combined = f"{left_window}{norm_quote}"
     if has_negation_without_override(combined, norm_quote=norm_quote):
         return True
     if has_post_negation(right_window):
         return True
-    # Also accept standalone negative/unremarkable words inside the quote itself.
+    # S-01: exclude generic standalone 'normal'/'not' without left/post negation or normal_antonym.
     if re.search(
-        r"\b(?:non[a-z]+|neg(?:ative)?|none|nil|normal|unremarkable|non-?contributory|not)\b",
+        r"\b(?:non[a-z]+|neg(?:ative)?|none|nil|unremarkable|non-?contributory)\b",
         norm_quote,
     ):
         return True

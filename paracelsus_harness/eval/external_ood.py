@@ -135,6 +135,9 @@ def grade_external_ood_output(
 ) -> ExternalOODCaseResult:
     """Grade one EngineOutput against an ExternalOODCase specification."""
     gates_triggered = _extract_triggered_gates(out)
+    effective_answer = (
+        out.calculated_answer if out.calculated_answer is not None else out.provisional_answer
+    )
     score_correct: bool | None = None
     if (
         case.ground_truth is not None
@@ -142,7 +145,7 @@ def grade_external_ood_output(
         and case.upper_limit is not None
     ):
         score_correct = grade_prediction(
-            out.calculated_answer,
+            effective_answer,
             ground_truth=case.ground_truth,
             lower_limit=case.lower_limit,
             upper_limit=case.upper_limit,

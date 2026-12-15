@@ -111,7 +111,7 @@ def test_generate_ablation_report_stamps_metadata_and_copies_m0(
     assert len(metrics_list) == 4  # M0, M1, M2, M3
 
     # Manifest stamps
-    assert manifest["guard_version"] == GUARD_VERSION == "0.2.0"
+    assert manifest["guard_version"] == GUARD_VERSION == "0.3.0"
     assert manifest["missing_criterion_policy"] == policy
     assert manifest["source_commit"] == "abc1234"
 
@@ -119,7 +119,7 @@ def test_generate_ablation_report_stamps_metadata_and_copies_m0(
     saved_metrics = json.loads((out_dir / "ablation_metrics.json").read_text(encoding="utf-8"))
     assert len(saved_metrics) == 4
     for row in saved_metrics:
-        assert row["guard_version"] == "0.2.0"
+        assert row["guard_version"] == GUARD_VERSION
         assert row["missing_criterion_policy"] == policy
         assert row["source_commit"] == "abc1234"
     assert (out_dir / "ablation_table.md").exists()

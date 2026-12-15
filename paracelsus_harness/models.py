@@ -136,6 +136,7 @@ class GuardViolation(BaseModel):
     extracted_value: float | str | bool | None = None
     extracted_unit: str | None = None
     raw_quote: str | None = None
+    related_fields: list[str] = Field(default_factory=list)
 
 
 class ClinicalFlag(BaseModel):
@@ -160,6 +161,8 @@ class GuardResult(BaseModel):
     violations: list[GuardViolation] = Field(default_factory=list)
     clinical_flags: list[ClinicalFlag] = Field(default_factory=list)
     temporal_resolution: TemporalResolution = "resolved"
+    anchor_checks_total: int = 0
+    anchor_checks_vacuous: int = 0
 
 
 class TurnMetrics(BaseModel):
@@ -206,6 +209,15 @@ class ProvenanceMeta(BaseModel):
     research_only: Literal[True] = True
 
 
+class AnswerBounds(BaseModel):
+    """Deterministic [min, max] score interval over unmentioned boolean criteria (S-05)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    min: float
+    max: float
+
+
 class EngineOutput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -219,6 +231,8 @@ class EngineOutput(BaseModel):
     result_completeness: ResultCompleteness = "complete"
     outcome: OutcomeType
     calculated_answer: float | int | None = None
+    provisional_answer: float | int | None = None
+    answer_bounds: AnswerBounds | None = None
     z_model_calculated_answer: float | None = None
     unmentioned_fields: list[str] = Field(default_factory=list)
     parameter_provenance: dict[str, ParameterSource] = Field(default_factory=dict)
@@ -273,6 +287,8 @@ class EvalMetrics(BaseModel):
     repair_transitions: RepairTransitions = Field(default_factory=RepairTransitions)
     repair_regressions_by_calculator: dict[str, int] = Field(default_factory=dict)
     repair_regressions_by_final_status: dict[str, int] = Field(default_factory=dict)
+    repair_regressions_by_class: dict[str, int] = Field(default_factory=dict)
+    anchor_vacuous_rate: float = 0.0
     m0_unparsed_pct: float = 0.0
     valid_json_pct: float
     latency_p50_ms: float

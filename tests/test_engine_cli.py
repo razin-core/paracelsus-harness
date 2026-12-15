@@ -149,7 +149,11 @@ def test_engine_result_completeness_zero_filled_vs_incomplete() -> None:
     )
     assert out_strict.outcome == "PARTIAL"
     assert out_strict.result_completeness == "incomplete"
-    assert out_strict.calculated_answer == 1
+    assert out_strict.calculated_answer is None
+    assert out_strict.provisional_answer == 1
+    assert out_strict.answer_bounds is not None
+    assert out_strict.answer_bounds.min == 1.0
+    assert out_strict.answer_bounds.max == 7.0
     assert out_strict.parameter_provenance["age"] == "extracted"
     assert out_strict.parameter_provenance["chf"] == "default_zero_fill"
 
