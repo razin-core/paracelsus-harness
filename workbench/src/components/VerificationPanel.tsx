@@ -1,0 +1,565 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Pencil,
+  RotateCcw,
+  ShieldOff,
+  X,
+} from "lucide-react";
+import type {
+  CalculatorFieldInfo,
+  CalculatorInfo,
+  CaseDetailResponse,
+  ParameterSource,
+} from "../types/api";
+import { HarnessTraceAccordion } from "./HarnessTraceAccordion";
+import { PartialResumeDrawer } from "./PartialResumeDrawer";
+
+interface VerificationPanelProps {
+  detail: CaseDetailResponse;
+  calculator: CalculatorInfo | undefined;
+  activeField: string | null;
+  lockedField: string | null;
+  isOverridden: boolean;
+  submittingResume: boolean;
+  resumeError: string | null;
+  onHoverField: (field: string | null) => void;
+  onSelectField: (field: string) => void;
+  onResume: (
+    operatorInputs: Record<string, unknown>,
+    allowOverwriteGrounded: boolean
+  ) => Promise<void>;
+  onResetReplay: () => void;
+}
+
+function formatNum(val: number | null | undefined): string {
+  if (val === null || val === undefined) return "—";
+  if (Number.isInteger(val)) return String(val);
+  return Number(val.toFixed(2)).toString();
+}
+
+function formatParamValue(
+  val: number | boolean | string | undefined,
+  unit: string | null | undefined
+): string {
+  if (val === undefined) return "—";
+  if (typeof val === "boolean") return val ? "True" : "False";
+  if (typeof val === "number") {
+    const numStr = Number.isInteger(val) ? String(val) : Number(val.toFixed(3)).toString();
+    return unit && unit !== "dimensionless" ? `${numStr} ${unit}` : numStr;
+  }
+  return String(val);
+}
+
+export function VerificationPanel({
+  detail,
+  calculator,
+  activeField,
+  lockedField,
+  isOverridden,
+  submittingResume,
+  resumeError,
+  onHoverField,
+  onSelectField,
+  onResume,
+  onResetReplay,
+}: VerificationPanelProps) {
+  const tableRef = useRef<HTMLDivElement | null>(null);
+  const [editingField, setEditingField] = useState<string | null>(null);
+  const [editBool, setEditBool] = useState<boolean>(false);
+  const [editEnum, setEditEnum] = useState<string>("");
+  const [editNum, setEditNum] = useState<string>("");
+  const [editUnit, setEditUnit] = useState<string>("");
+  const [editError, setEditError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setEditingField(null);
+    setEditError(null);
+  }, [detail.case_id, detail.run_id]);
+
+  // Scroll matching parameter row into view when a span is clicked/hovered on the left
+  useEffect(() => {
+    const target = lockedField;
+    if (!target || !tableRef.current) return;
+    const row = tableRef.current.querySelector<HTMLElement>(
+      `tr[data-field="${CSS.escape(target)}"]`
+    );
+    if (row) {
+      row.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [lockedField]);
+
+  const fieldMap = useMemo(() => {
+    const map = new Map<string, CalculatorFieldInfo>();
+    for (const f of calculator?.fields ?? []) {
+      map.set(f.name, f);
+    }
+    return map;
+  }, [calculator]);
+
+  const orderedFieldNames = useMemo(() => {
+    const ordered: string[] = [];
+    const seen = new Set<string>();
+    for (const f of calculator?.fields ?? []) {
+      ordered.push(f.name);
+      seen.add(f.name);
+    }
+    for (const k of Object.keys(detail.normalized_params)) {
+      if (!seen.has(k)) {
+        ordered.push(k);
+        seen.add(k);
+      }
+    }
+    for (const k of detail.unmentioned_fields) {
+      if (!seen.has(k)) {
+        ordered.push(k);
+        seen.add(k);
+      }
+    }
+    return ordered;
+  }, [calculator, detail.normalized_params, detail.unmentioned_fields]);
+
+  const spanByField = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const s of detail.verified_spans) {
+      if (!map.has(s.field_name)) {
+        map.set(s.field_name, s.raw_quote);
+      }
+    }
+    return map;
+  }, [detail.verified_spans]);
+
+  const criterionStatusByField = useMemo(() => {
+    const lastTurn = detail.turns[detail.turns.length - 1];
+    const params = (lastTurn?.parsed_payload?.parameters ?? {}) as Record<
+      string,
+      { status?: string } | undefined
+    >;
+    const map = new Map<string, string>();
+    for (const [k, v] of Object.entries(params)) {
+      if (v && typeof v.status === "string") {
+        map.set(k, v.status);
+      }
+    }
+    return map;
+  }, [detail.turns]);
+
+  const startInlineEdit = (name: string) => {
+    const info = fieldMap.get(name);
+    const current = detail.normalized_params[name];
+    setEditError(null);
+    setEditingField(name);
+    if (!info || info.value_type === "bool") {
+      setEditBool(typeof current === "boolean" ? !current : true);
+    } else if (info.value_type === "enum") {
+      setEditEnum(typeof current === "string" ? current : (info.enum_values?.[0] ?? ""));
+    } else {
+      setEditNum(typeof current === "number" ? String(current) : "");
+      setEditUnit(info.canonical_unit ?? info.accepted_units[0] ?? "dimensionless");
+    }
+  };
+
+  const commitInlineEdit = async (name: string) => {
+    const info = fieldMap.get(name);
+    setEditError(null);
+    let valuePayload: unknown;
+    if (!info || info.value_type === "bool") {
+      valuePayload = editBool;
+    } else if (info.value_type === "enum") {
+      valuePayload = editEnum;
+    } else {
+      const parsed = Number(editNum);
+      if (!Number.isFinite(parsed)) {
+        setEditError("Enter a valid number.");
+        return;
+      }
+      // S-08.1: explicit {value, unit} required
+      valuePayload = { value: parsed, unit: editUnit };
+    }
+    await onResume({ [name]: valuePayload }, true);
+    setEditingField(null);
+  };
+
+  const highlightedField = activeField ?? lockedField;
+  const primaryViolation = detail.violations[0];
+  const bounds = detail.answer_bounds;
+  const provisionalPct =
+    bounds && detail.provisional_answer !== null && bounds.max > bounds.min
+      ? Math.max(
+          0,
+          Math.min(
+            100,
+            ((detail.provisional_answer - bounds.min) / (bounds.max - bounds.min)) * 100
+          )
+        )
+      : 0;
+
+  return (
+    <section className="pane pane-verify" aria-label="Verification and Provenance">
+      {/* Outcome Header */}
+      <header className={`outcome-header outcome-${detail.outcome.toLowerCase()}`}>
+        <div className="outcome-top-row">
+          <div className="outcome-status-cluster">
+            {detail.outcome === "ANSWERED" && (
+              <span className="status-badge status-answered">
+                <CheckCircle2 size={14} aria-hidden="true" />
+                ANSWERED
+              </span>
+            )}
+            {detail.outcome === "PARTIAL" && (
+              <span className="status-badge status-partial">
+                <AlertTriangle size={14} aria-hidden="true" />
+                PARTIAL ({detail.unmentioned_fields.length} unmentioned)
+              </span>
+            )}
+            {detail.outcome === "ABSTAIN" && (
+              <span className="status-badge status-abstain">
+                <ShieldOff size={14} aria-hidden="true" />
+                ABSTAIN
+              </span>
+            )}
+            <span className="calc-heading">
+              {calculator?.display_name ?? detail.calculator_id}
+            </span>
+            <span className="pill pill-muted mono">{detail.calculator_id}</span>
+            {calculator?.superseded_by && (
+              <span className="pill pill-warn mono">
+                superseded → {calculator.superseded_by}
+              </span>
+            )}
+          </div>
+
+          <div className="outcome-actions">
+            {isOverridden && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-xs"
+                onClick={onResetReplay}
+                title="Reset operator overrides back to original replay trace"
+              >
+                <RotateCcw size={12} aria-hidden="true" />
+                <span>Reset Replay</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Main Result Display */}
+        <div className="outcome-value-row">
+          {detail.outcome === "ANSWERED" && (
+            <div className="result-readout">
+              <span className="result-number mono">{formatNum(detail.calculated_answer)}</span>
+              <span className="pill pill-muted mono">{detail.result_completeness}</span>
+              {detail.ground_truth !== null && (
+                <span
+                  className={`pill mono ${detail.is_correct ? "pill-pass" : "pill-fail"}`}
+                >
+                  GT: {formatNum(detail.ground_truth)} {detail.is_correct ? "✓" : "✗"}
+                </span>
+              )}
+            </div>
+          )}
+
+          {detail.outcome === "PARTIAL" && (
+            <div className="partial-readout">
+              <div className="result-readout">
+                <span className="result-label">Provisional</span>
+                <span className="result-number mono">
+                  {formatNum(detail.provisional_answer)}
+                </span>
+                {bounds && (
+                  <span className="pill pill-amber mono">
+                    Bounds: [{formatNum(bounds.min)} .. {formatNum(bounds.max)}]
+                  </span>
+                )}
+              </div>
+              {bounds && (
+                <div
+                  className="bounds-bar-wrap"
+                  aria-label={`Score interval ${bounds.min} to ${bounds.max}`}
+                >
+                  <span className="mono bounds-edge">{formatNum(bounds.min)}</span>
+                  <div className="bounds-track">
+                    <div className="bounds-fill" />
+                    <div
+                      className="bounds-marker"
+                      style={{ left: `${provisionalPct}%` }}
+                      title={`Provisional lower-bound: ${formatNum(detail.provisional_answer)}`}
+                    />
+                  </div>
+                  <span className="mono bounds-edge">{formatNum(bounds.max)}</span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {detail.outcome === "ABSTAIN" && (
+            <div className="abstain-readout">
+              <AlertCircle size={15} aria-hidden="true" />
+              <div>
+                <div className="mono abstain-gate">
+                  {primaryViolation
+                    ? `${primaryViolation.gate} · ${primaryViolation.field_name} · ${primaryViolation.code}`
+                    : "abstained"}
+                </div>
+                <div className="abstain-msg">
+                  {primaryViolation?.message ??
+                    "Verification gates blocked calculation; no numeric answer emitted."}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Clinical Flags / Warnings Strip */}
+        {(detail.warnings.length > 0 || detail.temporal_resolution !== "resolved") && (
+          <div className="flags-strip">
+            {detail.temporal_resolution !== "resolved" && (
+              <span className="flag-chip flag-warn mono">
+                <AlertTriangle size={11} aria-hidden="true" />
+                {detail.temporal_resolution}
+              </span>
+            )}
+            {detail.warnings.map((w, idx) => (
+              <span
+                key={`${w.field_name}-${w.flag_code}-${idx}`}
+                className={`flag-chip mono ${w.severity === "critical_clinical" ? "flag-critical" : "flag-warn"}`}
+              >
+                <AlertTriangle size={11} aria-hidden="true" />
+                {w.field_name}: {w.flag_code}
+              </span>
+            ))}
+          </div>
+        )}
+      </header>
+
+      {/* Interactive PARTIAL Resume Drawer */}
+      {detail.outcome === "PARTIAL" && detail.unmentioned_fields.length > 0 && (
+        <PartialResumeDrawer
+          unmentionedFields={detail.unmentioned_fields}
+          calculator={calculator}
+          submitting={submittingResume}
+          error={resumeError}
+          onSubmit={(inputs) => onResume(inputs, false)}
+        />
+      )}
+
+      {/* Parameters & Provenance Table (responsive-table pattern) */}
+      <div className="params-section">
+        <div className="section-subhead">
+          <h3 className="section-title">Extracted Parameters &amp; Provenance</h3>
+          <span className="section-hint">
+            Hover or click row to locate span · Click Edit for 0ms operator override
+          </span>
+        </div>
+
+        <div
+          ref={tableRef}
+          tabIndex={0}
+          role="region"
+          aria-labelledby="params-table-caption"
+          className="table-wrapper"
+        >
+          <table className="params-table">
+            <caption id="params-table-caption" className="sr-only">
+              Extracted clinical parameters, provenance, verbatim quotes, and normalized values
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Parameter</th>
+                <th scope="col">Provenance</th>
+                <th scope="col">Raw Quote</th>
+                <th scope="col">Normalized</th>
+                <th scope="col">Override</th>
+              </tr>
+            </thead>
+            <tbody>
+              {orderedFieldNames.map((name) => {
+                const info = fieldMap.get(name);
+                const val = detail.normalized_params[name];
+                const isUnmentioned = detail.unmentioned_fields.includes(name);
+                const prov: ParameterSource | "missing" =
+                  detail.parameter_provenance[name] ??
+                  (isUnmentioned ? "default_zero_fill" : val !== undefined ? "extracted" : "missing");
+                const rawQuote = spanByField.get(name);
+                const critStatus =
+                  criterionStatusByField.get(name) ??
+                  (isUnmentioned ? "not_mentioned" : val !== undefined ? "present" : "missing");
+                const rowViolations = detail.violations.filter((v) => v.field_name === name);
+                const rowWarnings = detail.warnings.filter((w) => w.field_name === name);
+                const isActive = highlightedField === name;
+                const isEditing = editingField === name;
+
+                return (
+                  <tr
+                    key={name}
+                    data-field={name}
+                    className={`param-row${isActive ? " is-active" : ""}${rowViolations.length ? " has-violation" : ""}`}
+                    onMouseEnter={() => onHoverField(name)}
+                    onMouseLeave={() => onHoverField(null)}
+                    onClick={() => onSelectField(name)}
+                  >
+                    <th scope="row" className="param-name-cell">
+                      <div className="param-name-stack">
+                        <span className="mono param-name">{name}</span>
+                        <span className={`crit-pill crit-${critStatus} mono`}>
+                          {critStatus}
+                        </span>
+                      </div>
+                      {rowWarnings.length > 0 && (
+                        <div className="row-flags">
+                          {rowWarnings.map((w, i) => (
+                            <span key={i} className="flag-mini mono">
+                              {w.flag_code}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {rowViolations.length > 0 && (
+                        <div className="row-flags">
+                          {rowViolations.map((v, i) => (
+                            <span key={i} className="flag-mini flag-mini-fail mono">
+                              {v.code}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </th>
+
+                    <td className="param-prov-cell">
+                      <span className={`prov-badge prov-${prov} mono`}>{prov}</span>
+                    </td>
+
+                    <td className="param-quote-cell">
+                      {rawQuote ? (
+                        <span className="raw-quote-text" title={rawQuote}>
+                          “{rawQuote}”
+                        </span>
+                      ) : (
+                        <span className="muted mono">—</span>
+                      )}
+                    </td>
+
+                    <td className="param-val-cell mono">
+                      {isEditing ? (
+                        <div
+                          className="inline-edit-box"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {(!info || info.value_type === "bool") && (
+                            <div className="segmented-toggle compact">
+                              <button
+                                type="button"
+                                className={`seg-btn${!editBool ? " is-active" : ""}`}
+                                onClick={() => setEditBool(false)}
+                              >
+                                False
+                              </button>
+                              <button
+                                type="button"
+                                className={`seg-btn${editBool ? " is-active" : ""}`}
+                                onClick={() => setEditBool(true)}
+                              >
+                                True
+                              </button>
+                            </div>
+                          )}
+                          {info?.value_type === "enum" && (
+                            <select
+                              className="inline-select"
+                              value={editEnum}
+                              onChange={(e) => setEditEnum(e.target.value)}
+                            >
+                              {(info.enum_values ?? []).map((opt) => (
+                                <option key={opt} value={opt}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                          {info?.value_type === "float" && (
+                            <div className="inline-num-pair">
+                              <input
+                                type="number"
+                                step="any"
+                                className="inline-input mono"
+                                value={editNum}
+                                onChange={(e) => setEditNum(e.target.value)}
+                                aria-label={`Override ${name} value`}
+                              />
+                              <select
+                                className="inline-unit mono"
+                                value={editUnit}
+                                onChange={(e) => setEditUnit(e.target.value)}
+                                aria-label={`Override ${name} unit`}
+                              >
+                                {(info.accepted_units.length
+                                  ? info.accepted_units
+                                  : [info.canonical_unit ?? "dimensionless"]
+                                ).map((u) => (
+                                  <option key={u} value={u}>
+                                    {u}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          )}
+                          {editError && <div className="inline-error-mini">{editError}</div>}
+                        </div>
+                      ) : (
+                        formatParamValue(val, info?.canonical_unit)
+                      )}
+                    </td>
+
+                    <td
+                      className="param-action-cell"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {isEditing ? (
+                        <div className="inline-edit-actions">
+                          <button
+                            type="button"
+                            className="icon-btn icon-btn-ok"
+                            title="Apply 0ms override"
+                            disabled={submittingResume}
+                            onClick={() => void commitInlineEdit(name)}
+                          >
+                            <Check size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            title="Cancel"
+                            onClick={() => setEditingField(null)}
+                          >
+                            <X size={13} />
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn-inline-edit"
+                          title={`Override ${name} (0ms, no LLM)`}
+                          onClick={() => startInlineEdit(name)}
+                        >
+                          <Pencil size={11} aria-hidden="true" />
+                          <span>Edit</span>
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Collapsed-by-default Harness Trace */}
+      <HarnessTraceAccordion turns={detail.turns} inferredMode={detail.inferred_mode} />
+    </section>
+  );
+}

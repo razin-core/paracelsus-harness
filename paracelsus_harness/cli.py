@@ -1,4 +1,4 @@
-"""CLI entrypoint (`paracelsus run | eval | doctor`) for Paracelsus."""
+"""CLI entrypoint (`paracelsus run | eval | doctor | ui`) for Paracelsus."""
 
 from __future__ import annotations
 
@@ -536,6 +536,56 @@ def doctor_cmd(
         "ram_warning": ram_warning,
         "specs_present": specs_present,
         "litert_lm_available": importlib.util.find_spec("litert_lm") is not None,
+        "ui_extra_available": (
+            importlib.util.find_spec("fastapi") is not None
+            and importlib.util.find_spec("uvicorn") is not None
+        ),
         "endpoint_status": endpoint_status,
     }
     typer.echo(json.dumps(report, indent=2))
+
+
+@app.command("ui")
+def ui_cmd(
+    host: Annotated[
+        str, typer.Option("--host", help="Bind host for the Evidence Workbench server.")
+    ] = "127.0.0.1",
+    port: Annotated[
+        int, typer.Option("--port", min=1, max=65535, help="Bind port for the UI server.")
+    ] = 8080,
+    runs_dir: Annotated[
+        Path,
+        typer.Option("--runs-dir", help="Directory containing local replay JSONL runs."),
+    ] = Path("runs"),
+    data_dir: Annotated[
+        Path,
+        typer.Option("--data-dir", help="Optional local MedCalc-Bench CSV directory."),
+    ] = _DEFAULT_DATA_DIR,
+    static_dir: Annotated[
+        Path | None,
+        typer.Option("--static-dir", help="Optional built workbench/dist static directory."),
+    ] = None,
+) -> None:
+    """Launch the local Evidence Workbench UI server (requires optional extra [ui])."""
+    typer.echo(REGULATORY_DISCLAIMER, err=True)
+    if (
+        importlib.util.find_spec("fastapi") is None
+        or importlib.util.find_spec("uvicorn") is None
+    ):
+        typer.echo(
+            "Error: optional [ui] dependencies are not installed. "
+            "Install with: pip install 'paracelsus-harness[ui]' (or `uv sync --extra ui`).",
+            err=True,
+        )
+        raise typer.Exit(code=2)
+
+    import uvicorn
+
+    from paracelsus_harness.ui.server import create_app
+
+    fastapi_app = create_app(
+        runs_dir=runs_dir,
+        data_dir=data_dir,
+        static_dir=static_dir,
+    )
+    uvicorn.run(fastapi_app, host=host, port=port)

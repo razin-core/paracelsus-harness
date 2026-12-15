@@ -1,0 +1,576 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Command,
+  Filter,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Search,
+} from "lucide-react";
+import {
+  fetchCalculators,
+  fetchCaseDetail,
+  fetchHealth,
+  fetchRunCases,
+  fetchRuns,
+  postResume,
+} from "./api/client";
+import { BrandLogo } from "./components/BrandLogo";
+import { ClinicianModal } from "./components/ClinicianModal";
+import { CommandPalette } from "./components/CommandPalette";
+import { EvidenceNoteViewer } from "./components/EvidenceNoteViewer";
+import { VerificationPanel } from "./components/VerificationPanel";
+import type {
+  CalculatorInfo,
+  CaseDetailResponse,
+  CaseListItem,
+  HealthResponse,
+  OutcomeType,
+  RunSummary,
+} from "./types/api";
+
+export default function App() {
+  const [health, setHealth] = useState<HealthResponse | null>(null);
+  const [calculators, setCalculators] = useState<CalculatorInfo[]>([]);
+  const [runs, setRuns] = useState<RunSummary[]>([]);
+  const [activeRunId, setActiveRunId] = useState<string>("");
+
+  const [outcomeFilter, setOutcomeFilter] = useState<OutcomeType | null>(null);
+  const [calculatorFilter, setCalculatorFilter] = useState<string | null>(null);
+  const [modeFilter, setModeFilter] = useState<string | null>(null);
+  const [onlyErrors, setOnlyErrors] = useState(false);
+  const [onlyRepaired, setOnlyRepaired] = useState(false);
+  const [onlyWarnings, setOnlyWarnings] = useState(false);
+  const [searchText, setSearchText] = useState("");
+
+  const [cases, setCases] = useState<CaseListItem[]>([]);
+  const [activeCaseId, setActiveCaseId] = useState<string>("");
+  const [caseDetail, setCaseDetail] = useState<CaseDetailResponse | null>(null);
+  const [originalDetail, setOriginalDetail] = useState<CaseDetailResponse | null>(null);
+  const [isOverridden, setIsOverridden] = useState(false);
+
+  const [loadingList, setLoadingList] = useState(false);
+  const [loadingDetail, setLoadingDetail] = useState(false);
+  const [submittingResume, setSubmittingResume] = useState(false);
+  const [resumeError, setResumeError] = useState<string | null>(null);
+  const [bootError, setBootError] = useState<string | null>(null);
+
+  const [activeField, setActiveField] = useState<string | null>(null);
+  const [lockedField, setLockedField] = useState<string | null>(null);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [railOpen, setRailOpen] = useState(true);
+
+  const calculatorBySlug = useMemo(() => {
+    const map = new Map<string, CalculatorInfo>();
+    for (const c of calculators) map.set(c.slug, c);
+    return map;
+  }, [calculators]);
+
+  // Initial bootstrap
+  useEffect(() => {
+    let cancelled = false;
+    async function boot() {
+      try {
+        const [h, calcs, runResp] = await Promise.all([
+          fetchHealth(),
+          fetchCalculators(),
+          fetchRuns(),
+        ]);
+        if (cancelled) return;
+        setHealth(h);
+        setCalculators(calcs.calculators);
+        setRuns(runResp.runs);
+        if (runResp.runs.length > 0) {
+          setActiveRunId(runResp.runs[0].run_id);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setBootError(err instanceof Error ? err.message : "Failed to connect to API");
+        }
+      }
+    }
+    void boot();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Load filtered case list whenever run or filters change
+  useEffect(() => {
+    if (!activeRunId) return;
+    let cancelled = false;
+    setLoadingList(true);
+    fetchRunCases(activeRunId, {
+      outcome: outcomeFilter,
+      calculator_id: calculatorFilter,
+      mode: modeFilter,
+      only_errors: onlyErrors,
+      only_repaired: onlyRepaired,
+      only_warnings: onlyWarnings,
+      search: searchText,
+    })
+      .then((resp) => {
+        if (cancelled) return;
+        setCases(resp.items);
+        setActiveCaseId((prev) => {
+          if (resp.items.some((c) => c.case_id === prev)) return prev;
+          return resp.items[0]?.case_id ?? "";
+        });
+      })
+      .catch(() => {
+        if (!cancelled) setCases([]);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingList(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeRunId,
+    outcomeFilter,
+    calculatorFilter,
+    modeFilter,
+    onlyErrors,
+    onlyRepaired,
+    onlyWarnings,
+    searchText,
+  ]);
+
+  // Load active case detail
+  useEffect(() => {
+    if (!activeRunId || !activeCaseId) {
+      setCaseDetail(null);
+      setOriginalDetail(null);
+      setIsOverridden(false);
+      return;
+    }
+    let cancelled = false;
+    setLoadingDetail(true);
+    setResumeError(null);
+    setActiveField(null);
+    setLockedField(null);
+    fetchCaseDetail(activeRunId, activeCaseId)
+      .then((detail) => {
+        if (cancelled) return;
+        setCaseDetail(detail);
+        setOriginalDetail(detail);
+        setIsOverridden(false);
+      })
+      .catch(() => {
+        if (!cancelled) setCaseDetail(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingDetail(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRunId, activeCaseId]);
+
+  const activeCaseIndex = useMemo(
+    () => cases.findIndex((c) => c.case_id === activeCaseId),
+    [cases, activeCaseId]
+  );
+
+  const stepCase = useCallback(
+    (delta: number) => {
+      if (cases.length === 0) return;
+      const nextIdx = Math.max(0, Math.min(cases.length - 1, activeCaseIndex + delta));
+      if (cases[nextIdx]) {
+        setActiveCaseId(cases[nextIdx].case_id);
+      }
+    },
+    [cases, activeCaseIndex]
+  );
+
+  // Global keyboard shortcuts: Cmd/Ctrl+K for Command Palette, j/k or Up/Down for case stepping
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((prev) => !prev);
+        return;
+      }
+      if (paletteOpen) return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName ?? "";
+      if (
+        tag === "INPUT" ||
+        tag === "TEXTAREA" ||
+        tag === "SELECT" ||
+        target?.isContentEditable
+      ) {
+        return;
+      }
+      if (e.key === "j" || e.key === "ArrowDown") {
+        e.preventDefault();
+        stepCase(1);
+      } else if (e.key === "k" || e.key === "ArrowUp") {
+        e.preventDefault();
+        stepCase(-1);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [paletteOpen, stepCase]);
+
+  const handleResume = useCallback(
+    async (operatorInputs: Record<string, unknown>, allowOverwriteGrounded: boolean) => {
+      if (!caseDetail) return;
+      setSubmittingResume(true);
+      setResumeError(null);
+      try {
+        const res = await postResume({
+          run_id: caseDetail.run_id,
+          case_id: caseDetail.case_id,
+          previous_output: caseDetail.output,
+          operator_inputs: operatorInputs,
+          allow_overwrite_grounded: allowOverwriteGrounded,
+          assume_canonical_units: false,
+        });
+        setCaseDetail((prev) =>
+          prev
+            ? {
+                ...prev,
+                outcome: res.outcome,
+                result_completeness: res.result_completeness,
+                calculated_answer: res.calculated_answer,
+                provisional_answer: res.provisional_answer,
+                answer_bounds: res.answer_bounds,
+                unmentioned_fields: res.unmentioned_fields,
+                parameter_provenance: res.parameter_provenance,
+                normalized_params: res.normalized_params,
+                verified_spans: res.verified_spans,
+                violations: res.violations,
+                warnings: res.warnings,
+                turns: res.turns,
+                is_correct: res.is_correct,
+                output: res.output,
+              }
+            : null
+        );
+        setIsOverridden(true);
+      } catch (err) {
+        setResumeError(err instanceof Error ? err.message : "Resume failed");
+      } finally {
+        setSubmittingResume(false);
+      }
+    },
+    [caseDetail]
+  );
+
+  const handleResetReplay = () => {
+    if (originalDetail) {
+      setCaseDetail(originalDetail);
+      setIsOverridden(false);
+      setResumeError(null);
+    }
+  };
+
+  const activeRun = runs.find((r) => r.run_id === activeRunId);
+
+  return (
+    <div className="workbench-shell">
+      <ClinicianModal
+        disclaimer={
+          health?.regulatory_disclaimer ??
+          "RESEARCH USE ONLY — NOT FOR CLINICAL DIAGNOSIS OR TREATMENT."
+        }
+      />
+
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        runs={runs}
+        activeRunId={activeRunId}
+        calculators={calculators}
+        cases={cases}
+        onSelectRun={(id) => {
+          setActiveRunId(id);
+          setCalculatorFilter(null);
+        }}
+        onSelectCalculator={setCalculatorFilter}
+        onSelectCase={setActiveCaseId}
+      />
+
+      {/* Compact Linear-style Top Bar */}
+      <header className="topbar">
+        <div className="topbar-left">
+          <div className="brand-cluster">
+            <BrandLogo size={24} />
+            <span className="brand-name">paracelsus</span>
+            <span className="brand-badge mono">
+              v{health?.paracelsus_version ?? "0.2.1"} · G{health?.guard_version ?? "0.3.0"}
+            </span>
+          </div>
+
+          <button
+            type="button"
+            className="run-trigger-btn"
+            onClick={() => setPaletteOpen(true)}
+            title="Switch run, calculator, or case (Cmd+K / Ctrl+K)"
+          >
+            <span className="run-trigger-label">
+              {activeRun?.label ?? "Select replay run"}
+            </span>
+            <span className="kbd-pill mono">
+              <Command size={11} aria-hidden="true" />K
+            </span>
+          </button>
+
+          {calculatorFilter && (
+            <button
+              type="button"
+              className="active-filter-pill mono"
+              onClick={() => setCalculatorFilter(null)}
+              title="Clear calculator filter"
+            >
+              calc: {calculatorFilter} ×
+            </button>
+          )}
+        </div>
+
+        <div className="topbar-right">
+          <span className="research-badge mono">RESEARCH ONLY · REPLAY MODE</span>
+          <div className="case-stepper">
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => stepCase(-1)}
+              disabled={activeCaseIndex <= 0}
+              title="Previous case (k)"
+              aria-label="Previous case"
+            >
+              <ChevronLeft size={15} />
+            </button>
+            <span className="mono stepper-count">
+              {cases.length > 0 ? `${activeCaseIndex + 1} / ${cases.length}` : "0 / 0"}
+            </span>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => stepCase(1)}
+              disabled={activeCaseIndex < 0 || activeCaseIndex >= cases.length - 1}
+              title="Next case (j)"
+              aria-label="Next case"
+            >
+              <ChevronRight size={15} />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Filter & Navigation Ribbon */}
+      <div className="filter-bar" role="toolbar" aria-label="Case filters">
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={() => setRailOpen((prev) => !prev)}
+          title={railOpen ? "Hide case list" : "Show case list"}
+          aria-label={railOpen ? "Hide case list" : "Show case list"}
+        >
+          {railOpen ? <PanelLeftClose size={15} /> : <PanelLeftOpen size={15} />}
+        </button>
+
+        <div className="chip-group">
+          <button
+            type="button"
+            className={`filter-chip${outcomeFilter === null && !onlyErrors && !onlyRepaired && !onlyWarnings ? " is-active" : ""}`}
+            onClick={() => {
+              setOutcomeFilter(null);
+              setOnlyErrors(false);
+              setOnlyRepaired(false);
+              setOnlyWarnings(false);
+            }}
+          >
+            All ({activeRun?.n_cases ?? 0})
+          </button>
+          <button
+            type="button"
+            className={`filter-chip chip-answered${outcomeFilter === "ANSWERED" ? " is-active" : ""}`}
+            onClick={() =>
+              setOutcomeFilter((prev) => (prev === "ANSWERED" ? null : "ANSWERED"))
+            }
+          >
+            ANSWERED ({activeRun?.n_answered ?? 0})
+          </button>
+          <button
+            type="button"
+            className={`filter-chip chip-partial${outcomeFilter === "PARTIAL" ? " is-active" : ""}`}
+            onClick={() =>
+              setOutcomeFilter((prev) => (prev === "PARTIAL" ? null : "PARTIAL"))
+            }
+          >
+            PARTIAL ({activeRun?.n_partial ?? 0})
+          </button>
+          <button
+            type="button"
+            className={`filter-chip chip-abstain${outcomeFilter === "ABSTAIN" ? " is-active" : ""}`}
+            onClick={() =>
+              setOutcomeFilter((prev) => (prev === "ABSTAIN" ? null : "ABSTAIN"))
+            }
+          >
+            ABSTAIN ({activeRun?.n_abstain ?? 0})
+          </button>
+        </div>
+
+        <span className="ribbon-sep" aria-hidden="true" />
+
+        <div className="chip-group">
+          <button
+            type="button"
+            className={`filter-chip${onlyErrors ? " is-active" : ""}`}
+            onClick={() => setOnlyErrors((prev) => !prev)}
+          >
+            Errors ({activeRun?.n_errors ?? 0})
+          </button>
+          <button
+            type="button"
+            className={`filter-chip${onlyRepaired ? " is-active" : ""}`}
+            onClick={() => setOnlyRepaired((prev) => !prev)}
+          >
+            Repaired ({activeRun?.n_repaired ?? 0})
+          </button>
+          <button
+            type="button"
+            className={`filter-chip${onlyWarnings ? " is-active" : ""}`}
+            onClick={() => setOnlyWarnings((prev) => !prev)}
+          >
+            Warnings ({activeRun?.n_warnings ?? 0})
+          </button>
+        </div>
+
+        <div className="filter-bar-right">
+          <div className="mode-toggle" role="group" aria-label="Ablation mode filter">
+            {(["ALL", "M2", "M3"] as const).map((m) => (
+              <button
+                key={m}
+                type="button"
+                className={`mode-btn mono${(m === "ALL" ? modeFilter === null : modeFilter === m) ? " is-active" : ""}`}
+                onClick={() => setModeFilter(m === "ALL" ? null : m)}
+              >
+                {m}
+              </button>
+            ))}
+          </div>
+
+          <div className="search-input-wrap">
+            <Search size={13} aria-hidden="true" />
+            <input
+              type="search"
+              className="search-input"
+              placeholder="Filter case ID or slug..."
+              value={searchText}
+              onChange={(e) => setSearchText(e.target.value)}
+              aria-label="Filter cases"
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* Main Workspace */}
+      {bootError ? (
+        <main className="empty-state">
+          <p className="empty-title">Unable to reach Paracelsus UI API</p>
+          <p className="mono muted">{bootError}</p>
+        </main>
+      ) : (
+        <main className={`workspace-grid${railOpen ? " has-rail" : ""}`}>
+          {railOpen && (
+            <aside className="case-rail" aria-label="Case list">
+              <div className="case-rail-header">
+                <span className="mono">
+                  <Filter size={11} aria-hidden="true" /> {cases.length} cases
+                </span>
+                <span className="mono muted">j / k</span>
+              </div>
+              <div className="case-rail-list">
+                {loadingList ? (
+                  <div className="rail-empty">Loading cases…</div>
+                ) : cases.length === 0 ? (
+                  <div className="rail-empty">No cases match active filters.</div>
+                ) : (
+                  cases.map((c) => {
+                    const isSelected = c.case_id === activeCaseId;
+                    return (
+                      <button
+                        key={c.case_id}
+                        type="button"
+                        className={`case-rail-item${isSelected ? " is-selected" : ""}`}
+                        onClick={() => setActiveCaseId(c.case_id)}
+                      >
+                        <div className="rail-item-top">
+                          <span className={`outcome-dot dot-${c.outcome.toLowerCase()}`} />
+                          <span className="mono rail-case-id">{c.case_id}</span>
+                          {c.is_correct !== null && (
+                            <span
+                              className={`rail-grade mono ${c.is_correct ? "grade-ok" : "grade-err"}`}
+                            >
+                              {c.is_correct ? "✓" : "✗"}
+                            </span>
+                          )}
+                        </div>
+                        <div className="rail-item-bottom">
+                          <span className="mono rail-calc">{c.calculator_id}</span>
+                          <span className="rail-pills">
+                            {c.was_repaired && <span className="mini-tag">R</span>}
+                            {c.has_warnings && <span className="mini-tag mini-warn">W</span>}
+                            {c.unmentioned_count > 0 && (
+                              <span className="mini-tag mini-amber">
+                                +{c.unmentioned_count}
+                              </span>
+                            )}
+                          </span>
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </aside>
+          )}
+
+          {/* 45% / 55% Split Evidence Workbench */}
+          <div className="split-workbench">
+            {loadingDetail || !caseDetail ? (
+              <div className="empty-state">
+                <p className="muted">
+                  {loadingDetail ? "Loading verification trace…" : "Select a case to inspect."}
+                </p>
+              </div>
+            ) : (
+              <>
+                <EvidenceNoteViewer
+                  detail={caseDetail}
+                  activeField={activeField}
+                  lockedField={lockedField}
+                  onHoverField={setActiveField}
+                  onSelectField={(field) =>
+                    setLockedField((prev) => (prev === field ? null : field))
+                  }
+                />
+                <VerificationPanel
+                  detail={caseDetail}
+                  calculator={calculatorBySlug.get(caseDetail.calculator_id)}
+                  activeField={activeField}
+                  lockedField={lockedField}
+                  isOverridden={isOverridden}
+                  submittingResume={submittingResume}
+                  resumeError={resumeError}
+                  onHoverField={setActiveField}
+                  onSelectField={(field) =>
+                    setLockedField((prev) => (prev === field ? null : field))
+                  }
+                  onResume={handleResume}
+                  onResetReplay={handleResetReplay}
+                />
+              </>
+            )}
+          </div>
+        </main>
+      )}
+    </div>
+  );
+}

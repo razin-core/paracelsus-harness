@@ -12,3 +12,5 @@ runs/
 .env
 .agents/
 .specify/
+workbench/node_modules/
+workbench/dist/

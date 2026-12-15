@@ -1,0 +1,175 @@
+import { useEffect, useMemo, useRef } from "react";
+import { AlertTriangle, FileText } from "lucide-react";
+import type {
+  CaseDetailResponse,
+  SpanTone,
+  VerifiedEvidenceSpan,
+} from "../types/api";
+import { buildAtomicSegments, type AnnotatedSpan } from "../utils/spanSegments";
+
+interface EvidenceNoteViewerProps {
+  detail: CaseDetailResponse;
+  activeField: string | null;
+  lockedField: string | null;
+  onHoverField: (field: string | null) => void;
+  onSelectField: (field: string) => void;
+}
+
+export function EvidenceNoteViewer({
+  detail,
+  activeField,
+  lockedField,
+  onHoverField,
+  onSelectField,
+}: EvidenceNoteViewerProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  const annotatedSpans = useMemo<AnnotatedSpan[]>(() => {
+    const violationFields = new Set(detail.violations.map((v) => v.field_name));
+    const warningFields = new Set(detail.warnings.map((w) => w.field_name));
+    const lastTurn = detail.turns[detail.turns.length - 1];
+    const parsedParams = (lastTurn?.parsed_payload?.parameters ?? {}) as Record<
+      string,
+      { status?: string } | undefined
+    >;
+
+    return detail.verified_spans.map((span: VerifiedEvidenceSpan) => {
+      let tone: SpanTone = "extracted";
+      if (violationFields.has(span.field_name)) {
+        tone = "violation";
+      } else if (warningFields.has(span.field_name)) {
+        tone = "warning";
+      } else if (parsedParams[span.field_name]?.status === "absent") {
+        tone = "absent";
+      }
+      return { ...span, tone };
+    });
+  }, [detail]);
+
+  const segments = useMemo(
+    () => buildAtomicSegments(detail.patient_note, annotatedSpans),
+    [detail.patient_note, annotatedSpans]
+  );
+
+  // Smooth-scroll the matching span into view whenever activeField or lockedField changes
+  useEffect(() => {
+    const targetField = activeField ?? lockedField;
+    if (!targetField || !containerRef.current) return;
+    const el = containerRef.current.querySelector<HTMLElement>(
+      `[data-fields~="${CSS.escape(targetField)}"]`
+    );
+    if (el) {
+      el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
+  }, [activeField, lockedField]);
+
+  const highlightedField = activeField ?? lockedField;
+
+  return (
+    <section className="pane pane-note" aria-label="Patient Note Evidence">
+      <header className="pane-header">
+        <div className="pane-title-group">
+          <FileText size={14} aria-hidden="true" />
+          <h2 className="pane-title">Source Clinical Note</h2>
+          <span className="pill pill-muted mono">{detail.case_id}</span>
+        </div>
+        <div className="span-legend" aria-label="Span status legend">
+          <span className="legend-dot tone-extracted">extracted</span>
+          <span className="legend-dot tone-absent">absent</span>
+          <span className="legend-dot tone-warning">warning</span>
+          <span className="legend-dot tone-violation">violation</span>
+        </div>
+      </header>
+
+      {detail.question && (
+        <div className="note-question-bar">
+          <span className="note-question-label">Prompt</span>
+          <span>{detail.question}</span>
+        </div>
+      )}
+
+      {!detail.note_available && (
+        <div className="note-redacted-banner" role="status">
+          <AlertTriangle size={14} aria-hidden="true" />
+          <span>
+            Local MedCalc-Bench CSV not found — displaying verified verbatim quotes
+            from the trace only.
+          </span>
+        </div>
+      )}
+
+      <div ref={containerRef} className="note-body">
+        {detail.note_available ? (
+          <p className="note-prose">
+            {segments.map((seg) => {
+              if (seg.spans.length === 0 || !seg.primaryTone) {
+                return <span key={seg.key}>{seg.text}</span>;
+              }
+              const fieldNames = seg.spans.map((s) => s.field_name);
+              const isHighlighted =
+                highlightedField !== null && fieldNames.includes(highlightedField);
+              const tooltipText = seg.spans
+                .map((s) => {
+                  const val = detail.normalized_params[s.field_name];
+                  const prov = detail.parameter_provenance[s.field_name] ?? "extracted";
+                  const valStr = val !== undefined ? ` = ${String(val)}` : "";
+                  return `${s.field_name}${valStr} [${prov} · ${s.start_offset}:${s.end_offset}]`;
+                })
+                .join(" | ");
+
+              return (
+                <button
+                  key={seg.key}
+                  type="button"
+                  data-fields={fieldNames.join(" ")}
+                  className={`evidence-span tone-${seg.primaryTone}${isHighlighted ? " is-active" : ""}`}
+                  title={tooltipText}
+                  onMouseEnter={() => onHoverField(fieldNames[0])}
+                  onMouseLeave={() => onHoverField(null)}
+                  onFocus={() => onHoverField(fieldNames[0])}
+                  onBlur={() => onHoverField(null)}
+                  onClick={() => onSelectField(fieldNames[0])}
+                >
+                  {seg.text}
+                </button>
+              );
+            })}
+          </p>
+        ) : (
+          <div className="redacted-quotes-list">
+            <p className="note-prose muted">{detail.patient_note}</p>
+            {detail.verified_spans.length > 0 && (
+              <ul className="quote-chips-list">
+                {detail.verified_spans.map((s, idx) => (
+                  <li key={`${s.field_name}-${idx}`}>
+                    <button
+                      type="button"
+                      className={`quote-fallback-item${highlightedField === s.field_name ? " is-active" : ""}`}
+                      onMouseEnter={() => onHoverField(s.field_name)}
+                      onMouseLeave={() => onHoverField(null)}
+                      onClick={() => onSelectField(s.field_name)}
+                    >
+                      <span className="mono">{s.field_name}</span>
+                      <span>“{s.raw_quote}”</span>
+                      <span className="mono muted">
+                        [{s.start_offset}:{s.end_offset}]
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+      </div>
+
+      <footer className="pane-footer mono">
+        <span>{detail.verified_spans.length} verified spans</span>
+        <span>·</span>
+        <span>{detail.patient_note.length} chars</span>
+        <span>·</span>
+        <span>temporal: {detail.temporal_mode}</span>
+      </footer>
+    </section>
+  );
+}

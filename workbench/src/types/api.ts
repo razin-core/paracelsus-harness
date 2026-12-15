@@ -1,0 +1,215 @@
+export type OutcomeType = "ANSWERED" | "PARTIAL" | "ABSTAIN";
+export type ParameterSource = "extracted" | "default_zero_fill" | "operator_supplied";
+export type SpanTone = "extracted" | "absent" | "warning" | "violation";
+
+export interface HealthResponse {
+  status: string;
+  paracelsus_version: string;
+  guard_version: string;
+  calculator_version: string;
+  prompt_version: string;
+  regulatory_disclaimer: string;
+  calculators_count: number;
+  available_runs: string[];
+}
+
+export interface CalculatorFieldInfo {
+  name: string;
+  field_kind: "numeric_measurement" | "clinical_criterion" | "clinical_judgment" | string;
+  value_type: "float" | "bool" | "enum" | string;
+  description: string;
+  analyte_id: string | null;
+  canonical_unit: string | null;
+  accepted_units: string[];
+  enum_values: string[] | null;
+  allow_not_mentioned: boolean;
+  strict_abstain_if_missing: boolean;
+}
+
+export interface CalculatorInfo {
+  slug: string;
+  medcalc_id: number;
+  display_name: string;
+  domain: string;
+  category: string;
+  version: string;
+  adult_validated: boolean;
+  superseded_by: string | null;
+  fields: CalculatorFieldInfo[];
+}
+
+export interface CalculatorsResponse {
+  total: number;
+  calculators: CalculatorInfo[];
+}
+
+export interface RunSummary {
+  run_id: string;
+  label: string;
+  source_dir: string;
+  is_synthetic_demo: boolean;
+  model_id: string;
+  missing_criterion_policy: string;
+  n_cases: number;
+  n_answered: number;
+  n_partial: number;
+  n_abstain: number;
+  n_errors: number;
+  n_repaired: number;
+  n_warnings: number;
+}
+
+export interface RunsResponse {
+  total: number;
+  runs: RunSummary[];
+}
+
+export interface AnswerBounds {
+  min: number;
+  max: number;
+}
+
+export interface CaseListItem {
+  case_id: string;
+  calculator_id: string;
+  outcome: OutcomeType;
+  result_completeness: string;
+  inferred_mode: string;
+  n_turns: number;
+  was_repaired: boolean;
+  has_warnings: boolean;
+  has_error: boolean;
+  is_correct: boolean | null;
+  calculated_answer: number | null;
+  provisional_answer: number | null;
+  answer_bounds: AnswerBounds | null;
+  ground_truth: number | null;
+  unmentioned_count: number;
+  violations_count: number;
+}
+
+export interface CaseListResponse {
+  run_id: string;
+  total: number;
+  items: CaseListItem[];
+}
+
+export interface VerifiedEvidenceSpan {
+  field_name: string;
+  raw_quote: string;
+  start_offset: number;
+  end_offset: number;
+}
+
+export interface GuardViolation {
+  gate: "grounding_guard" | "unit_guard" | "physiology_guard" | string;
+  field_name: string;
+  code: string;
+  message: string;
+  extracted_value: number | string | boolean | null;
+  extracted_unit: string | null;
+  raw_quote: string | null;
+  related_fields: string[];
+}
+
+export interface ClinicalFlag {
+  field_name: string;
+  analyte_id: string;
+  flag_code: string;
+  canonical_value: number | string | null;
+  canonical_unit: string | null;
+  severity: "warning" | "critical_clinical" | string;
+}
+
+export interface GuardResult {
+  status: string;
+  passed: boolean;
+  normalized_params: Record<string, number | boolean | string>;
+  verified_spans: VerifiedEvidenceSpan[];
+  unmentioned_fields: string[];
+  violations: GuardViolation[];
+  clinical_flags: ClinicalFlag[];
+  temporal_resolution: string;
+  anchor_checks_total: number;
+  anchor_checks_vacuous: number;
+}
+
+export interface TurnMetrics {
+  prompt_tokens: number;
+  completion_tokens: number;
+  cached_tokens: number;
+  prefill_ms: number;
+  decode_ms: number;
+  total_latency_ms: number;
+  decode_tok_s: number;
+  peak_ram_mb: number | null;
+}
+
+export interface TurnTrace {
+  turn_index: number;
+  prompt_sha256_prefix: string;
+  raw_response_text: string;
+  valid_json: boolean;
+  parsed_payload: Record<string, unknown> | null;
+  guard_result: GuardResult;
+  repair_feedback_sent: string | null;
+  frozen_field_overwrites_blocked: number;
+  metrics: TurnMetrics;
+}
+
+export interface CaseDetailResponse {
+  run_id: string;
+  case_id: string;
+  calculator_id: string;
+  patient_note: string;
+  note_available: boolean;
+  question: string | null;
+  inferred_mode: string;
+  outcome: OutcomeType;
+  result_completeness: string;
+  missing_criterion_policy: string;
+  temporal_mode: string;
+  temporal_resolution: string;
+  calculated_answer: number | null;
+  provisional_answer: number | null;
+  answer_bounds: AnswerBounds | null;
+  z_model_calculated_answer: number | null;
+  ground_truth: number | null;
+  lower_limit: number | null;
+  upper_limit: number | null;
+  is_correct: boolean | null;
+  unmentioned_fields: string[];
+  parameter_provenance: Record<string, ParameterSource>;
+  normalized_params: Record<string, number | boolean | string>;
+  verified_spans: VerifiedEvidenceSpan[];
+  violations: GuardViolation[];
+  warnings: ClinicalFlag[];
+  turns: TurnTrace[];
+  output: Record<string, unknown>;
+}
+
+export interface ResumeRequestPayload {
+  run_id?: string;
+  case_id?: string;
+  previous_output?: Record<string, unknown>;
+  operator_inputs: Record<string, unknown>;
+  allow_overwrite_grounded?: boolean;
+  assume_canonical_units?: boolean;
+}
+
+export interface ResumeResponse {
+  outcome: OutcomeType;
+  result_completeness: string;
+  calculated_answer: number | null;
+  provisional_answer: number | null;
+  answer_bounds: AnswerBounds | null;
+  unmentioned_fields: string[];
+  parameter_provenance: Record<string, ParameterSource>;
+  normalized_params: Record<string, number | boolean | string>;
+  verified_spans: VerifiedEvidenceSpan[];
+  violations: GuardViolation[];
+  warnings: ClinicalFlag[];
+  turns: TurnTrace[];
+  is_correct: boolean | null;
+  output: Record<string, unknown>;
+}
