@@ -232,11 +232,23 @@ def _inject_closed_thought_prefix(
     if add_generation_prompt:
         if tail == "":
             return rendered + CLOSED_THOUGHT_PREFIX
+        if tail == "<|channel>thought\n":
+            return rendered + "<channel|>\n"
+        if tail == "<|channel>thought":
+            return rendered + "\n<channel|>\n"
+        if tail.rstrip() == "<|channel>thought":
+            return rendered[:after_idx] + CLOSED_THOUGHT_PREFIX
         return rendered
-    # For SFT (add_generation_prompt=False), insert closed empty thought block right before
-    # the assistant response so SFT matches GRPO generation prefix byte-for-byte.
+    # For SFT (add_generation_prompt=False), close any open <|channel>thought prefix or insert
+    # CLOSED_THOUGHT_PREFIX right before assistant JSON so SFT matches GRPO byte-for-byte.
+    if tail.startswith("<|channel>thought\n"):
+        return rendered[:after_idx] + CLOSED_THOUGHT_PREFIX + tail[len("<|channel>thought\n") :]
     if tail.startswith("<|channel>thought"):
-        return rendered
+        return (
+            rendered[:after_idx]
+            + CLOSED_THOUGHT_PREFIX
+            + tail[len("<|channel>thought") :].lstrip("\n")
+        )
     return rendered[:after_idx] + CLOSED_THOUGHT_PREFIX + tail
 
 
@@ -285,28 +297,43 @@ def _mask_sft_prompt_labels(
     input_ids_rows: list[list[int]],
     labels: Any,
     *,
-    response_prefix_ids: list[int],
+    prompt_prefix_ids_per_row: list[list[int]] | None = None,
+    response_prefix_ids: list[int] | None = None,
     fallback_prefix_ids: list[int] | None = None,
     mask_ids: set[int] | None = None,
 ) -> Any:
-    """Mask prompt tokens (including closed-thought prefix) with -100 up to assistant JSON."""
+    """Mask prompt tokens (including closed-thought prefix) with -100 up to assistant JSON.
+
+    Uses exact tokenized prompt_prefix_ids_per_row when full_ids[:len(prompt_ids)] == prompt_ids,
+    falling back to marker subsequence search if a BPE boundary merges across the split.
+    """
     prefixes = [p for p in (response_prefix_ids, fallback_prefix_ids) if p]
     for r_idx, row_ids in enumerate(input_ids_rows):
         if mask_ids:
             for c_idx, tid in enumerate(row_ids):
                 if tid in mask_ids:
                     labels[r_idx][c_idx] = -100
-        for prefix in prefixes:
-            m_len = len(prefix)
-            found_pos = -1
-            for pos in range(len(row_ids) - m_len, -1, -1):
-                if row_ids[pos : pos + m_len] == prefix:
-                    found_pos = pos + m_len
-                    break
-            if found_pos >= 0:
-                for c_idx in range(found_pos):
+
+        exact_matched = False
+        if prompt_prefix_ids_per_row is not None and r_idx < len(prompt_prefix_ids_per_row):
+            p_ids = prompt_prefix_ids_per_row[r_idx]
+            if p_ids and len(p_ids) <= len(row_ids) and row_ids[: len(p_ids)] == p_ids:
+                for c_idx in range(len(p_ids)):
                     labels[r_idx][c_idx] = -100
-                break
+                exact_matched = True
+
+        if not exact_matched:
+            for prefix in prefixes:
+                m_len = len(prefix)
+                found_pos = -1
+                for pos in range(len(row_ids) - m_len, -1, -1):
+                    if row_ids[pos : pos + m_len] == prefix:
+                        found_pos = pos + m_len
+                        break
+                if found_pos >= 0:
+                    for c_idx in range(found_pos):
+                        labels[r_idx][c_idx] = -100
+                    break
     return labels
 
 
@@ -865,6 +892,18 @@ def run_sft(args: argparse.Namespace) -> dict[str, Any]:
             ).strip()
             for ex in examples
         ]
+        prompt_prefix_ids_per_row = [
+            processor.tokenizer(
+                _render_gemma4_chat(
+                    processor,
+                    ex["messages"][:-1],
+                    add_generation_prompt=True,
+                    enable_thinking=bool(args.enable_thinking),
+                ),
+                add_special_tokens=False,
+            )["input_ids"]
+            for ex in examples
+        ]
         batch = processor.tokenizer(
             texts,
             return_tensors="pt",
@@ -877,6 +916,7 @@ def run_sft(args: argparse.Namespace) -> dict[str, Any]:
         _mask_sft_prompt_labels(
             batch["input_ids"].tolist(),
             labels,
+            prompt_prefix_ids_per_row=prompt_prefix_ids_per_row,
             response_prefix_ids=response_prefix_ids,
             fallback_prefix_ids=turn_ids,
             mask_ids=mask_ids,
@@ -1245,6 +1285,9 @@ def run_eval_dev(args: argparse.Namespace) -> dict[str, Any]:
     per_calc_rewards: dict[str, list[float]] = {}
     per_calc_outcomes: dict[str, Counter[str]] = {}
     valid_json_count = 0
+    clipped_count = 0
+    saw_thought_open_count = 0
+    truncated_in_thought_count = 0
     answered_exact_count = 0
     partial_clean_count = 0
     unans_total = 0
@@ -1311,6 +1354,12 @@ def run_eval_dev(args: argparse.Namespace) -> dict[str, Any]:
 
                 if res.outcome != "INVALID_JSON":
                     valid_json_count += 1
+                if n_tok >= args.max_completion_length and "<turn|>" not in raw_out:
+                    clipped_count += 1
+                if "<|channel>thought" in raw_out:
+                    saw_thought_open_count += 1
+                    if "<channel|>" not in raw_out:
+                        truncated_in_thought_count += 1
                 if is_unans:
                     unans_total += 1
                     if _is_clean_rft_candidate(
@@ -1334,12 +1383,17 @@ def run_eval_dev(args: argparse.Namespace) -> dict[str, Any]:
         }
         for calc, vals in sorted(per_calc_rewards.items())
     }
+    outcomes_sorted = dict(sorted(outcomes.items()))
     summary: dict[str, Any] = {
         "mode": "eval_dev",
         "model_id": args.model_id,
         "init_adapter": str(args.init_adapter) if args.init_adapter else None,
         "samples_total": n,
         "valid_json_rate": round(valid_json_count / n, 4) if n else 0.0,
+        "valid_json_with_parameters_pct": round(100.0 * valid_json_count / n, 2) if n else 0.0,
+        "clipped_ratio": round(clipped_count / n, 4) if n else 0.0,
+        "saw_thought_open_pct": round(100.0 * saw_thought_open_count / n, 2) if n else 0.0,
+        "truncated_in_thought_count": truncated_in_thought_count,
         "answered_exact_rate": round(answered_exact_count / ans_total, 4) if ans_total else 0.0,
         "partial_clean_rate": round(partial_clean_count / ans_total, 4) if ans_total else 0.0,
         "unanswerable_abstain_rate": (
@@ -1347,7 +1401,8 @@ def run_eval_dev(args: argparse.Namespace) -> dict[str, Any]:
         ),
         "mean_reward": round(sum(rewards) / n, 4) if n else 0.0,
         "mean_completion_tokens": round(sum(tokens_list) / n, 1) if n else 0.0,
-        "outcomes_distribution": dict(sorted(outcomes.items())),
+        "outcomes": outcomes_sorted,
+        "outcomes_distribution": outcomes_sorted,
         "per_calculator": per_calc_summary,
     }
     args.output_dir.mkdir(parents=True, exist_ok=True)

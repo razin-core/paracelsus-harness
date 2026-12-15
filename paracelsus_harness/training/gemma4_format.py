@@ -185,9 +185,24 @@ def _get_col_value(kwargs: dict[str, Any], key: str, idx: int, default: Any = No
     return default
 
 
+def _prompt_opens_thought(prompt_val: Any) -> bool | None:
+    """Return True if rendered prompt opens <|channel>thought without closing <channel|>."""
+    if not isinstance(prompt_val, str):
+        return None
+    best_pos = -1
+    for marker in ("<|turn>model", "<start_of_turn>model"):
+        pos = prompt_val.rfind(marker)
+        if pos > best_pos:
+            best_pos = pos
+    tail = prompt_val[best_pos:] if best_pos >= 0 else prompt_val
+    return ("<|channel>thought" in tail) and ("<channel|>" not in tail)
+
+
 def make_trl_grpo_reward_func(
     tokenizer: Any = None,
     trace_jsonl_path: Path | str | None = None,
+    *,
+    prompt_opens_thought: bool | None = None,
 ) -> Callable[..., list[float]]:
     """Create a TRL GRPOTrainer-compatible reward function backed by score_grpo_completion().
 
@@ -234,6 +249,17 @@ def make_trl_grpo_reward_func(
             saw_thought_open = "<|channel>thought" in raw_text
             saw_thought_close = "<channel|>" in raw_text
             saw_turn_end = "<turn|>" in raw_text
+            prompt_val = _get_col_value(kwargs, "prompts", idx, None)
+            if prompt_val is None:
+                prompt_val = _get_col_value(kwargs, "prompt", idx, None)
+            inferred_open = _prompt_opens_thought(prompt_val)
+            prompt_opened_thought = (
+                inferred_open if inferred_open is not None else bool(prompt_opens_thought)
+            )
+            truncated_in_thought = (
+                saw_thought_open or prompt_opened_thought
+            ) and not saw_thought_close
+            has_thought = bool(thought) or truncated_in_thought
 
             patient_note = str(_get_col_value(kwargs, "patient_note", idx, ""))
             calculator_id = _get_col_value(kwargs, "calculator_id", idx, "")
@@ -300,12 +326,13 @@ def make_trl_grpo_reward_func(
                         "completion_tokens": n_tokens,
                         "saw_thought_open": saw_thought_open,
                         "saw_thought_close": saw_thought_close,
+                        "prompt_opened_thought": prompt_opened_thought,
                         "saw_turn_end": saw_turn_end,
                         "starts_with_brace": content.startswith("{"),
                         "json_parse_ok": json_parse_ok,
                         "top_level_keys": top_level_keys,
-                        "has_thought": bool(thought),
-                        "truncated_in_thought": saw_thought_open and not saw_thought_close,
+                        "has_thought": has_thought,
+                        "truncated_in_thought": truncated_in_thought,
                         "violations": list(res.violations),
                         "warnings": list(res.warnings),
                     }

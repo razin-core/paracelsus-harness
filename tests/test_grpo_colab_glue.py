@@ -290,6 +290,28 @@ class TestMakeTrlGrpoRewardFunc:
         assert row["json_parse_ok"] is True
         assert row["top_level_keys"] == ["chloride", "sodium"]
 
+    def test_prompt_opened_thought_marks_truncated_in_thought(self, tmp_path: Path) -> None:
+        trace_path = tmp_path / "prompt_opened.jsonl"
+        reward_fn = make_trl_grpo_reward_func(tokenizer=None, trace_jsonl_path=trace_path)
+        scores = reward_fn(
+            completions=["Still reasoning about sodium and never emitted channel close..."],
+            prompts=["<bos><|turn>user\nhi<turn|>\n<|turn>model\n<|channel>thought\n"],
+            case_id=["c_open_trunc"],
+            patient_note=[ANION_GAP_NOTE],
+            calculator_id=["anion_gap"],
+            is_unanswerable=[False],
+            ground_truth_answer=[16.0],
+            lower_limit=[15.2],
+            upper_limit=[16.8],
+        )
+        assert scores == pytest.approx([-1.0])
+        row = json.loads(trace_path.read_text(encoding="utf-8").strip())
+        assert row["prompt_opened_thought"] is True
+        assert row["saw_thought_open"] is False
+        assert row["saw_thought_close"] is False
+        assert row["truncated_in_thought"] is True
+        assert row["has_thought"] is True
+
 
 class TestColabPipelineScriptCli:
     def test_print_install_cmd_exits_zero(self) -> None:
@@ -518,7 +540,56 @@ class TestColabPipelineScriptCli:
         )
         assert labels[0] == [-100, -100, -100, -100, -100, 30, 31, 32, -100]
 
-        # 4. Schema-guided RFT prompt builder adds schema hint without mutating production prompts.
+        # 4. Open <|channel>thought\n emitted by Gemma 4 template when enable_thinking=False
+        # must be closed to <|channel>thought\n<channel|>\n and match SFT prefix byte-for-byte.
+        class _OpenThoughtProc:
+            class _Tok:
+                bos_token = "<bos>"
+
+            tokenizer = _Tok()
+
+            def apply_chat_template(
+                self,
+                messages: list[dict[str, str]],
+                *,
+                tokenize: bool = False,
+                add_generation_prompt: bool = False,
+                enable_thinking: bool = False,
+            ) -> str:
+                del tokenize, enable_thinking
+                base = "<bos><|turn>user\nhi<turn|>\n<|turn>model\n<|channel>thought\n"
+                if add_generation_prompt:
+                    return base
+                return base + messages[-1]["content"] + "<turn|>"
+
+        open_gen = _render_gemma4_chat(
+            _OpenThoughtProc(),
+            [{"role": "user", "content": "hi"}],
+            add_generation_prompt=True,
+            enable_thinking=False,
+        )
+        open_sft = _render_gemma4_chat(
+            _OpenThoughtProc(),
+            sft_msgs,
+            add_generation_prompt=False,
+            enable_thinking=False,
+        )
+        assert open_gen.endswith(f"<|turn>model\n{CLOSED_THOUGHT_PREFIX}")
+        assert open_sft == open_gen + '{"parameters":{}}<turn|>'
+
+        # 5. Exact prefix-length SFT label masking masks up to '{' and leaves JSON unmasked.
+        exact_ids = [[10, 11, 20, 21, 22, 30, 31, 32]]
+        exact_labels = [list(exact_ids[0])]
+        _mask_sft_prompt_labels(
+            exact_ids,
+            exact_labels,
+            prompt_prefix_ids_per_row=[[10, 11, 20, 21, 22]],
+            response_prefix_ids=[999],
+            fallback_prefix_ids=[998],
+        )
+        assert exact_labels[0] == [-100, -100, -100, -100, -100, 30, 31, 32]
+
+        # 6. Schema-guided RFT prompt builder adds schema hint without mutating production prompts.
         prod_msgs = build_extraction_messages(ANION_GAP_NOTE, "anion_gap")
         rft_msgs = _build_rft_schema_guided_messages(ANION_GAP_NOTE, "anion_gap")
         assert rft_msgs[0] == prod_msgs[0]
