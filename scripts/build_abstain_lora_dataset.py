@@ -21,7 +21,7 @@ import random
 import re
 import statistics
 import sys
-from collections import Counter
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -42,14 +42,21 @@ from paracelsus_harness.guards.anchors import (  # noqa: E402
     ANALYTE_ANCHOR_PATTERNS,
     has_analyte_numeric_mention,
 )
-from paracelsus_harness.guards.grounding import normalize_with_mapping  # noqa: E402
+from paracelsus_harness.guards.grounding import (  # noqa: E402
+    _AGE_CONSTRUCT_RE,
+    normalize_with_mapping,
+)
 from paracelsus_harness.prompts import (  # noqa: E402
     build_system_prompt,
     build_user_prompt,
     compute_prefix_sha256,
 )
 from paracelsus_harness.schemas import build_extraction_schema, serialize_schema  # noqa: E402
-from paracelsus_harness.training.grpo_reward import score_grpo_completion  # noqa: E402
+from paracelsus_harness.training.grpo_reward import (  # noqa: E402
+    MEDCALC_IGNORED_KEYS,
+    MEDCALC_KEY_MAP,
+    score_grpo_completion,
+)
 
 # 12 original Tier-1 calculators (strictly excluding all 8 v0.2.1 OOD calculators).
 TIER1_12_SLUGS: tuple[str, ...] = (
@@ -99,6 +106,11 @@ DROPPABLE_NUMERIC_FIELDS: dict[str, tuple[str, ...]] = {
 }
 
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
+_SEX_MENTION_RE = re.compile(
+    r"\b(?:male|female|man|woman|gentleman|lady|boy|girl|he|she|his|her|him|himself|herself)\b"
+    r"|\b\d{1,3}\s*(?:yo|y/o|y\.o\.|year-?old)?\s*[mf]\b",
+    re.IGNORECASE,
+)
 
 
 def _load_holdout_fingerprints(test_csv: Path) -> tuple[set[str], set[str]]:
@@ -125,12 +137,69 @@ def _load_dev_row_numbers(manifest_path: Path) -> set[int]:
     return {int(r) for r in dev_rows}
 
 
+def _load_dev_fingerprints(
+    train_csv: Path,
+    dev_rows: set[int],
+) -> tuple[set[str], set[str]]:
+    """Collect Note ID and note_sha256 for every row in the frozen dev split."""
+    if not dev_rows:
+        return set(), set()
+    dev_note_ids: set[str] = set()
+    dev_note_hashes: set[str] = set()
+    with train_csv.open("r", newline="", encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            if int(row["Row Number"]) in dev_rows:
+                dev_note_ids.add(str(row["Note ID"]).strip())
+                dev_note_hashes.add(_sha256_note(row["Patient Note"]))
+    return dev_note_ids, dev_note_hashes
+
+
+def _field_present_in_norm_note(
+    norm_note: str,
+    spec: CalculatorSpec,
+    field_name: str,
+) -> bool:
+    """Return True if a required field has a detectable mention in norm_note."""
+    policy = spec.field_map.get(field_name)
+    if policy is None:
+        return False
+    if field_name == "sex":
+        return _SEX_MENTION_RE.search(norm_note) is not None
+    if field_name == "age" or policy.analyte_id == "age":
+        age_self = _SELF_ANCHORING_UNIT_RE.get("age")
+        return (
+            _AGE_CONSTRUCT_RE.search(norm_note) is not None
+            or has_analyte_numeric_mention(norm_note, "age")
+            or (age_self is not None and age_self.search(norm_note) is not None)
+        )
+    analyte_id = policy.analyte_id
+    if analyte_id is None:
+        return True
+    patterns = ANALYTE_ANCHOR_PATTERNS.get(analyte_id, ())
+    self_unit_re = _SELF_ANCHORING_UNIT_RE.get(analyte_id)
+    return (
+        has_analyte_numeric_mention(norm_note, analyte_id)
+        or any(pat.search(norm_note) is not None for pat in patterns)
+        or (self_unit_re is not None and self_unit_re.search(norm_note) is not None)
+    )
+
+
 def _strip_analyte_sentences(
     patient_note: str,
     spec: CalculatorSpec,
     field_name: str,
-) -> str | None:
-    """Remove all sentences mentioning the target numeric analyte and verify total absence."""
+    *,
+    allow_multi_field: bool = False,
+) -> tuple[str, list[str]] | None:
+    """Remove sentences mentioning field_name and audit survival of all other required fields.
+
+    Returns (stripped_note, dropped_fields) or None if the drop violates collateral-loss policy:
+      - curb_65 coupled BP pair {"sbp", "dbp"} is allowed even when allow_multi_field=False
+        provided bun, respiratory_rate, and age all survive.
+      - For all other required fields, allow_multi_field=False requires a clean single-field drop.
+      - When allow_multi_field=True, multi-field drops are allowed ONLY with the complete list
+        of all missing required fields in dropped_fields AND at least one required field surviving.
+    """
     policy = spec.field_map.get(field_name)
     if policy is None or policy.analyte_id is None:
         return None
@@ -138,7 +207,6 @@ def _strip_analyte_sentences(
     patterns = ANALYTE_ANCHOR_PATTERNS.get(analyte_id, ())
     if not patterns:
         return None
-
     self_unit_re = _SELF_ANCHORING_UNIT_RE.get(analyte_id)
 
     sentences = [s for s in _SENTENCE_SPLIT_RE.split(patient_note) if s.strip()]
@@ -164,8 +232,7 @@ def _strip_analyte_sentences(
     if len(candidate) < 120 or len(candidate) < int(0.45 * len(patient_note)):
         return None
 
-    # Strict post-check: Gate 1 numeric mention detector, analyte anchors, and self-anchoring units
-    # must all be absent from the stripped note.
+    # Strict post-check: target analyte must be completely absent from candidate.
     norm_cand, _ = normalize_with_mapping(candidate)
     if has_analyte_numeric_mention(norm_cand, analyte_id):
         return None
@@ -173,7 +240,33 @@ def _strip_analyte_sentences(
         return None
     if self_unit_re is not None and self_unit_re.search(norm_cand) is not None:
         return None
-    return candidate
+
+    # Collateral-loss audit over ALL required fields of the calculator spec.
+    required_fields = [p.name for p in spec.fields if not p.allow_not_mentioned]
+    dropped_fields: list[str] = [field_name]
+    for req_name in required_fields:
+        if req_name == field_name:
+            continue
+        if not _field_present_in_norm_note(norm_cand, spec, req_name):
+            dropped_fields.append(req_name)
+
+    if len(dropped_fields) == 1:
+        return candidate, dropped_fields
+
+    surviving_required = len(required_fields) - len(dropped_fields)
+    if surviving_required < 1:
+        return None
+
+    # Coupled BP pair in CURB-65: "BP 110/70" sits in one sentence -> allow ["sbp", "dbp"].
+    if spec.slug == "curb_65" and set(dropped_fields) == {"sbp", "dbp"}:
+        return candidate, ["sbp", "dbp"]
+
+    if not allow_multi_field:
+        return None
+
+    # Preserve canonical order (target first, then remaining dropped fields sorted).
+    ordered = [field_name] + sorted(f for f in dropped_fields if f != field_name)
+    return candidate, ordered
 
 
 def _make_record(
@@ -190,7 +283,7 @@ def _make_record(
     upper_limit: float | None,
     relevant_entities: dict[str, Any],
     is_unanswerable: bool,
-    dropped_field: str | None,
+    dropped_fields: list[str],
     prompt_cache: dict[str, tuple[str, str]],
 ) -> dict[str, Any]:
     if calculator_id not in prompt_cache:
@@ -225,8 +318,159 @@ def _make_record(
         "upper_limit": upper_limit,
         "relevant_entities": relevant_entities,
         "is_unanswerable": is_unanswerable,
-        "dropped_field": dropped_field,
+        "dropped_field": dropped_fields[0] if dropped_fields else None,
+        "dropped_fields": list(dropped_fields),
     }
+
+
+def _generate_unanswerable_records(
+    *,
+    candidates_by_slug: dict[str, list[dict[str, Any]]],
+    target_count: int,
+    case_prefix: str,
+    prompt_cache: dict[str, tuple[str, str]],
+    used_row_numbers: set[int] | None = None,
+) -> list[dict[str, Any]]:
+    """Round-robin two-pass generator with cyclic field rotation and backfill."""
+    if target_count <= 0:
+        return []
+
+    droppable_slugs = [s for s in DROPPABLE_NUMERIC_FIELDS if candidates_by_slug.get(s)]
+    if not droppable_slugs:
+        return []
+
+    per_slug_quota = math.ceil(target_count / len(droppable_slugs))
+    selected: list[dict[str, Any]] = []
+    count_by_slug: Counter[str] = Counter()
+    used_rows: set[int] = set(used_row_numbers) if used_row_numbers is not None else set()
+    cursor_by_slug: dict[str, int] = {s: 0 for s in droppable_slugs}
+
+    def _try_pick_one(slug: str, *, allow_multi_field: bool) -> bool:
+        spec = SPECS_BY_SLUG[slug]
+        drop_fields = DROPPABLE_NUMERIC_FIELDS[slug]
+        pool = candidates_by_slug[slug]
+        start_idx = cursor_by_slug[slug]
+        for idx in range(start_idx, len(pool)):
+            item = pool[idx]
+            row_num = item["row_number"]
+            if row_num in used_rows:
+                continue
+            # Try all droppable fields with cyclic rotation starting at idx % len(drop_fields).
+            for offset in range(len(drop_fields)):
+                fname = drop_fields[(idx + offset) % len(drop_fields)]
+                stripped = _strip_analyte_sentences(
+                    item["patient_note"],
+                    spec,
+                    fname,
+                    allow_multi_field=allow_multi_field,
+                )
+                if stripped is None:
+                    continue
+                stripped_note, dropped_fields = stripped
+                used_rows.add(row_num)
+                cursor_by_slug[slug] = idx + 1
+                tag = "_".join(dropped_fields)
+                selected.append(
+                    _make_record(
+                        case_id=f"{case_prefix}_{row_num}_{tag}",
+                        row_number=row_num,
+                        note_id=item["note_id"],
+                        calculator_id=slug,
+                        medcalc_id=item["medcalc_id"],
+                        patient_note=stripped_note,
+                        question=item["question"],
+                        ground_truth_answer=None,
+                        lower_limit=None,
+                        upper_limit=None,
+                        # Preserve original relevant_entities so scorer catches lazy bool abstains.
+                        relevant_entities=item["relevant_entities"],
+                        is_unanswerable=True,
+                        dropped_fields=dropped_fields,
+                        prompt_cache=prompt_cache,
+                    )
+                )
+                count_by_slug[slug] += 1
+                return True
+        cursor_by_slug[slug] = len(pool)
+        return False
+
+    # Pass 1: clean single-field (+ curb_65 coupled BP) round-robin up to per_slug_quota.
+    while len(selected) < target_count:
+        progressed = False
+        for slug in droppable_slugs:
+            if len(selected) >= target_count:
+                break
+            if count_by_slug[slug] >= per_slug_quota:
+                continue
+            if _try_pick_one(slug, allow_multi_field=False):
+                progressed = True
+        if not progressed:
+            break
+
+    # Pass 2: multi-field fallback round-robin up to per_slug_quota for dense-panel calcs.
+    cursor_by_slug = {s: 0 for s in droppable_slugs}
+    while len(selected) < target_count:
+        progressed = False
+        for slug in droppable_slugs:
+            if len(selected) >= target_count:
+                break
+            if count_by_slug[slug] >= per_slug_quota:
+                continue
+            if _try_pick_one(slug, allow_multi_field=True):
+                progressed = True
+        if not progressed:
+            break
+
+    # Pass 3: uncapped round-robin backfill (single-field first, then multi-field) to hit target.
+    for allow_multi in (False, True):
+        cursor_by_slug = {s: 0 for s in droppable_slugs}
+        while len(selected) < target_count:
+            progressed = False
+            for slug in droppable_slugs:
+                if len(selected) >= target_count:
+                    break
+                if _try_pick_one(slug, allow_multi_field=allow_multi):
+                    progressed = True
+            if not progressed:
+                break
+
+    return selected
+
+
+def validate_zero_overlap(
+    *,
+    sft_records: list[dict[str, Any]],
+    grpo_records: list[dict[str, Any]],
+    holdout_note_ids: set[str],
+    holdout_note_hashes: set[str],
+    dev_rows: set[int],
+    dev_note_ids: set[str],
+    dev_note_hashes: set[str],
+) -> None:
+    """Hard leakage assertions across test holdout, dev split, OOD calcs, and SFT vs GRPO."""
+    all_records = sft_records + grpo_records
+    all_row_nums = {int(r["row_number"]) for r in all_records}
+    all_note_ids = {str(r["note_id"]) for r in all_records}
+    all_note_hashes = {str(r["note_sha256"]) for r in all_records}
+    all_calcs = {str(r["calculator_id"]) for r in all_records}
+
+    if all_note_ids & holdout_note_ids:
+        raise ValueError("Leakage: note_id overlaps test_data.csv!")
+    if all_note_hashes & holdout_note_hashes:
+        raise ValueError("Leakage: note_sha256 overlaps test_data.csv!")
+    if all_row_nums & dev_rows:
+        raise ValueError("Leakage: row_number overlaps dev split!")
+    if all_note_ids & dev_note_ids:
+        raise ValueError("Leakage: note_id overlaps dev split!")
+    if all_note_hashes & dev_note_hashes:
+        raise ValueError("Leakage: note_sha256 overlaps dev split!")
+    if all_calcs & V021_EXCLUDED_SLUGS:
+        raise ValueError("Leakage: v0.2.1 OOD calculator found in training set!")
+
+    sft_rows = {int(r["row_number"]) for r in sft_records}
+    grpo_rows = {int(r["row_number"]) for r in grpo_records}
+    if sft_rows & grpo_rows:
+        raise ValueError("Leakage: row_number overlaps between SFT warmup and GRPO train!")
 
 
 def build_abstain_lora_dataset(
@@ -237,14 +481,17 @@ def build_abstain_lora_dataset(
     output_dir: Path,
     seed: int = 42,
     sft_max_per_calc: int = 30,
+    sft_target_unanswerable: int = 36,
     grpo_max_per_calc: int = 115,
     target_unanswerable: int = 150,
 ) -> dict[str, Any]:
-    """Build deterministic SFT warmup + GRPO train JSONL datasets with zero holdout leakage."""
+    """Build deterministic SFT warmup + GRPO train JSONL datasets with zero holdout/dev leakage."""
     holdout_note_ids, holdout_note_hashes = _load_holdout_fingerprints(test_csv)
     dev_rows = _load_dev_row_numbers(split_manifest)
+    dev_note_ids, dev_note_hashes = _load_dev_fingerprints(train_csv, dev_rows)
 
     pools_by_slug: dict[str, list[dict[str, Any]]] = {slug: [] for slug in TIER1_12_SLUGS}
+    unrecognized_keys: dict[str, set[str]] = defaultdict(set)
     excluded_holdout_overlap = 0
     excluded_dev_overlap = 0
 
@@ -256,6 +503,17 @@ def build_abstain_lora_dataset(
             spec = SPECS_BY_MEDCALC_ID[medcalc_id]
             assert spec.slug not in V021_EXCLUDED_SLUGS
 
+            entities = ast.literal_eval(row["Relevant Entities"])
+            if not isinstance(entities, dict):
+                continue
+
+            # Mandatory audit of every Relevant Entities key across train_data.csv.
+            key_map = MEDCALC_KEY_MAP.get(spec.slug, {})
+            ignored_keys = MEDCALC_IGNORED_KEYS.get(spec.slug, frozenset())
+            for k in entities:
+                if k not in spec.field_map and k not in key_map and k not in ignored_keys:
+                    unrecognized_keys[spec.slug].add(str(k))
+
             row_num = int(row["Row Number"])
             note_id = str(row["Note ID"]).strip()
             note_text = row["Patient Note"]
@@ -264,12 +522,12 @@ def build_abstain_lora_dataset(
             if note_id in holdout_note_ids or note_hash in holdout_note_hashes:
                 excluded_holdout_overlap += 1
                 continue
-            if row_num in dev_rows:
+            if (
+                row_num in dev_rows
+                or note_id in dev_note_ids
+                or note_hash in dev_note_hashes
+            ):
                 excluded_dev_overlap += 1
-                continue
-
-            entities = ast.literal_eval(row["Relevant Entities"])
-            if not isinstance(entities, dict):
                 continue
 
             pools_by_slug[spec.slug].append(
@@ -288,12 +546,17 @@ def build_abstain_lora_dataset(
                 }
             )
 
+    if unrecognized_keys:
+        details = {slug: sorted(keys) for slug, keys in sorted(unrecognized_keys.items())}
+        raise ValueError(f"Unrecognized Relevant Entities keys in train_data.csv: {details}")
+
     rng = random.Random(seed)
     prompt_cache: dict[str, tuple[str, str]] = {}
 
-    sft_records: list[dict[str, Any]] = []
+    sft_answerable: list[dict[str, Any]] = []
+    sft_unans_candidates: dict[str, list[dict[str, Any]]] = {}
     grpo_answerable: list[dict[str, Any]] = []
-    unanswerable_candidates: dict[str, list[dict[str, Any]]] = {}
+    grpo_unans_candidates: dict[str, list[dict[str, Any]]] = {}
 
     for slug in TIER1_12_SLUGS:
         pool = list(pools_by_slug[slug])
@@ -308,14 +571,24 @@ def build_abstain_lora_dataset(
             seen_hashes.add(item["note_sha256"])
             deduped.append(item)
 
-        n_sft = min(sft_max_per_calc, max(12, len(deduped) // 3))
+        # Safe SFT sizing guaranteeing len(grpo_slice) >= 1 even on small calculators.
+        n_sft = min(sft_max_per_calc, max(1, len(deduped) // 4))
         sft_slice = deduped[:n_sft]
         rem_slice = deduped[n_sft:]
         grpo_slice = rem_slice[:grpo_max_per_calc]
         leftover_slice = rem_slice[grpo_max_per_calc:]
+        assert len(grpo_slice) > 0, f"Empty GRPO slice for {slug}"
 
-        for item in sft_slice:
-            sft_records.append(
+        # Reserve a small slice of SFT items for synthetic SFT unanswerable (disjoint from GRPO).
+        if slug in DROPPABLE_NUMERIC_FIELDS and len(sft_slice) >= 6:
+            sft_unans_pool = sft_slice[: min(8, len(sft_slice) // 3)]
+            sft_ans_pool = sft_slice[len(sft_unans_pool) :]
+            sft_unans_candidates[slug] = sft_unans_pool
+        else:
+            sft_ans_pool = sft_slice
+
+        for item in sft_ans_pool:
+            sft_answerable.append(
                 _make_record(
                     case_id=f"sft_{item['row_number']}",
                     row_number=item["row_number"],
@@ -329,7 +602,7 @@ def build_abstain_lora_dataset(
                     upper_limit=item["upper_limit"],
                     relevant_entities=item["relevant_entities"],
                     is_unanswerable=False,
-                    dropped_field=None,
+                    dropped_fields=[],
                     prompt_cache=prompt_cache,
                 )
             )
@@ -349,78 +622,81 @@ def build_abstain_lora_dataset(
                     upper_limit=item["upper_limit"],
                     relevant_entities=item["relevant_entities"],
                     is_unanswerable=False,
-                    dropped_field=None,
+                    dropped_fields=[],
                     prompt_cache=prompt_cache,
                 )
             )
 
         if slug in DROPPABLE_NUMERIC_FIELDS:
-            # Prefer unused leftover rows first, then fall back to grpo_slice for small calcs.
-            unanswerable_candidates[slug] = leftover_slice + grpo_slice
+            # Prefer unused leftover rows first, then grpo_slice (counterfactual pairs).
+            grpo_unans_candidates[slug] = leftover_slice + grpo_slice
 
-    # Generate ~target_unanswerable balanced synthetic unanswerable examples.
-    grpo_unanswerable: list[dict[str, Any]] = []
-    droppable_slugs = list(DROPPABLE_NUMERIC_FIELDS.keys())
-    per_slug_quota = math.ceil(target_unanswerable / len(droppable_slugs))
-    used_unans_pairs: set[tuple[int, str]] = set()
-
-    for slug in droppable_slugs:
-        spec = SPECS_BY_SLUG[slug]
-        drop_fields = DROPPABLE_NUMERIC_FIELDS[slug]
-        candidates = list(unanswerable_candidates.get(slug, []))
-        added_for_slug = 0
-        for idx, item in enumerate(candidates):
-            if added_for_slug >= per_slug_quota or len(grpo_unanswerable) >= target_unanswerable:
-                break
-            field_name = drop_fields[idx % len(drop_fields)]
-            pair = (item["row_number"], field_name)
-            if pair in used_unans_pairs:
+    # Generate SFT warm-up unanswerable (~10-15%) strictly from SFT-reserved rows.
+    sft_unanswerable = _generate_unanswerable_records(
+        candidates_by_slug=sft_unans_candidates,
+        target_count=sft_target_unanswerable,
+        case_prefix="sft_unans",
+        prompt_cache=prompt_cache,
+    )
+    # Any unused SFT-reserved rows return to sft_answerable so no SFT budget is wasted.
+    used_sft_unans_rows = {int(r["row_number"]) for r in sft_unanswerable}
+    for slug, pool in sft_unans_candidates.items():
+        for item in pool:
+            if item["row_number"] in used_sft_unans_rows:
                 continue
-            stripped_note = _strip_analyte_sentences(item["patient_note"], spec, field_name)
-            if stripped_note is None:
-                continue
-            used_unans_pairs.add(pair)
-            grpo_unanswerable.append(
+            sft_answerable.append(
                 _make_record(
-                    case_id=f"unans_{item['row_number']}_{field_name}",
+                    case_id=f"sft_{item['row_number']}",
                     row_number=item["row_number"],
                     note_id=item["note_id"],
                     calculator_id=slug,
                     medcalc_id=item["medcalc_id"],
-                    patient_note=stripped_note,
+                    patient_note=item["patient_note"],
                     question=item["question"],
-                    ground_truth_answer=None,
-                    lower_limit=None,
-                    upper_limit=None,
-                    relevant_entities={},
-                    is_unanswerable=True,
-                    dropped_field=field_name,
+                    ground_truth_answer=item["ground_truth_answer"],
+                    lower_limit=item["lower_limit"],
+                    upper_limit=item["upper_limit"],
+                    relevant_entities=item["relevant_entities"],
+                    is_unanswerable=False,
+                    dropped_fields=[],
                     prompt_cache=prompt_cache,
                 )
             )
-            added_for_slug += 1
 
+    # Generate GRPO unanswerable (~150) using two-pass round-robin + backfill.
+    sft_all_rows = {int(r["row_number"]) for r in (sft_answerable + sft_unanswerable)}
+    grpo_unanswerable = _generate_unanswerable_records(
+        candidates_by_slug=grpo_unans_candidates,
+        target_count=target_unanswerable,
+        case_prefix="unans",
+        prompt_cache=prompt_cache,
+        used_row_numbers=sft_all_rows,
+    )
+
+    sft_records = sft_answerable + sft_unanswerable
     grpo_records = grpo_answerable + grpo_unanswerable
     rng.shuffle(sft_records)
     rng.shuffle(grpo_records)
 
     # Hard zero-leakage assertions before writing.
-    all_records = sft_records + grpo_records
-    all_row_nums = {r["row_number"] for r in all_records}
-    all_note_ids = {r["note_id"] for r in all_records}
-    all_note_hashes = {r["note_sha256"] for r in all_records}
-    all_calcs = {r["calculator_id"] for r in all_records}
-
-    assert not (all_note_ids & holdout_note_ids), "Leakage: note_id overlaps test_data.csv!"
-    assert not (all_note_hashes & holdout_note_hashes), "Leakage: note_sha256 overlaps test_data!"
-    assert not (all_row_nums & dev_rows), "Leakage: row_number overlaps dev split!"
-    assert not (all_calcs & V021_EXCLUDED_SLUGS), "Leakage: v0.2.1 OOD calculator found!"
+    validate_zero_overlap(
+        sft_records=sft_records,
+        grpo_records=grpo_records,
+        holdout_note_ids=holdout_note_ids,
+        holdout_note_hashes=holdout_note_hashes,
+        dev_rows=dev_rows,
+        dev_note_ids=dev_note_ids,
+        dev_note_hashes=dev_note_hashes,
+    )
+    all_calcs = {r["calculator_id"] for r in (sft_records + grpo_records)}
     missing_calcs = set(TIER1_12_SLUGS) - all_calcs
     assert not missing_calcs, f"Missing calculators: {missing_calcs}"
 
-    sft_rows_set = {r["row_number"] for r in sft_records}
-    grpo_ans_rows_set = {r["row_number"] for r in grpo_answerable}
-    assert not (sft_rows_set & grpo_ans_rows_set), "Overlap between SFT and GRPO answerable!"
+    # Transparent diagnostic overlap counters (counterfactual pairs + cross-calc shared notes).
+    grpo_ans_rows = {int(r["row_number"]) for r in grpo_answerable}
+    grpo_unans_rows = {int(r["row_number"]) for r in grpo_unanswerable}
+    sft_hashes = {str(r["note_sha256"]) for r in sft_records}
+    grpo_hashes = {str(r["note_sha256"]) for r in grpo_records}
 
     output_dir.mkdir(parents=True, exist_ok=True)
     sft_path = output_dir / "sft_warmup_prompts.jsonl"
@@ -435,6 +711,11 @@ def build_abstain_lora_dataset(
         for rec in grpo_records:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
+    grpo_unans_single = [r for r in grpo_unanswerable if len(r["dropped_fields"]) == 1]
+    grpo_unans_multi = [r for r in grpo_unanswerable if len(r["dropped_fields"]) > 1]
+    sft_unans_single = [r for r in sft_unanswerable if len(r["dropped_fields"]) == 1]
+    sft_unans_multi = [r for r in sft_unanswerable if len(r["dropped_fields"]) > 1]
+
     manifest: dict[str, Any] = {
         "seed": seed,
         "prompt_version": PROMPT_VERSION,
@@ -443,20 +724,33 @@ def build_abstain_lora_dataset(
         "test_csv_sha256": _sha256_file(test_csv),
         "included_calculators": list(TIER1_12_SLUGS),
         "excluded_ood_calculators": sorted(V021_EXCLUDED_SLUGS),
+        "unrecognized_relevant_entity_keys": 0,
         "zero_overlap_verified": {
             "test_note_id_overlap": 0,
             "test_note_sha256_overlap": 0,
             "dev_row_overlap": 0,
+            "dev_note_id_overlap": 0,
+            "dev_note_sha256_overlap": 0,
             "sft_vs_grpo_answerable_row_overlap": 0,
+            "sft_vs_grpo_all_row_overlap": 0,
+            "grpo_answerable_vs_unanswerable_row_overlap": len(grpo_ans_rows & grpo_unans_rows),
+            "sft_vs_grpo_note_sha256_overlap": len(sft_hashes & grpo_hashes),
             "excluded_from_train_due_to_test_overlap": excluded_holdout_overlap,
             "excluded_from_train_due_to_dev_overlap": excluded_dev_overlap,
         },
         "sft_warmup": {
             "path": str(sft_path.relative_to(REPO_ROOT)),
             "count": len(sft_records),
+            "answerable_count": len(sft_answerable),
+            "unanswerable_count": len(sft_unanswerable),
+            "unanswerable_single_field_count": len(sft_unans_single),
+            "unanswerable_multi_field_count": len(sft_unans_multi),
             "sha256": _sha256_file(sft_path),
             "per_calculator": dict(
                 sorted(Counter(r["calculator_id"] for r in sft_records).items())
+            ),
+            "unanswerable_per_calculator": dict(
+                sorted(Counter(r["calculator_id"] for r in sft_unanswerable).items())
             ),
         },
         "grpo_train": {
@@ -464,6 +758,8 @@ def build_abstain_lora_dataset(
             "total_count": len(grpo_records),
             "answerable_count": len(grpo_answerable),
             "unanswerable_count": len(grpo_unanswerable),
+            "unanswerable_single_field_count": len(grpo_unans_single),
+            "unanswerable_multi_field_count": len(grpo_unans_multi),
             "sha256": _sha256_file(grpo_path),
             "answerable_per_calculator": dict(
                 sorted(Counter(r["calculator_id"] for r in grpo_answerable).items())
@@ -471,8 +767,18 @@ def build_abstain_lora_dataset(
             "unanswerable_per_calculator": dict(
                 sorted(Counter(r["calculator_id"] for r in grpo_unanswerable).items())
             ),
+            "unanswerable_single_field_per_calculator": dict(
+                sorted(Counter(r["calculator_id"] for r in grpo_unans_single).items())
+            ),
+            "unanswerable_multi_field_per_calculator": dict(
+                sorted(Counter(r["calculator_id"] for r in grpo_unans_multi).items())
+            ),
             "unanswerable_per_dropped_field": dict(
-                sorted(Counter(str(r["dropped_field"]) for r in grpo_unanswerable).items())
+                sorted(
+                    Counter(
+                        f for r in grpo_unanswerable for f in r["dropped_fields"]
+                    ).items()
+                )
             ),
         },
     }
@@ -553,7 +859,7 @@ def run_dry_run_replay(replay_jsonl: Path, test_csv: Path) -> dict[str, Any]:
                 warning_cases += 1
             if res.components.get("lazy_abstain_penalty", 0.0) < 0.0:
                 lazy_penalty_cases += 1
-            if -0.5001 <= res.reward <= -0.0999:
+            if res.outcome == "REJECT_REPAIRABLE":
                 smooth_band_count += 1
 
     sorted_r = sorted(rewards)
@@ -607,6 +913,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--sft-max-per-calc", type=int, default=30)
+    parser.add_argument("--sft-target-unanswerable", type=int, default=36)
     parser.add_argument("--grpo-max-per-calc", type=int, default=115)
     parser.add_argument("--target-unanswerable", type=int, default=150)
     parser.add_argument(
@@ -629,6 +936,7 @@ def main(argv: list[str] | None = None) -> int:
         output_dir=args.output_dir,
         seed=args.seed,
         sft_max_per_calc=args.sft_max_per_calc,
+        sft_target_unanswerable=args.sft_target_unanswerable,
         grpo_max_per_calc=args.grpo_max_per_calc,
         target_unanswerable=args.target_unanswerable,
     )

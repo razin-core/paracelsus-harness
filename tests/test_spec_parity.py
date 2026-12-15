@@ -9,8 +9,10 @@ from typing import Any
 import pytest
 
 from paracelsus_harness.calculators.dispatch import ParamValue, compute_calculator
+from paracelsus_harness.calculators.registry import SPECS_BY_SLUG
 from paracelsus_harness.eval.dataset import BenchmarkCase, load_holdout_cases
 from paracelsus_harness.eval.grader import grade_prediction
+from paracelsus_harness.training.grpo_reward import MEDCALC_IGNORED_KEYS, MEDCALC_KEY_MAP
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TEST_CSV = REPO_ROOT / "data" / "medcalc_bench_verified" / "test_data.csv"
@@ -58,157 +60,46 @@ def _convert_entity(analyte_id: str, raw_entity: Any) -> float:
     raise ValueError(f"Unsupported entity format for {analyte_id!r}: {raw_entity!r}")
 
 
+_HEART_SCORE_DEFAULTS: dict[str, str] = {
+    "suspicion_history": "Slightly suspicious",
+    "ecg": "Normal",
+    "initial_troponin": "less than or equal to normal limit",
+}
+
+
 def _map_entities_to_params(case: BenchmarkCase) -> dict[str, ParamValue]:
     ent = case.relevant_entities
     slug = case.calculator_id
+    spec = SPECS_BY_SLUG[slug]
+    key_map = MEDCALC_KEY_MAP[slug]
+    ignored = MEDCALC_IGNORED_KEYS.get(slug, frozenset())
 
-    if slug == "cockcroft_gault_crcl":
-        return {
-            "sex": str(ent["sex"]),
-            "age": _convert_entity("age", ent["age"]),
-            "weight": _convert_entity("weight", ent["weight"]),
-            "height": _convert_entity("height", ent["height"]),
-            "creatinine": _convert_entity("creatinine", ent["creatinine"]),
-        }
+    params: dict[str, ParamValue] = {}
+    for policy in spec.fields:
+        if policy.value_type == "bool":
+            params[policy.name] = False
+        elif slug == "heart_score" and policy.name in _HEART_SCORE_DEFAULTS:
+            params[policy.name] = _HEART_SCORE_DEFAULTS[policy.name]
 
-    if slug == "ckd_epi_2021_cr":
-        return {
-            "sex": str(ent["sex"]),
-            "age": _convert_entity("age", ent["age"]),
-            "creatinine": _convert_entity("creatinine", ent["creatinine"]),
-        }
+    for raw_key, raw_val in ent.items():
+        if raw_key in ignored:
+            continue
+        canonical = raw_key if raw_key in spec.field_map else key_map.get(raw_key)
+        if canonical is None:
+            raise ValueError(f"Unmapped Relevant Entities key {raw_key!r} for {slug!r}")
+        policy = spec.field_map[canonical]
+        if policy.value_type == "bool":
+            params[canonical] = bool(params.get(canonical, False)) or bool(raw_val)
+        elif policy.value_type == "enum":
+            params[canonical] = str(raw_val)
+        elif policy.analyte_id == "inr":
+            params[canonical] = float(raw_val)
+        elif policy.analyte_id is not None:
+            params[canonical] = _convert_entity(policy.analyte_id, raw_val)
+        else:
+            params[canonical] = float(raw_val)
 
-    if slug in ("bmi", "bsa_mosteller"):
-        return {
-            "weight": _convert_entity("weight", ent["weight"]),
-            "height": _convert_entity("height", ent["height"]),
-        }
-
-    if slug == "corrected_calcium":
-        return {
-            "calcium": _convert_entity("calcium", ent["Calcium"]),
-            "albumin": _convert_entity("albumin", ent["Albumin"]),
-        }
-
-    if slug == "meld_na_2016":
-        return {
-            "creatinine": _convert_entity("creatinine", ent["creatinine"]),
-            "bilirubin": _convert_entity("bilirubin", ent["Bilirubin"]),
-            "inr": float(ent["international normalized ratio"]),
-            "sodium": _convert_entity("sodium", ent["Sodium"]),
-            "dialysis_twice_past_week": bool(
-                ent.get("Dialysis at least twice in the past week", False)
-            ),
-            "cvvhd_24h_past_week": bool(
-                ent.get(
-                    "Continuous veno-venous hemodialysis for ≥24 hours in the past week",
-                    False,
-                )
-            ),
-        }
-
-    if slug == "anion_gap":
-        return {
-            "sodium": _convert_entity("sodium", ent["Sodium"]),
-            "chloride": _convert_entity("chloride", ent["Chloride"]),
-            "bicarbonate": _convert_entity("bicarbonate", ent["Bicarbonate"]),
-        }
-
-    if slug == "cha2ds2_vasc":
-        return {
-            "age": _convert_entity("age", ent["age"]),
-            "sex": str(ent["sex"]),
-            "chf": bool(ent.get("Congestive Heart Failure", False)),
-            "hypertension": bool(ent.get("Hypertension history", False)),
-            "stroke_tia_te": bool(ent.get("Stroke", False))
-            or bool(ent.get("Thromboembolism history", False)),
-            "vascular_disease": bool(ent.get("Vascular disease history", False)),
-            "diabetes": bool(ent.get("Diabetes history", False)),
-        }
-
-    if slug == "wells_pe":
-        return {
-            "clinical_dvt_signs": bool(
-                ent.get("Clinical signs and symptoms of Deep Vein Thrombosis", False)
-            ),
-            "pe_most_likely": bool(
-                ent.get("Pulmonary Embolism is #1 diagnosis OR equally likely", False)
-            ),
-            "heart_rate": _convert_entity("heart_rate", ent["Heart Rate or Pulse"]),
-            "immobilization_3d": bool(ent.get("Immobilization for at least 3 days", False)),
-            "surgery_4w": bool(ent.get("Surgery in the previous 4 weeks", False)),
-            "prior_pe": bool(ent.get("Previously Documented Pulmonary Embolism", False)),
-            "prior_dvt": bool(ent.get("Previously documented Deep Vein Thrombosis", False)),
-            "hemoptysis": bool(ent.get("Hemoptysis", False)),
-            "malignancy": bool(
-                ent.get("Malignancy with treatment within 6 months or palliative", False)
-            ),
-        }
-
-    if slug == "wells_dvt":
-        return {
-            "active_cancer": bool(ent.get("Active cancer", False)),
-            "paralysis_paresis_plaster": bool(
-                ent.get(
-                    "Paralysis, paresis, or recent plaster immobilization of the lower extremity",
-                    False,
-                )
-            ),
-            "localized_tenderness": bool(
-                ent.get("Localized tenderness along the deep venous system", False)
-            ),
-            "entire_leg_swollen": bool(ent.get("Entire Leg Swollen", False)),
-            "calf_swelling_gt_3cm": bool(
-                ent.get("Calf swelling >3 centimeters compared to the other leg", False)
-            ),
-            "pitting_edema_symptomatic_leg": bool(
-                ent.get("Pitting edema, confined to symptomatic leg", False)
-            ),
-            "collateral_superficial_veins": bool(
-                ent.get("Collateral (nonvaricose) superficial veins present", False)
-            ),
-            "prior_dvt": bool(ent.get("Previously documented Deep Vein Thrombosis", False)),
-            "bedridden_gt_3d": bool(ent.get("Bedridden recently >3 days", False)),
-            "major_surgery_12w": bool(ent.get("Major surgery within 12 weeks", False)),
-            "alternative_dx_as_likely": bool(
-                ent.get(
-                    "Alternative diagnosis to Deep Vein Thrombosis as likely or more likely",
-                    False,
-                )
-            ),
-        }
-
-    if slug == "heart_score":
-        # Explicitly ignore spurious 'Transient Ischemic Attacks History' key (Row 280 parity).
-        return {
-            "suspicion_history": str(ent.get("Suspicion History", "Slightly suspicious")),
-            "ecg": str(ent.get("Electrocardiogram Test", "Normal")),
-            "age": _convert_entity("age", ent["age"]),
-            "initial_troponin": str(
-                ent.get("Initial troponin", "less than or equal to normal limit")
-            ),
-            "atherosclerotic_disease": bool(ent.get("atherosclerotic disease", False)),
-            "hypertension": bool(ent.get("Hypertension history", False)),
-            "hypercholesterolemia": bool(ent.get("hypercholesterolemia", False)),
-            "diabetes": bool(ent.get("Diabetes mellitus", False)),
-            "obesity": bool(ent.get("obesity", False)),
-            "smoking": bool(ent.get("smoking", False)),
-            "family_history_premature_cvd": bool(
-                ent.get("parent or sibling with Cardiovascular disease before age 65", False)
-            ),
-        }
-
-    if slug == "curb_65":
-        return {
-            "confusion": bool(ent.get("Confusion", False)),
-            "bun": _convert_entity("bun", ent["Blood Urea Nitrogen (BUN)"]),
-            "respiratory_rate": _convert_entity("respiratory_rate", ent["respiratory rate"]),
-            "sbp": _convert_entity("sbp", ent["Systolic Blood Pressure"]),
-            "dbp": _convert_entity("dbp", ent["Diastolic Blood Pressure"]),
-            "age": _convert_entity("age", ent["age"]),
-        }
-
-    raise ValueError(f"Unhandled calculator slug: {slug!r}")
+    return params
 
 
 HAS_TEST_CSV = TEST_CSV.exists()

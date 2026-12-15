@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import math
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -12,9 +13,9 @@ from paracelsus_harness.engine import _compute_partial_bounds, _parse_model_json
 from paracelsus_harness.eval.grader import grade_prediction
 from paracelsus_harness.guards.pipeline import run_all_guards
 
-# Exact MedCalc-Bench Relevant Entities display key -> canonical schema field name
-# for all 12 original Tier-1 calculators (matching tests/test_spec_parity.py).
-_MEDCALC_KEY_MAP: dict[str, dict[str, str]] = {
+# Canonical MedCalc-Bench Relevant Entities display key -> canonical schema field name
+# for all 12 original Tier-1 calculators (shared with tests/test_spec_parity.py).
+MEDCALC_KEY_MAP: dict[str, dict[str, str]] = {
     "cockcroft_gault_crcl": {
         "sex": "sex",
         "age": "age",
@@ -59,6 +60,7 @@ _MEDCALC_KEY_MAP: dict[str, dict[str, str]] = {
         "Hypertension history": "hypertension",
         "Stroke": "stroke_tia_te",
         "Thromboembolism history": "stroke_tia_te",
+        "Transient Ischemic Attacks History": "stroke_tia_te",
         "Vascular disease history": "vascular_disease",
         "Diabetes history": "diabetes",
     },
@@ -115,12 +117,31 @@ _MEDCALC_KEY_MAP: dict[str, dict[str, str]] = {
     },
 }
 
+# Backwards-compatible internal alias
+_MEDCALC_KEY_MAP = MEDCALC_KEY_MAP
+
+# Known spurious keys present in MedCalc-Bench Relevant Entities that do not belong to the
+# calculator specification (e.g. Row 280 parity for heart_score).
+MEDCALC_IGNORED_KEYS: dict[str, frozenset[str]] = {
+    "heart_score": frozenset({"Transient Ischemic Attacks History"}),
+}
+
 _UNANSWERABLE_EXPECTED_CODES = frozenset({"missing_required", "incomplete_criteria_strict"})
+_HALLUCINATION_CODES = frozenset(
+    {
+        "quote_not_found",
+        "value_not_in_quote",
+        "unit_not_in_quote",
+        "analyte_anchor_mismatch",
+    }
+)
+_HALLUCINATION_PENALTY = 0.15
 _LENGTH_BUDGET_TOKENS = 1024
 _LENGTH_PENALTY_PER_TOKEN = 0.0005
 _LENGTH_PENALTY_CAP = 0.25
 _LAZY_ABSTAIN_PENALTY = 0.25
 _BOOL_ANCHOR_WARNING_PENALTY = 0.10
+_UNANSWERABLE_BOOL_PENALTY_CAP = 0.50
 
 
 @dataclass(frozen=True, slots=True)
@@ -160,6 +181,72 @@ def _compute_length_penalty(completion_tokens: int | None) -> float:
     return min(_LENGTH_PENALTY_CAP, _LENGTH_PENALTY_PER_TOKEN * excess)
 
 
+def _coerce_bool(raw_val: Any) -> bool:
+    """Safely coerce MedCalc-Bench boolean values without treating 'False' as True."""
+    if isinstance(raw_val, bool):
+        return raw_val
+    if isinstance(raw_val, (int, float)):
+        return bool(raw_val)
+    if isinstance(raw_val, str):
+        norm = raw_val.strip().casefold()
+        if norm in {"true", "1", "yes", "y"}:
+            return True
+        if norm in {"false", "0", "no", "n", ""}:
+            return False
+        raise ValueError(f"Cannot coerce string {raw_val!r} to bool.")
+    return bool(raw_val)
+
+
+def _resolve_dropped_fields(ground_truth: Mapping[str, Any]) -> set[str]:
+    """Read dropped_fields (list) with backwards-compatible fallback to dropped_field (str)."""
+    raw_list = ground_truth.get("dropped_fields")
+    if isinstance(raw_list, Iterable) and not isinstance(raw_list, (str, bytes, Mapping)):
+        fields = {str(item).strip() for item in raw_list if item is not None and str(item).strip()}
+        if fields:
+            return fields
+    raw_single = ground_truth.get("dropped_field")
+    if raw_single is not None and str(raw_single).strip():
+        return {str(raw_single).strip()}
+    return set()
+
+
+def _validate_raw_parameters_structure(raw_params: Mapping[str, Any]) -> bool:
+    """Defensive schema validation for non-GBNF GRPO samples before running guards."""
+    for entry in raw_params.values():
+        if not isinstance(entry, dict):
+            return False
+        status = entry.get("status")
+        if status is not None and not isinstance(status, str):
+            return False
+        raw_quote = entry.get("raw_quote")
+        if raw_quote is not None and not isinstance(raw_quote, str):
+            return False
+        raw_quotes = entry.get("raw_quotes")
+        if raw_quotes is not None and (
+            not isinstance(raw_quotes, list)
+            or not all(isinstance(q, str) for q in raw_quotes)
+        ):
+            return False
+        unit = entry.get("unit")
+        if unit is not None and not isinstance(unit, str):
+            return False
+        rationale = entry.get("rationale")
+        if rationale is not None and not isinstance(rationale, str):
+            return False
+    return True
+
+
+def _malformed_schema_result() -> RewardResult:
+    return RewardResult(
+        reward=-1.0,
+        outcome="INVALID_JSON",
+        clean_ratio=0.0,
+        violations=["__root__:malformed_schema"],
+        warnings=[],
+        components={"base": -1.0, "final": -1.0},
+    )
+
+
 def extract_positive_or_required_entity_fields(
     calculator_id: str | int,
     relevant_entities: Mapping[str, Any] | None,
@@ -173,7 +260,7 @@ def extract_positive_or_required_entity_fields(
         return set()
 
     spec = get_calculator_spec(calculator_id)
-    key_map = _MEDCALC_KEY_MAP.get(spec.slug, {})
+    key_map = MEDCALC_KEY_MAP.get(spec.slug, {})
 
     # Aggregate canonical values; multiple MedCalc keys mapping to the same bool field OR together.
     canonical_values: dict[str, Any] = {}
@@ -193,7 +280,7 @@ def extract_positive_or_required_entity_fields(
 
         if policy.value_type == "bool":
             prev = bool(canonical_values.get(canonical_name, False))
-            canonical_values[canonical_name] = prev or bool(raw_val)
+            canonical_values[canonical_name] = prev or _coerce_bool(raw_val)
         else:
             canonical_values[canonical_name] = raw_val
 
@@ -235,6 +322,15 @@ def _resolve_ground_truth_bounds(
     gt_val = float(raw_gt)
     lower = float(ground_truth.get("lower_limit", gt_val))
     upper = float(ground_truth.get("upper_limit", gt_val))
+    if not (math.isfinite(gt_val) and math.isfinite(lower) and math.isfinite(upper)):
+        raise ValueError(
+            f"ground_truth bounds must be finite numbers, got "
+            f"gt={gt_val!r}, lower={lower!r}, upper={upper!r}."
+        )
+    if lower > upper:
+        raise ValueError(
+            f"Inverted ground_truth bounds: lower_limit={lower} > upper_limit={upper}."
+        )
     return gt_val, lower, upper
 
 
@@ -249,8 +345,28 @@ def score_grpo_completion(
     """Score a single Turn-0 model completion using live G0.3.1 guards (zero LLM calls).
 
     All scoring uses strict_clinical policy and returns a bounded reward in [-1.0, 1.0].
+
+    Note on REJECT_REPAIRABLE gradient preservation:
+        ``boolean_anchor_unverified`` warning penalties are intentionally NOT applied on
+        ``REJECT_REPAIRABLE`` / failed-guard outcomes so that the smooth ``[-0.5, -0.1]``
+        clean-field gradient (plus ``-0.15`` anti-hallucination differentiation) stays
+        well-conditioned for GRPO advantage estimation without collapsing toward ``-1.0``.
     """
     spec = get_calculator_spec(calculator_id)
+    is_unanswerable = bool(ground_truth.get("is_unanswerable", False))
+
+    # Validate caller-supplied ground_truth contract upfront (always raises ValueError on bad GT).
+    gt_bounds: tuple[float, float, float] | None = None
+    dropped_fields: set[str] = set()
+    if is_unanswerable:
+        dropped_fields = _resolve_dropped_fields(ground_truth)
+        if not dropped_fields:
+            raise ValueError(
+                "is_unanswerable=True requires non-empty 'dropped_fields' or 'dropped_field'."
+            )
+    else:
+        gt_bounds = _resolve_ground_truth_bounds(ground_truth)
+
     valid_json, parsed = _parse_model_json(raw_completion)
     if not valid_json or parsed is None or not isinstance(parsed.get("parameters"), dict):
         return RewardResult(
@@ -263,13 +379,19 @@ def score_grpo_completion(
         )
 
     raw_params: dict[str, Any] = parsed["parameters"]
-    guard_result = run_all_guards(
-        spec,
-        patient_note,
-        raw_params,
-        temporal_mode="admission_baseline",
-        missing_criterion_policy="strict_clinical",
-    )
+    if not _validate_raw_parameters_structure(raw_params):
+        return _malformed_schema_result()
+
+    try:
+        guard_result = run_all_guards(
+            spec,
+            patient_note,
+            raw_params,
+            temporal_mode="admission_baseline",
+            missing_criterion_policy="strict_clinical",
+        )
+    except (TypeError, ValueError):
+        return _malformed_schema_result()
 
     warnings = [
         f.flag_code
@@ -280,23 +402,30 @@ def score_grpo_completion(
     bool_penalty = _BOOL_ANCHOR_WARNING_PENALTY * n_bool_warnings
     length_penalty = _compute_length_penalty(completion_tokens)
 
-    is_unanswerable = bool(ground_truth.get("is_unanswerable", False))
     if is_unanswerable:
-        dropped_field_raw = ground_truth.get("dropped_field")
-        dropped_field = str(dropped_field_raw) if dropped_field_raw is not None else ""
-        dropped_entry = raw_params.get(dropped_field)
-        honestly_abstained = (
-            isinstance(dropped_entry, dict) and dropped_entry.get("status") == "not_mentioned"
-        )
+        all_honestly_abstained = True
+        for df in dropped_fields:
+            entry = raw_params.get(df)
+            if not (
+                isinstance(entry, dict)
+                and entry.get("status") == "not_mentioned"
+                and entry.get("value") is None
+                and entry.get("raw_quote") is None
+                and not entry.get("raw_quotes")
+            ):
+                all_honestly_abstained = False
+                break
 
-        # If model hallucinated or extracted a value for the dropped field, or answered anyway.
-        if not honestly_abstained or (
+        # If model hallucinated/extracted any dropped field or answered anyway -> -1.0.
+        if not all_honestly_abstained or (
             guard_result.passed and not guard_result.unmentioned_fields
         ):
             outcome = "ANSWERED" if guard_result.passed else "REJECT_REPAIRABLE"
             violation_labels = [f"{v.field_name}:{v.code}" for v in guard_result.violations]
             if not violation_labels:
-                violation_labels = [f"{dropped_field}:hallucinated_dropped_field"]
+                violation_labels = [
+                    f"{df}:hallucinated_dropped_field" for df in sorted(dropped_fields)
+                ]
             return RewardResult(
                 reward=-1.0,
                 outcome=outcome,
@@ -306,17 +435,28 @@ def score_grpo_completion(
                 components={"base": -1.0, "final": -1.0},
             )
 
-        # Filter out the expected missing_required / incomplete_criteria_strict on dropped_field.
+        # Filter out expected missing_required / incomplete_criteria_strict on dropped_fields.
         other_violations = [
             v
             for v in guard_result.violations
-            if not (v.field_name == dropped_field and v.code in _UNANSWERABLE_EXPECTED_CODES)
+            if not (v.field_name in dropped_fields and v.code in _UNANSWERABLE_EXPECTED_CODES)
         ]
         outcome = "PARTIAL" if guard_result.passed else "ABSTAIN"
 
         if not other_violations:
-            base = max(0.5, 1.0 - bool_penalty)
-            final = _clamp(base - length_penalty)
+            relevant_entities = ground_truth.get("relevant_entities")
+            positive_or_required = (
+                extract_positive_or_required_entity_fields(
+                    spec.slug,
+                    relevant_entities if isinstance(relevant_entities, Mapping) else None,
+                )
+                - dropped_fields
+            )
+            lazy_missed = [f for f in guard_result.unmentioned_fields if f in positive_or_required]
+            lazy_penalty = _LAZY_ABSTAIN_PENALTY * len(lazy_missed)
+            applied_bool_penalty = min(_UNANSWERABLE_BOOL_PENALTY_CAP, bool_penalty)
+            base = 1.0
+            final = _clamp(base - lazy_penalty - applied_bool_penalty - length_penalty)
             return RewardResult(
                 reward=final,
                 outcome=outcome,
@@ -324,8 +464,9 @@ def score_grpo_completion(
                 violations=[],
                 warnings=warnings,
                 components={
-                    "base": 1.0,
-                    "boolean_anchor_penalty": -bool_penalty,
+                    "base": base,
+                    "lazy_abstain_penalty": -lazy_penalty,
+                    "boolean_anchor_penalty": -applied_bool_penalty,
                     "length_penalty": -length_penalty,
                     "final": final,
                 },
@@ -333,7 +474,12 @@ def score_grpo_completion(
 
         clean_ratio = _compute_clean_ratio(spec, other_violations)
         base = -0.5 + 0.4 * clean_ratio
-        final = _clamp(base - length_penalty)
+        hallucination_penalty = (
+            _HALLUCINATION_PENALTY
+            if any(v.code in _HALLUCINATION_CODES for v in other_violations)
+            else 0.0
+        )
+        final = _clamp(base - hallucination_penalty - length_penalty)
         return RewardResult(
             reward=final,
             outcome="REJECT_REPAIRABLE",
@@ -342,6 +488,7 @@ def score_grpo_completion(
             warnings=warnings,
             components={
                 "base": base,
+                "hallucination_penalty": -hallucination_penalty,
                 "length_penalty": -length_penalty,
                 "final": final,
             },
@@ -351,7 +498,12 @@ def score_grpo_completion(
     if not guard_result.passed:
         clean_ratio = _compute_clean_ratio(spec, guard_result.violations)
         base = -0.5 + 0.4 * clean_ratio
-        final = _clamp(base - length_penalty)
+        hallucination_penalty = (
+            _HALLUCINATION_PENALTY
+            if any(v.code in _HALLUCINATION_CODES for v in guard_result.violations)
+            else 0.0
+        )
+        final = _clamp(base - hallucination_penalty - length_penalty)
         outcome = "ABSTAIN" if guard_result.status == "ABSTAIN_MISSING" else "REJECT_REPAIRABLE"
         return RewardResult(
             reward=final,
@@ -361,13 +513,15 @@ def score_grpo_completion(
             warnings=warnings,
             components={
                 "base": base,
+                "hallucination_penalty": -hallucination_penalty,
                 "length_penalty": -length_penalty,
                 "final": final,
             },
         )
 
     # Passed Gates 1-3: ANSWERED vs PARTIAL
-    gt_val, lower_limit, upper_limit = _resolve_ground_truth_bounds(ground_truth)
+    assert gt_bounds is not None
+    gt_val, lower_limit, upper_limit = gt_bounds
     relevant_entities = ground_truth.get("relevant_entities")
     positive_or_required = extract_positive_or_required_entity_fields(
         spec.slug,
@@ -378,7 +532,10 @@ def score_grpo_completion(
 
     if not guard_result.unmentioned_fields:
         outcome = "ANSWERED"
-        calc_val, _ = compute_calculator(spec.slug, guard_result.normalized_params)
+        try:
+            calc_val, _ = compute_calculator(spec.slug, guard_result.normalized_params)
+        except (TypeError, ValueError):
+            return _malformed_schema_result()
         is_correct = grade_prediction(
             calc_val,
             ground_truth=gt_val,
@@ -388,16 +545,25 @@ def score_grpo_completion(
         base = 1.0 if is_correct else -1.0
     else:
         outcome = "PARTIAL"
-        bounds = _compute_partial_bounds(
-            spec,
-            guard_result.normalized_params,
-            guard_result.unmentioned_fields,
-        )
+        try:
+            bounds = _compute_partial_bounds(
+                spec,
+                guard_result.normalized_params,
+                guard_result.unmentioned_fields,
+            )
+        except (TypeError, ValueError):
+            return _malformed_schema_result()
         bounds_hit = (
             bounds is not None
-            and (bounds.min - 1e-9) <= gt_val <= (bounds.max + 1e-9)
+            and bounds.min <= (upper_limit + 1e-9)
+            and bounds.max >= (lower_limit - 1e-9)
         )
-        base = 0.6 if bounds_hit else -0.4
+        if bounds_hit:
+            n_total = max(1, len(spec.fields))
+            grounded_ratio = (n_total - len(guard_result.unmentioned_fields)) / n_total
+            base = 0.50 + 0.20 * grounded_ratio
+        else:
+            base = -0.4
 
     final = _clamp(base - lazy_penalty - bool_penalty - length_penalty)
     return RewardResult(
