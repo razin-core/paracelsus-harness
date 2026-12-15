@@ -272,14 +272,14 @@ DOMAIN_ANALYTE_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r"\bglu\b(?=\s*(?:[:=\d/(-]|$))"),
     ),
     "urine_sodium": (
-        re.compile(r"\burine\s+sodium\b"),
-        re.compile(r"\burinary\s+sodium\b"),
+        re.compile(r"\b(?:spot\s+)?urin(?:e|ary)\s+sodium\b"),
+        re.compile(r"\b(?:spot\s+)?urin(?:e|ary)\s+na\+?(?=\s*(?:[:=\d/(-]|$))"),
         re.compile(r"\buna\b"),
         re.compile(r"\bu-?na\b"),
     ),
     "urine_creatinine": (
-        re.compile(r"\burine\s+creatinine\b"),
-        re.compile(r"\burinary\s+creatinine\b"),
+        re.compile(r"\b(?:spot\s+)?urin(?:e|ary)\s+creatinine\b"),
+        re.compile(r"\b(?:spot\s+)?urin(?:e|ary)\s+cr\b(?=\s*(?:[:=\d/(-]|$))"),
         re.compile(r"\bucr\b"),
         re.compile(r"\bu-?cr\b"),
     ),

@@ -478,3 +478,93 @@ def test_live_suggest_ranking_demographics_and_security(tmp_path: Path) -> None:
         json={"patient_note": "a" * 20_001},
     )
     assert too_long.status_code == 422
+
+
+def test_litert_adapter_cache_reuses_instance() -> None:
+    from paracelsus_harness.adapters.replay import ReplayAdapter
+    from paracelsus_harness.ui.server import _LiteRTAdapterCache
+
+    created: list[tuple[str, str]] = []
+
+    def builder(model_path: str, device: str) -> ReplayAdapter:
+        created.append((model_path, device))
+        return ReplayAdapter(responses=[])
+
+    cache = _LiteRTAdapterCache(builder=builder)  # type: ignore[arg-type]
+    with cache.acquire("/models/medgemma.litertlm", "cpu") as first:
+        pass
+    with cache.acquire("/models/medgemma.litertlm", "cpu") as second:
+        pass
+    with cache.acquire("/models/medgemma.litertlm", "gpu") as third:
+        pass
+
+    assert first is second
+    assert third is not first
+    assert created == [
+        ("/models/medgemma.litertlm", "cpu"),
+        ("/models/medgemma.litertlm", "gpu"),
+    ]
+
+
+def test_live_sessions_save_list_delete_and_readonly_guards(tmp_path: Path) -> None:
+    app = create_app(
+        runs_dir=tmp_path / "runs",
+        data_dir=tmp_path / "data",
+        static_dir=tmp_path / "no_static",
+    )
+    client = TestClient(app)
+
+    # Grab a valid EngineOutput from the synthetic demo run
+    demo_case = client.get(f"/api/runs/{SYNTHETIC_DEMO_RUN_ID}/cases/ood_cg_01").json()
+    live_output = dict(demo_case["output"])
+    live_output["case_id"] = "live_test_01"
+
+    # 1. Save live session -> 201 Created
+    save_resp = client.post(
+        "/api/runs/live_sessions",
+        json={
+            "case_id": "live_test_01",
+            "patient_note": demo_case["patient_note"],
+            "output": live_output,
+        },
+    )
+    assert save_resp.status_code == 201
+    assert save_resp.json()["run_id"] == "live_sessions"
+    assert save_resp.json()["case_id"] == "live_test_01"
+
+    # 2. Appears in /api/runs with deletable=True (while demo_synthetic_v02 is deletable=False)
+    runs = {r["run_id"]: r for r in client.get("/api/runs").json()["runs"]}
+    assert runs["live_sessions"]["deletable"] is True
+    assert runs["live_sessions"]["n_cases"] == 1
+    assert runs[SYNTHETIC_DEMO_RUN_ID]["deletable"] is False
+
+    # 3. Read-only benchmark / demo deletion rejected with 403
+    ro_del = client.delete(f"/api/runs/{SYNTHETIC_DEMO_RUN_ID}/ood_cg_01")
+    assert ro_del.status_code == 403
+
+    # 4. Path traversal / invalid case_id rejected with 400
+    bad_save = client.post(
+        "/api/runs/live_sessions",
+        json={
+            "case_id": "../escape",
+            "patient_note": demo_case["patient_note"],
+            "output": live_output,
+        },
+    )
+    assert bad_save.status_code == 400
+    bad_del = client.delete("/api/runs/live_sessions/..%2Fescape")
+    assert bad_del.status_code in {400, 404}
+
+    # 5. Foreign Origin on save/delete rejected with 403
+    evil_del = client.delete(
+        "/api/runs/live_sessions/live_test_01",
+        headers={"Origin": "https://evil.example"},
+    )
+    assert evil_del.status_code == 403
+
+    # 6. Valid delete removes saved live session cleanly
+    ok_del = client.delete("/api/runs/live_sessions/live_test_01")
+    assert ok_del.status_code == 200
+    assert ok_del.json()["deleted"] is True
+    runs_after = {r["run_id"]: r for r in client.get("/api/runs").json()["runs"]}
+    assert "live_sessions" not in runs_after

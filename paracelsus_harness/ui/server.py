@@ -5,9 +5,10 @@ from __future__ import annotations
 import importlib.util
 import ipaddress
 import os
+import threading
 import uuid
-from collections.abc import Callable
-from contextlib import AbstractContextManager
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
@@ -47,6 +48,7 @@ from paracelsus_harness.models import (
     VerifiedEvidenceSpan,
 )
 from paracelsus_harness.ui.replay_store import (
+    LIVE_SESSIONS_RUN_ID,
     ReplayStore,
     StoredCase,
     StoredRun,
@@ -169,6 +171,7 @@ class RunSummary(BaseModel):
     label: str
     source_dir: str
     is_synthetic_demo: bool
+    deletable: bool = False
     model_id: str
     missing_criterion_policy: str
     n_cases: int
@@ -355,6 +358,51 @@ class LiveSuggestResponse(BaseModel):
     auto_select_id: str | None = None
 
 
+class SaveLiveSessionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    case_id: str = Field(min_length=1, max_length=80)
+    patient_note: str = Field(min_length=1, max_length=20_000)
+    output: EngineOutput
+
+
+class DeleteLiveSessionResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    deleted: bool
+    run_id: str
+    case_id: str
+
+
+class _LiteRTAdapterCache:
+    """Thread-safe cache for in-process LiteRTAdapter instances keyed by (model_path, device)."""
+
+    def __init__(
+        self,
+        builder: Callable[[str, Literal["cpu", "gpu", "npu"]], ModelAdapter] | None = None,
+    ) -> None:
+        self._lock = threading.Lock()
+        self._cache: dict[tuple[str, str], ModelAdapter] = {}
+        self._builder = builder
+
+    @contextmanager
+    def acquire(
+        self,
+        model_path: str,
+        device: Literal["cpu", "gpu", "npu"],
+    ) -> Iterator[ModelAdapter]:
+        key = (model_path, device)
+        with self._lock:
+            adapter = self._cache.get(key)
+            if adapter is None:
+                if self._builder is not None:
+                    adapter = self._builder(model_path, device)
+                else:
+                    adapter = LiteRTAdapter(model_path=model_path, backend=device)
+                self._cache[key] = adapter
+            yield adapter
+
+
 LiveAdapterFactory = Callable[[LiveRunRequest, str, str], AbstractContextManager[ModelAdapter]]
 
 _DEFAULT_LIVE_ENDPOINT = "http://127.0.0.1:8080"
@@ -452,37 +500,39 @@ def _build_live_sample_presets() -> list[LiveSamplePreset]:
     return presets
 
 
-def _default_live_adapter_factory(
-    req: LiveRunRequest,
-    resolved_endpoint: str,
-    resolved_model: str,
-) -> AbstractContextManager[ModelAdapter]:
-    if req.backend == "openai_compat":
-        return OpenAICompatibleAdapter(base_url=resolved_endpoint, model=resolved_model)
-    if importlib.util.find_spec("litert_lm") is None:
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "LiteRT-LM backend is not installed. "
-                "Install with: pip install 'paracelsus-harness[litert]' "
-                "(or `uv sync --extra litert`)."
-            ),
-        )
-    if not req.litert_model_path:
-        raise HTTPException(
-            status_code=400,
-            detail="Provide 'litert_model_path' pointing to a local .litertlm model file.",
-        )
-    model_file = Path(req.litert_model_path).expanduser()
-    if not model_file.is_file():
-        raise HTTPException(
-            status_code=400,
-            detail=f"LiteRT model file not found: {str(model_file)!r}",
-        )
-    return LiteRTAdapter(
-        model_path=str(model_file),
-        backend=req.litert_device,
-    )
+def _make_default_live_adapter_factory(
+    litert_cache: _LiteRTAdapterCache,
+) -> LiveAdapterFactory:
+    def _factory(
+        req: LiveRunRequest,
+        resolved_endpoint: str,
+        resolved_model: str,
+    ) -> AbstractContextManager[ModelAdapter]:
+        if req.backend == "openai_compat":
+            return OpenAICompatibleAdapter(base_url=resolved_endpoint, model=resolved_model)
+        if importlib.util.find_spec("litert_lm") is None:
+            raise HTTPException(
+                status_code=503,
+                detail=(
+                    "LiteRT-LM backend is not installed. "
+                    "Install with: pip install 'paracelsus-harness[litert]' "
+                    "(or `uv sync --extra litert`)."
+                ),
+            )
+        if not req.litert_model_path:
+            raise HTTPException(
+                status_code=400,
+                detail="Provide 'litert_model_path' pointing to a local .litertlm model file.",
+            )
+        model_file = Path(req.litert_model_path).expanduser().resolve()
+        if not model_file.is_file():
+            raise HTTPException(
+                status_code=400,
+                detail=f"LiteRT model file not found: {str(model_file)!r}",
+            )
+        return litert_cache.acquire(str(model_file), req.litert_device)
+
+    return _factory
 
 
 def _summarize_run(run: StoredRun) -> RunSummary:
@@ -497,6 +547,7 @@ def _summarize_run(run: StoredRun) -> RunSummary:
         label=run.label,
         source_dir=run.source_dir,
         is_synthetic_demo=run.is_synthetic_demo,
+        deletable=run.deletable,
         model_id=run.model_id,
         missing_criterion_policy=run.missing_criterion_policy,
         n_cases=len(run.cases),
@@ -597,8 +648,11 @@ def create_app(
     allowed_origin_hostnames = frozenset(
         h.strip("[]").lower() for h in resolved_allowed_hosts
     )
+    litert_cache = _LiteRTAdapterCache()
     resolved_adapter_factory = (
-        adapter_factory if adapter_factory is not None else _default_live_adapter_factory
+        adapter_factory
+        if adapter_factory is not None
+        else _make_default_live_adapter_factory(litert_cache)
     )
     sample_presets = _build_live_sample_presets()
 
@@ -617,7 +671,7 @@ def create_app(
         CORSMiddleware,
         allow_origins=_DEFAULT_ALLOWED_ORIGINS,
         allow_credentials=False,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
         allow_headers=["Content-Type", "Authorization"],
     )
 
@@ -724,6 +778,50 @@ def create_app(
                 detail=f"Case {case_id!r} not found in run {run_id!r}",
             )
         return _to_case_detail(run_id, stored)
+
+    @app.post(
+        "/api/runs/live_sessions",
+        response_model=CaseDetailResponse,
+        status_code=status.HTTP_201_CREATED,
+    )
+    def post_save_live_session(
+        payload: SaveLiveSessionRequest, request: Request
+    ) -> CaseDetailResponse:
+        _verify_post_origin(request, allowed_origin_hostnames)
+        try:
+            saved = store.save_live_session(
+                case_id=payload.case_id,
+                patient_note=payload.patient_note,
+                output=payload.output,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return _to_case_detail(LIVE_SESSIONS_RUN_ID, saved)
+
+    @app.delete("/api/runs/{run_id}/{case_id}", response_model=DeleteLiveSessionResponse)
+    def delete_run_case(
+        run_id: str, case_id: str, request: Request
+    ) -> DeleteLiveSessionResponse:
+        _verify_post_origin(request, allowed_origin_hostnames)
+        if run_id != LIVE_SESSIONS_RUN_ID:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Run {run_id!r} is read-only and cannot be deleted.",
+            )
+        try:
+            deleted = store.delete_live_session(case_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if not deleted:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Live session {case_id!r} not found.",
+            )
+        return DeleteLiveSessionResponse(
+            deleted=True,
+            run_id=LIVE_SESSIONS_RUN_ID,
+            case_id=case_id,
+        )
 
     @app.post("/api/resume", response_model=ResumeResponse)
     def post_resume(payload: ResumeRequest, request: Request) -> ResumeResponse:

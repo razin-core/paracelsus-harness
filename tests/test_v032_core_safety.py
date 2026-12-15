@@ -414,3 +414,108 @@ def test_hdl_cholesterol_anchor_longest_match_over_total_cholesterol() -> None:
         v.field_name == "triglycerides" and v.code == "applicability_violation"
         for v in g3.violations
     )
+
+
+def test_s09_spot_urine_na_cr_and_slash_pairs_bun_cr_na_k() -> None:
+    # 1. "spot urine Na 18 mEq/L" and "urine Cr 95 mg/dL" must NOT match serum sodium/creatinine
+    fena_spec = get_calculator_spec("fena")
+    note_fena = (
+        "Labs: Na/K 138/4.2 mEq/L, BUN/Cr 28/1.8 mg/dL, "
+        "spot urine Na 18 mEq/L, urine Cr 95 mg/dL."
+    )
+    g1_ok = run_grounding_guard(
+        fena_spec,
+        note_fena,
+        {
+            "sodium": {
+                "status": "present",
+                "raw_quote": "Na/K 138/4.2 mEq/L",
+                "value": 138.0,
+                "unit": "mEq/L",
+            },
+            "creatinine": {
+                "status": "present",
+                "raw_quote": "BUN/Cr 28/1.8 mg/dL",
+                "value": 1.8,
+                "unit": "mg/dL",
+            },
+            "urine_sodium": {
+                "status": "present",
+                "raw_quote": "spot urine Na 18 mEq/L",
+                "value": 18.0,
+                "unit": "mEq/L",
+            },
+            "urine_creatinine": {
+                "status": "present",
+                "raw_quote": "urine Cr 95 mg/dL",
+                "value": 95.0,
+                "unit": "mg/dL",
+            },
+        },
+    )
+    assert g1_ok.passed is True, f"Unexpected Gate 1 violations: {g1_ok.violations}"
+
+    # Swapping spot urine Na into serum sodium or urine Cr into serum creatinine -> mismatch
+    g1_swap = run_grounding_guard(
+        fena_spec,
+        note_fena,
+        {
+            "sodium": {
+                "status": "present",
+                "raw_quote": "spot urine Na 18 mEq/L",
+                "value": 18.0,
+                "unit": "mEq/L",
+            },
+            "creatinine": {
+                "status": "present",
+                "raw_quote": "urine Cr 95 mg/dL",
+                "value": 95.0,
+                "unit": "mg/dL",
+            },
+            "urine_sodium": {
+                "status": "present",
+                "raw_quote": "spot urine Na 18 mEq/L",
+                "value": 18.0,
+                "unit": "mEq/L",
+            },
+            "urine_creatinine": {
+                "status": "present",
+                "raw_quote": "urine Cr 95 mg/dL",
+                "value": 95.0,
+                "unit": "mg/dL",
+            },
+        },
+    )
+    mismatch_fields = {
+        v.field_name for v in g1_swap.violations if v.code == "analyte_anchor_mismatch"
+    }
+    assert {"sodium", "creatinine"}.issubset(mismatch_fields)
+
+    # 2. BUN/Cr and Na/K slash pairs in serum_osmolality pass Gate 1 without false mismatch
+    osm_spec = get_calculator_spec("serum_osmolality")
+    note_osm = "BMP: Na/K 140/4.1 mEq/L, BUN/Cr 28/1.8 mg/dL, glucose 108 mg/dL."
+    g1_osm = run_grounding_guard(
+        osm_spec,
+        note_osm,
+        {
+            "sodium": {
+                "status": "present",
+                "raw_quote": "Na/K 140/4.1 mEq/L",
+                "value": 140.0,
+                "unit": "mEq/L",
+            },
+            "bun": {
+                "status": "present",
+                "raw_quote": "BUN/Cr 28/1.8 mg/dL",
+                "value": 28.0,
+                "unit": "mg/dL",
+            },
+            "glucose": {
+                "status": "present",
+                "raw_quote": "glucose 108 mg/dL",
+                "value": 108.0,
+                "unit": "mg/dL",
+            },
+        },
+    )
+    assert g1_osm.passed is True, f"Unexpected Gate 1 violations: {g1_osm.violations}"

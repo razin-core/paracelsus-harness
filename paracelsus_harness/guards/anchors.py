@@ -71,6 +71,19 @@ SPECIFIC_ANCHOR_PAIRS: tuple[dict[str, str], ...] = (
     {"general": "total_cholesterol", "specific": "hdl_cholesterol"},
 )
 
+# Slash-paired compact lab shorthand (e.g. "BUN/Cr 28/1.8", "Na/K 138/4.2"):
+# when the nearest preceding anchor is the second member of a slash pair, both members match.
+_SLASH_PAIR_ANCHORS: tuple[tuple[re.Pattern[str], frozenset[str]], ...] = (
+    (
+        re.compile(r"\bbun\s*/\s*(?:cr|creatinine)\b"),
+        frozenset({"bun", "creatinine"}),
+    ),
+    (
+        re.compile(r"\b(?:na\+?|sodium)\s*/\s*(?:k\+?|potassium)\b"),
+        frozenset({"sodium", "potassium"}),
+    ),
+)
+
 
 def _resolve_nearest_preceding_anchors(
     text: str,
@@ -105,6 +118,17 @@ def _resolve_nearest_preceding_anchors(
                 best_ids = {analyte_id}
             elif m_end == best_end and m_len == best_len:
                 best_ids.add(analyte_id)
+
+    # Slash-pair lab shorthand (e.g. "BUN/Cr 28/1.8", "Na/K 138/4.2"):
+    # if a slash pair ends at best_end (or further right), include all members of the pair.
+    for pair_re, pair_analytes in _SLASH_PAIR_ANCHORS:
+        for match in pair_re.finditer(text):
+            if match.end() >= best_end:
+                if match.end() > best_end:
+                    best_end = match.end()
+                    best_ids = set(pair_analytes)
+                else:
+                    best_ids.update(pair_analytes)
 
     # Apply declarative specific-beats-general pruning if both survived at identical end
     for pair in SPECIFIC_ANCHOR_PAIRS:

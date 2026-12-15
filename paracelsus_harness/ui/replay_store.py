@@ -28,6 +28,8 @@ from paracelsus_harness.models import (
 from paracelsus_harness.specs import load_spec_json
 
 SYNTHETIC_DEMO_RUN_ID = "demo_synthetic_v02"
+LIVE_SESSIONS_RUN_ID = "live_sessions"
+_SAFE_CASE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 
 _KNOWN_RUN_SUBDIRS: tuple[str, ...] = (
     "ablation_v0.2_strict_clinical",
@@ -80,6 +82,7 @@ class StoredRun:
     missing_criterion_policy: str
     cases: tuple[StoredCase, ...]
     case_index: dict[str, StoredCase]
+    deletable: bool = False
 
 
 def get_calculator_domains() -> dict[str, str]:
@@ -694,11 +697,152 @@ class ReplayStore:
             case_index=case_index,
         )
 
+    def _live_sessions_dir(self) -> Path:
+        return self.runs_dir / LIVE_SESSIONS_RUN_ID
+
+    def _safe_live_session_path(self, case_id: str) -> Path:
+        if not _SAFE_CASE_ID_RE.match(case_id):
+            raise ValueError(
+                f"Invalid live session case_id {case_id!r}: allowed [A-Za-z0-9_-], max 80 chars."
+            )
+        base = self._live_sessions_dir().resolve()
+        candidate = (base / f"{case_id}.json").resolve()
+        if candidate.parent != base:
+            raise ValueError("Path traversal outside runs/live_sessions/ is forbidden.")
+        return candidate
+
+    def _load_live_sessions_run(self) -> StoredRun | None:
+        live_dir = self._live_sessions_dir()
+        if not live_dir.is_dir():
+            return None
+        cases: list[StoredCase] = []
+        case_index: dict[str, StoredCase] = {}
+        allowed_keys = set(EngineOutput.model_fields.keys())
+        model_id = "live/local"
+        policy = "strict_clinical"
+
+        json_files = sorted(
+            live_dir.glob("*.json"),
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        for path in json_files:
+            try:
+                raw_obj = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if not isinstance(raw_obj, dict) or not isinstance(raw_obj.get("output"), dict):
+                continue
+            out_dict = {k: v for k, v in raw_obj["output"].items() if k in allowed_keys}
+            try:
+                output = EngineOutput.model_validate(out_dict)
+            except Exception:
+                continue
+            note_text = str(raw_obj.get("patient_note") or "")
+            note_available = bool(note_text.strip())
+            if not note_available:
+                note_text = _REDACTED_NOTE_FALLBACK
+            model_id = output.provenance.model_id
+            policy = output.missing_criterion_policy
+            is_correct, mode, was_repaired, has_warnings, has_error = _infer_case_flags(
+                output,
+                ground_truth=None,
+                lower_limit=None,
+                upper_limit=None,
+            )
+            stored = StoredCase(
+                case_id=output.case_id,
+                output=output,
+                patient_note=note_text,
+                note_available=note_available,
+                question=None,
+                ground_truth=None,
+                lower_limit=None,
+                upper_limit=None,
+                is_correct=is_correct,
+                inferred_mode=mode,
+                was_repaired=was_repaired,
+                has_warnings=has_warnings,
+                has_error=has_error,
+            )
+            cases.append(stored)
+            case_index[stored.case_id] = stored
+
+        if not cases:
+            return None
+        return StoredRun(
+            run_id=LIVE_SESSIONS_RUN_ID,
+            label="Saved Live Sessions",
+            source_dir=LIVE_SESSIONS_RUN_ID,
+            source_file=str(live_dir),
+            is_synthetic_demo=False,
+            model_id=model_id,
+            missing_criterion_policy=policy,
+            cases=tuple(cases),
+            case_index=case_index,
+            deletable=True,
+        )
+
+    def save_live_session(
+        self,
+        *,
+        case_id: str,
+        patient_note: str,
+        output: EngineOutput,
+    ) -> StoredCase:
+        """Persist a Live Mode result into runs/live_sessions/<case_id>.json."""
+        target = self._safe_live_session_path(case_id)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        record = {
+            "case_id": case_id,
+            "patient_note": patient_note,
+            "output": output.model_dump(mode="json"),
+        }
+        target.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        self._loaded_runs.pop(LIVE_SESSIONS_RUN_ID, None)
+        is_correct, mode, was_repaired, has_warnings, has_error = _infer_case_flags(
+            output,
+            ground_truth=None,
+            lower_limit=None,
+            upper_limit=None,
+        )
+        return StoredCase(
+            case_id=case_id,
+            output=output,
+            patient_note=patient_note,
+            note_available=bool(patient_note.strip()),
+            question=None,
+            ground_truth=None,
+            lower_limit=None,
+            upper_limit=None,
+            is_correct=is_correct,
+            inferred_mode=mode,
+            was_repaired=was_repaired,
+            has_warnings=has_warnings,
+            has_error=has_error,
+        )
+
+    def delete_live_session(self, case_id: str) -> bool:
+        """Delete a saved live session strictly inside runs/live_sessions/."""
+        target = self._safe_live_session_path(case_id)
+        if not target.is_file():
+            return False
+        target.unlink()
+        self._loaded_runs.pop(LIVE_SESSIONS_RUN_ID, None)
+        return True
+
     def get_run(self, run_id: str) -> StoredRun | None:
         if run_id == SYNTHETIC_DEMO_RUN_ID:
             if self._demo_run is None:
                 self._demo_run = _build_synthetic_demo_run()
             return self._demo_run
+        if run_id == LIVE_SESSIONS_RUN_ID:
+            loaded_live = self._load_live_sessions_run()
+            if loaded_live is not None:
+                self._loaded_runs[LIVE_SESSIONS_RUN_ID] = loaded_live
+            else:
+                self._loaded_runs.pop(LIVE_SESSIONS_RUN_ID, None)
+            return loaded_live
         if run_id in self._loaded_runs:
             return self._loaded_runs[run_id]
         discovered = self._discover_run_files()
@@ -712,6 +856,9 @@ class ReplayStore:
 
     def list_runs(self) -> list[StoredRun]:
         runs: list[StoredRun] = []
+        live_run = self.get_run(LIVE_SESSIONS_RUN_ID)
+        if live_run is not None and live_run.cases:
+            runs.append(live_run)
         demo = self.get_run(SYNTHETIC_DEMO_RUN_ID)
         if demo is not None:
             runs.append(demo)
@@ -781,6 +928,7 @@ def extract_final_spans_and_diagnostics(
 
 __all__ = [
     "CALCULATOR_SPECS",
+    "LIVE_SESSIONS_RUN_ID",
     "SYNTHETIC_DEMO_RUN_ID",
     "ReplayStore",
     "StoredCase",
