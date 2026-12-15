@@ -1,0 +1,181 @@
+"""Shared calculator domain contracts, parameter readers, and field policy builders."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
+from typing import Literal
+
+from paracelsus_harness import CALCULATOR_VERSION
+from paracelsus_harness.models import AgeGroup, ClinicalFlag, FieldKind
+
+ValueType = Literal["float", "bool", "enum"]
+SexLiteral = Literal["Male", "Female"]
+ParamValue = float | int | bool | str
+CalculationResult = tuple[float | int, list[ClinicalFlag]]
+CalculatorHandler = Callable[[Mapping[str, ParamValue]], CalculationResult]
+
+
+@dataclass(frozen=True, slots=True)
+class FieldPolicy:
+    """Python-side metadata for a single calculator input field (never emitted in LLM JSON)."""
+
+    name: str
+    field_kind: FieldKind
+    value_type: ValueType
+    description: str
+    analyte_id: str | None = None
+    canonical_unit: str | None = None
+    enum_values: tuple[str, ...] | None = None
+    allow_not_mentioned: bool = False
+    default_value: float | bool | str | None = None
+    allow_family_history: bool = False
+    strict_abstain_if_missing: bool = False
+    anchor_terms: tuple[str, ...] = ()
+    normal_antonym_patterns: tuple[str, ...] = ()
+    require_explicit_negation_for_absent: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class CalculatorSpec:
+    """Metadata and ordered field policies for a versioned clinical calculator."""
+
+    slug: str
+    medcalc_id: int
+    display_name: str
+    category: Literal["formula", "score"]
+    adult_validated: bool
+    age_group_default: AgeGroup
+    fields: tuple[FieldPolicy, ...]
+    version: str = CALCULATOR_VERSION
+    superseded_by: str | None = None
+
+    @property
+    def field_map(self) -> dict[str, FieldPolicy]:
+        return {f.name: f for f in self.fields}
+
+
+@dataclass(frozen=True, slots=True)
+class DomainCalculator:
+    """Single 1-to-1 calculator registration unit (strictly 1 slug = 1 formula)."""
+
+    spec: CalculatorSpec
+    handler: CalculatorHandler
+    analyte_anchors: dict[str, tuple[re.Pattern[str], ...]] = field(default_factory=dict)
+
+
+def make_num(name: str, analyte_id: str, canonical_unit: str, desc: str) -> FieldPolicy:
+    return FieldPolicy(
+        name=name,
+        field_kind="numeric_measurement",
+        value_type="float",
+        description=desc,
+        analyte_id=analyte_id,
+        canonical_unit=canonical_unit,
+        allow_not_mentioned=False,
+    )
+
+
+def make_sex() -> FieldPolicy:
+    return FieldPolicy(
+        name="sex",
+        field_kind="clinical_criterion",
+        value_type="enum",
+        description="Patient biological sex ('Male' or 'Female').",
+        enum_values=("Male", "Female"),
+        allow_not_mentioned=False,
+    )
+
+
+def make_crit(
+    name: str,
+    desc: str,
+    *,
+    allow_family_history: bool = False,
+    normal_antonym_patterns: tuple[str, ...] = (),
+    require_explicit_negation_for_absent: bool = True,
+    anchor_terms: tuple[str, ...] = (),
+) -> FieldPolicy:
+    return FieldPolicy(
+        name=name,
+        field_kind="clinical_criterion",
+        value_type="bool",
+        description=desc,
+        allow_not_mentioned=True,
+        default_value=False,
+        allow_family_history=allow_family_history,
+        anchor_terms=anchor_terms,
+        normal_antonym_patterns=normal_antonym_patterns,
+        require_explicit_negation_for_absent=require_explicit_negation_for_absent,
+    )
+
+
+def make_judg_bool(name: str, desc: str, *, strict_abstain_if_missing: bool = False) -> FieldPolicy:
+    return FieldPolicy(
+        name=name,
+        field_kind="clinical_judgment",
+        value_type="bool",
+        description=desc,
+        allow_not_mentioned=True,
+        default_value=False,
+        strict_abstain_if_missing=strict_abstain_if_missing,
+    )
+
+
+def make_judg_enum(
+    name: str,
+    desc: str,
+    enum_values: tuple[str, ...],
+    default_value: str,
+    *,
+    strict_abstain_if_missing: bool = True,
+) -> FieldPolicy:
+    return FieldPolicy(
+        name=name,
+        field_kind="clinical_judgment",
+        value_type="enum",
+        description=desc,
+        enum_values=enum_values,
+        allow_not_mentioned=True,
+        default_value=default_value,
+        strict_abstain_if_missing=strict_abstain_if_missing,
+    )
+
+
+def req_float(params: Mapping[str, ParamValue], key: str) -> float:
+    if key not in params:
+        raise ValueError(f"Missing required numeric parameter: {key!r}")
+    raw = params[key]
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        raise ValueError(f"Parameter {key!r} must be numeric, got {type(raw).__name__}")
+    return float(raw)
+
+
+def req_sex(params: Mapping[str, ParamValue], key: str = "sex") -> SexLiteral:
+    if key not in params:
+        raise ValueError(f"Missing required sex parameter: {key!r}")
+    raw = params[key]
+    if raw == "Male":
+        return "Male"
+    if raw == "Female":
+        return "Female"
+    raise ValueError(f"Parameter {key!r} must be 'Male' or 'Female', got {raw!r}")
+
+
+def req_str(params: Mapping[str, ParamValue], key: str) -> str:
+    if key not in params:
+        raise ValueError(f"Missing required string parameter: {key!r}")
+    raw = params[key]
+    if not isinstance(raw, str):
+        raise ValueError(f"Parameter {key!r} must be str, got {type(raw).__name__}")
+    return raw
+
+
+def opt_bool(params: Mapping[str, ParamValue], key: str, default: bool = False) -> bool:
+    if key not in params:
+        return default
+    raw = params[key]
+    if not isinstance(raw, bool):
+        raise ValueError(f"Parameter {key!r} must be bool, got {type(raw).__name__}")
+    return raw

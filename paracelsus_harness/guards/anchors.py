@@ -4,106 +4,14 @@ from __future__ import annotations
 
 import re
 
+from paracelsus_harness.calculators.registry import DOMAIN_MODULES
 from paracelsus_harness.guards.negation import left_sentence_window
 
 NUMBER_RE = re.compile(r"(?<!\d)[+-]?\d+(?:,\d{3})*(?:\.\d+)?(?!\d)")
 
-# Anchors for all Tier-1 analytes plus common lab neighbors (K+, glucose, Hgb, Plt, WBC)
-# so compact lab panels like "BMP: Na 140 / K 4.2 / Cr 1.2 / Bilirubin 0.8" identify the
-# nearest preceding analyte accurately without cross-analyte leakage.
-ANALYTE_ANCHOR_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
-    "creatinine": (
-        re.compile(r"\bcreatinine\b"),
-        re.compile(r"\bscr\b"),
-        re.compile(r"\bcr\b(?=\s*(?:[:=\d/(-]|$))"),
-    ),
-    "calcium": (
-        re.compile(r"\bcalcium\b"),
-        re.compile(r"\bca(?:2\+|\+)?(?=\s*(?:[:=\d/(-]|$))"),
-    ),
-    "albumin": (
-        re.compile(r"\balbumin\b"),
-        re.compile(r"\balb\b(?=\s*(?:[:=\d/(-]|$))"),
-    ),
-    "bun": (
-        re.compile(r"\bblood\s+urea\s+nitrogen\b"),
-        re.compile(r"\burea\s+nitrogen\b"),
-        re.compile(r"\bbun\b"),
-        re.compile(r"\burea\b"),
-    ),
-    "bilirubin": (
-        re.compile(r"\bbilirubin\b"),
-        re.compile(r"\btbili\b"),
-        re.compile(r"\bt-?bili\b"),
-        re.compile(r"\bbili\b"),
-    ),
-    "inr": (
-        re.compile(r"\binr\b"),
-        re.compile(r"\binternational\s+normalized\s+ratio\b"),
-    ),
-    "sodium": (
-        re.compile(r"\bsodium\b"),
-        re.compile(r"\bna\+?(?=\s*(?:[:=\d/(-]|$))"),
-    ),
-    "chloride": (
-        re.compile(r"\bchloride\b"),
-        re.compile(r"\bcl-?(?=\s*(?:[:=\d/(-]|$))"),
-    ),
-    "bicarbonate": (
-        re.compile(r"\bbicarbonate\b"),
-        re.compile(r"\bhco3-?(?=\s*(?:[:=\d/(-]|$))"),
-        re.compile(r"\bbicarb\b"),
-        re.compile(r"\bco2\b"),
-    ),
-    "height": (
-        re.compile(r"\bheight\b"),
-        re.compile(r"\bht\b(?=\s*(?:[:=\d/(-]|$))"),
-        re.compile(r"\blength\b"),
-        re.compile(r"\btall\b"),
-        re.compile(r"\bstature\b"),
-    ),
-    "weight": (
-        re.compile(r"\bweight\b"),
-        re.compile(r"\bweighs?\b"),
-        re.compile(r"\bweighed\b"),
-        re.compile(r"\bwt\b(?=\s*(?:[:=\d/(-]|$))"),
-        re.compile(r"\bmass\b"),
-    ),
-    "age": (
-        re.compile(r"\bage\b"),
-        re.compile(r"\baged\b"),
-        re.compile(r"(?:\b|\d)year-?old\b"),
-        re.compile(r"(?:\b|\d)years?\s+old\b"),
-        re.compile(r"(?:\b|\d)yo\b"),
-        re.compile(r"(?:\b|\d)y/o\b"),
-        re.compile(r"(?:\b|\d)y\.o\."),
-    ),
-    "heart_rate": (
-        re.compile(r"\bheart\s+rate\b"),
-        re.compile(r"\bpulse\b"),
-        re.compile(r"\bhr\b(?=\s*(?:[:=\d/(-]|$))"),
-        re.compile(r"\bbpm\b"),
-        re.compile(r"\bbeats\s*(?:/|per)\s*min(?:ute)?\b"),
-    ),
-    "respiratory_rate": (
-        re.compile(r"\brespiratory\s+rate\b"),
-        re.compile(r"\bresp(?:irations?)?\b"),
-        re.compile(r"\brr\b(?=\s*(?:[:=\d/(-]|$))"),
-        re.compile(r"\bbreaths\s*(?:/|per)\s*min(?:ute)?\b"),
-    ),
-    "sbp": (
-        re.compile(r"\bblood\s+pressure\b"),
-        re.compile(r"\bsystolic\b"),
-        re.compile(r"\bsbp\b"),
-        re.compile(r"\bbp\b(?=\s*(?:[:=\d/(-]|$))"),
-    ),
-    "dbp": (
-        re.compile(r"\bblood\s+pressure\b"),
-        re.compile(r"\bdiastolic\b"),
-        re.compile(r"\bdbp\b"),
-        re.compile(r"\bbp\b(?=\s*(?:[:=\d/(-]|$))"),
-    ),
-    # Non-target common lab neighbors used strictly to detect cross-analyte mismatch
+# Non-target common lab neighbors used strictly to detect cross-analyte mismatch
+# on dense lab panels like "BMP: Na 140 / K 4.2 / Cr 1.2 / Bilirubin 0.8".
+_NON_TARGET_LAB_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
     "potassium": (
         re.compile(r"\bpotassium\b"),
         re.compile(r"\bk\+?(?=\s*(?:[:=\d/(-]|$))"),
@@ -125,6 +33,29 @@ ANALYTE_ANCHOR_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r"\bwhite\s+blood\s+cell"),
     ),
 }
+
+
+def _assemble_analyte_anchors() -> dict[str, tuple[re.Pattern[str], ...]]:
+    merged: dict[str, tuple[re.Pattern[str], ...]] = {}
+    for mod in DOMAIN_MODULES:
+        for analyte_id, patterns in mod.DOMAIN_ANALYTE_ANCHORS.items():
+            if analyte_id in merged:
+                merged[analyte_id] = merged[analyte_id] + patterns
+            else:
+                merged[analyte_id] = patterns
+        for entry in mod.DOMAIN_CALCULATORS:
+            for analyte_id, patterns in entry.analyte_anchors.items():
+                if analyte_id in merged:
+                    merged[analyte_id] = merged[analyte_id] + patterns
+                else:
+                    merged[analyte_id] = patterns
+    for analyte_id, patterns in _NON_TARGET_LAB_ANCHORS.items():
+        if analyte_id not in merged:
+            merged[analyte_id] = patterns
+    return merged
+
+
+ANALYTE_ANCHOR_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = _assemble_analyte_anchors()
 
 # Shared BP anchors are valid for both sbp and dbp.
 _COMPATIBLE_ANCHOR_GROUPS: dict[str, frozenset[str]] = {

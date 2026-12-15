@@ -1,0 +1,250 @@
+"""Nephrology & electrolytes clinical calculators (Cockcroft-Gault, CKD-EPI, Ca, AG)."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+
+from paracelsus_harness.calculators.base import (
+    CalculationResult,
+    CalculatorSpec,
+    DomainCalculator,
+    ParamValue,
+    SexLiteral,
+    make_num,
+    make_sex,
+    req_float,
+    req_sex,
+)
+from paracelsus_harness.models import ClinicalFlag
+
+
+def cockcroft_gault_crcl(
+    *,
+    sex: SexLiteral,
+    age_years: float,
+    weight_kg: float,
+    height_cm: float,
+    creatinine_mgdl: float,
+) -> float:
+    """Compute Creatinine Clearance (mL/min) using the Cockcroft-Gault equation."""
+    if sex not in ("Male", "Female"):
+        raise ValueError(f"Invalid sex for Cockcroft-Gault: {sex!r}")
+    if height_cm <= 0.0:
+        raise ValueError(f"height_cm must be positive, got {height_cm}")
+    if creatinine_mgdl <= 0.0:
+        raise ValueError(f"creatinine_mgdl must be positive, got {creatinine_mgdl}")
+
+    height_m = height_cm / 100.0
+    height_in = height_m * 39.3701
+    bmi_val = weight_kg / (height_m**2)
+    ibw = (50.0 if sex == "Male" else 45.5) + 2.3 * (height_in - 60.0)
+
+    if bmi_val < 18.5:
+        calc_weight = weight_kg
+    elif bmi_val < 25.0:
+        calc_weight = min(ibw, weight_kg)
+    else:
+        calc_weight = ibw + 0.4 * (weight_kg - ibw)
+
+    sex_coeff = 1.0 if sex == "Male" else 0.85
+    return ((140.0 - age_years) * calc_weight * sex_coeff) / (creatinine_mgdl * 72.0)
+
+
+def ckd_epi_2021_cr(
+    *,
+    sex: SexLiteral,
+    age_years: float,
+    creatinine_mgdl: float,
+) -> float:
+    """Compute eGFR (mL/min/1.73 m^2) using the 2021 race-free CKD-EPI creatinine equation."""
+    if sex not in ("Male", "Female"):
+        raise ValueError(f"Invalid sex for CKD-EPI 2021: {sex!r}")
+    if creatinine_mgdl <= 0.0:
+        raise ValueError(f"creatinine_mgdl must be positive, got {creatinine_mgdl}")
+
+    if sex == "Female":
+        kappa = 0.7
+        alpha = -0.241
+        sex_mult = 1.012
+    else:
+        kappa = 0.9
+        alpha = -0.302
+        sex_mult = 1.0
+
+    exponent = alpha if creatinine_mgdl <= kappa else -1.200
+    result: float = 142.0 * ((creatinine_mgdl / kappa) ** exponent) * (0.9938**age_years) * sex_mult
+    return result
+
+
+def corrected_calcium(*, calcium_mgdl: float, albumin_gdl: float) -> float:
+    """Compute albumin-corrected serum calcium (mg/dL) via the Payne equation (normal Alb=4.0)."""
+    return calcium_mgdl + 0.8 * (4.0 - albumin_gdl)
+
+
+def anion_gap(*, sodium_meq: float, chloride_meq: float, bicarbonate_meq: float) -> float:
+    """Compute US-standard serum Anion Gap (mEq/L) without potassium."""
+    return sodium_meq - (chloride_meq + bicarbonate_meq)
+
+
+def _run_cockcroft_gault(params: Mapping[str, ParamValue]) -> CalculationResult:
+    return (
+        cockcroft_gault_crcl(
+            sex=req_sex(params),
+            age_years=req_float(params, "age"),
+            weight_kg=req_float(params, "weight"),
+            height_cm=req_float(params, "height"),
+            creatinine_mgdl=req_float(params, "creatinine"),
+        ),
+        [],
+    )
+
+
+def _run_ckd_epi(params: Mapping[str, ParamValue]) -> CalculationResult:
+    return (
+        ckd_epi_2021_cr(
+            sex=req_sex(params),
+            age_years=req_float(params, "age"),
+            creatinine_mgdl=req_float(params, "creatinine"),
+        ),
+        [],
+    )
+
+
+def _run_corrected_calcium(params: Mapping[str, ParamValue]) -> CalculationResult:
+    albumin = req_float(params, "albumin")
+    flags: list[ClinicalFlag] = []
+    if albumin >= 4.0:
+        flags.append(
+            ClinicalFlag(
+                field_name="albumin",
+                analyte_id="albumin",
+                flag_code="normoalbuminemia_payne_extrapolation",
+                canonical_value=albumin,
+                canonical_unit="g/dL",
+                severity="warning",
+            )
+        )
+    return (
+        corrected_calcium(
+            calcium_mgdl=req_float(params, "calcium"),
+            albumin_gdl=albumin,
+        ),
+        flags,
+    )
+
+
+def _run_anion_gap(params: Mapping[str, ParamValue]) -> CalculationResult:
+    return (
+        anion_gap(
+            sodium_meq=req_float(params, "sodium"),
+            chloride_meq=req_float(params, "chloride"),
+            bicarbonate_meq=req_float(params, "bicarbonate"),
+        ),
+        [],
+    )
+
+
+DOMAIN_ANALYTE_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
+    "creatinine": (
+        re.compile(r"\bcreatinine\b"),
+        re.compile(r"\bscr\b"),
+        re.compile(r"\bcr\b(?=\s*(?:[:=\d/(-]|$))"),
+    ),
+    "calcium": (
+        re.compile(r"\bcalcium\b"),
+        re.compile(r"\bca(?:2\+|\+)?(?=\s*(?:[:=\d/(-]|$))"),
+    ),
+    "albumin": (
+        re.compile(r"\balbumin\b"),
+        re.compile(r"\balb\b(?=\s*(?:[:=\d/(-]|$))"),
+    ),
+    "bun": (
+        re.compile(r"\bblood\s+urea\s+nitrogen\b"),
+        re.compile(r"\burea\s+nitrogen\b"),
+        re.compile(r"\bbun\b"),
+        re.compile(r"\burea\b"),
+    ),
+    "sodium": (
+        re.compile(r"\bsodium\b"),
+        re.compile(r"\bna\+?(?=\s*(?:[:=\d/(-]|$))"),
+    ),
+    "chloride": (
+        re.compile(r"\bchloride\b"),
+        re.compile(r"\bcl-?(?=\s*(?:[:=\d/(-]|$))"),
+    ),
+    "bicarbonate": (
+        re.compile(r"\bbicarbonate\b"),
+        re.compile(r"\bhco3-?(?=\s*(?:[:=\d/(-]|$))"),
+        re.compile(r"\bbicarb\b"),
+        re.compile(r"\bco2\b"),
+    ),
+}
+
+DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="cockcroft_gault_crcl",
+            medcalc_id=2,
+            display_name="Creatinine Clearance (Cockcroft-Gault Equation)",
+            category="formula",
+            adult_validated=True,
+            age_group_default="adult",
+            fields=(
+                make_sex(),
+                make_num("age", "age", "years", "Patient age in years."),
+                make_num("weight", "weight", "kg", "Patient body weight."),
+                make_num("height", "height", "cm", "Patient height."),
+                make_num("creatinine", "creatinine", "mg/dL", "Serum creatinine."),
+            ),
+        ),
+        handler=_run_cockcroft_gault,
+    ),
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="ckd_epi_2021_cr",
+            medcalc_id=3,
+            display_name="CKD-EPI Equations for Glomerular Filtration Rate",
+            category="formula",
+            adult_validated=True,
+            age_group_default="adult",
+            fields=(
+                make_sex(),
+                make_num("age", "age", "years", "Patient age in years."),
+                make_num("creatinine", "creatinine", "mg/dL", "Serum creatinine."),
+            ),
+        ),
+        handler=_run_ckd_epi,
+    ),
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="corrected_calcium",
+            medcalc_id=7,
+            display_name="Calcium Correction for Hypoalbuminemia",
+            category="formula",
+            adult_validated=False,
+            age_group_default="all_ages",
+            fields=(
+                make_num("calcium", "calcium", "mg/dL", "Measured total serum calcium."),
+                make_num("albumin", "albumin", "g/dL", "Measured serum albumin."),
+            ),
+        ),
+        handler=_run_corrected_calcium,
+    ),
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="anion_gap",
+            medcalc_id=39,
+            display_name="Anion Gap",
+            category="formula",
+            adult_validated=False,
+            age_group_default="all_ages",
+            fields=(
+                make_num("sodium", "sodium", "mEq/L", "Serum sodium."),
+                make_num("chloride", "chloride", "mEq/L", "Serum chloride."),
+                make_num("bicarbonate", "bicarbonate", "mEq/L", "Serum bicarbonate (HCO3-)."),
+            ),
+        ),
+        handler=_run_anion_gap,
+    ),
+)
