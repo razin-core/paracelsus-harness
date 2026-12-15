@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ShieldAlert } from "lucide-react";
+import { LOCALES, useI18n } from "../i18n";
 
 const SESSION_KEY = "paracelsus_clinician_operator_ack_v1";
 
@@ -9,6 +10,7 @@ interface ClinicianModalProps {
 }
 
 export function ClinicianModal({ disclaimer, onAcknowledge }: ClinicianModalProps) {
+  const { locale, setLocale, t } = useI18n();
   const [acknowledged, setAcknowledged] = useState<boolean>(() => {
     try {
       return window.sessionStorage.getItem(SESSION_KEY) === "true";
@@ -31,7 +33,6 @@ export function ClinicianModal({ disclaimer, onAcknowledge }: ClinicianModalProp
   }, [acknowledged]);
 
   const handleCancel = (e: React.SyntheticEvent<HTMLDialogElement>) => {
-    // Prevent Esc / back-gesture dismissal until the operator explicitly confirms
     e.preventDefault();
     setDismissNotice(true);
   };
@@ -56,6 +57,9 @@ export function ClinicianModal({ disclaimer, onAcknowledge }: ClinicianModalProp
     return null;
   }
 
+  const displayedDisclaimer =
+    locale === "en" && disclaimer ? disclaimer : t("modalDisclaimerFallback");
+
   return (
     <dialog
       ref={dialogRef}
@@ -69,31 +73,44 @@ export function ClinicianModal({ disclaimer, onAcknowledge }: ClinicianModalProp
         <span className="operator-modal-icon" aria-hidden="true">
           <ShieldAlert size={20} />
         </span>
-        <div>
+        <div className="operator-modal-title-wrap">
           <h1 id="operator-modal-title" className="operator-modal-title">
-            Clinician-Operator Verification Notice
+            {t("modalTitle")}
           </h1>
-          <p className="operator-modal-subtitle">
-            HAI-DEF Research &amp; Evaluation Harness · Non-Diagnostic
-          </p>
+          <p className="operator-modal-subtitle">{t("modalSubtitle")}</p>
+        </div>
+        <div className="lang-toggle" role="group" aria-label="Language">
+          {LOCALES.map((loc) => (
+            <button
+              key={loc.code}
+              type="button"
+              className={`lang-btn mono${locale === loc.code ? " is-active" : ""}`}
+              onClick={() => setLocale(loc.code)}
+            >
+              {loc.label}
+            </button>
+          ))}
         </div>
       </div>
 
       <div id="operator-modal-desc" className="operator-modal-body">
-        <p className="operator-disclaimer-box">{disclaimer}</p>
+        <p className="operator-disclaimer-box">{displayedDisclaimer}</p>
         <ul className="operator-rules-list">
           <li>
-            Outputs are intended strictly for{" "}
-            <strong>trained clinician-operators and clinical AI researchers</strong>{" "}
-            auditing extraction provenance, unit normalization, and gate behavior.
+            {t("modalRule1Lead")}
+            <strong>{t("modalRule1Strong")}</strong>
+            {t("modalRule1Tail")}
           </li>
           <li>
-            <strong>Not a medical device (SaMD):</strong> never use unverified outputs
-            for autonomous diagnosis, triage, or treatment decisions.
+            <strong>{t("modalRule2Strong")}</strong>
+            {t("modalRule2Tail")}
           </li>
           <li>
-            All <code>PARTIAL</code> intervals and <code>operator_supplied</code>{" "}
-            overrides remain the responsibility of the reviewing clinician.
+            {t("modalRule3Prefix")}
+            <code>PARTIAL</code>
+            {t("modalRule3Mid")}
+            <code>operator_supplied</code>
+            {t("modalRule3Tail")}
           </li>
         </ul>
       </div>
@@ -109,10 +126,7 @@ export function ClinicianModal({ disclaimer, onAcknowledge }: ClinicianModalProp
             }}
             autoFocus
           />
-          <span>
-            I confirm that I am a trained clinician-operator or researcher and
-            understand that Paracelsus is a non-diagnostic audit workbench.
-          </span>
+          <span>{t("modalCheckbox")}</span>
         </label>
 
         <p
@@ -120,7 +134,7 @@ export function ClinicianModal({ disclaimer, onAcknowledge }: ClinicianModalProp
           className="operator-dismiss-hint"
           style={{ visibility: dismissNotice ? "visible" : "hidden" }}
         >
-          Confirmation is required before entering the Evidence Workbench.
+          {t("modalDismissHint")}
         </p>
 
         <div className="operator-modal-actions">
@@ -130,7 +144,7 @@ export function ClinicianModal({ disclaimer, onAcknowledge }: ClinicianModalProp
             disabled={!checked}
             aria-describedby={dismissNotice ? "operator-dismiss-hint" : undefined}
           >
-            Acknowledge &amp; Enter Workbench
+            {t("modalConfirmBtn")}
           </button>
         </div>
       </form>

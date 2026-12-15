@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, Sparkles } from "lucide-react";
+import { useI18n } from "../i18n";
 import type { CalculatorFieldInfo, CalculatorInfo } from "../types/api";
 
 interface PartialResumeDrawerProps {
@@ -44,6 +45,7 @@ export function PartialResumeDrawer({
   error,
   onSubmit,
 }: PartialResumeDrawerProps) {
+  const { t } = useI18n();
   const fieldMap = new Map<string, CalculatorFieldInfo>(
     (calculator?.fields ?? []).map((f) => [f.name, f])
   );
@@ -83,16 +85,15 @@ export function PartialResumeDrawer({
         if (entry.value.trim() === "") continue;
         const num = Number(entry.value);
         if (!Number.isFinite(num)) {
-          setLocalError(`Invalid numeric value for ${name}`);
+          setLocalError(`${t("resumeInvalidNum")} ${name}`);
           return;
         }
-        // S-08.1: explicit {value, unit} object required for numeric inputs
         payload[name] = { value: num, unit: entry.unit };
       }
     }
 
     if (Object.keys(payload).length === 0) {
-      setLocalError("Provide at least one clinician-verified value to resume.");
+      setLocalError(t("resumeNeedOneError"));
       return;
     }
 
@@ -100,13 +101,15 @@ export function PartialResumeDrawer({
   };
 
   return (
-    <section className="resume-drawer" aria-label="Interactive PARTIAL Resume">
+    <section className="resume-drawer" aria-label={t("resumeTitle")}>
       <header className="resume-drawer-header">
         <div className="resume-drawer-title">
           <Sparkles size={14} aria-hidden="true" />
-          <h3>Complete Unmentioned Criteria ({unmentionedFields.length})</h3>
+          <h3>
+            {t("resumeTitle")} ({unmentionedFields.length})
+          </h3>
         </div>
-        <span className="pill pill-indigo mono">0 ms · 0 LLM calls · Gates 2–3</span>
+        <span className="pill pill-indigo mono">{t("resumeBadge")}</span>
       </header>
 
       <form onSubmit={handleSubmit} className="resume-drawer-form">
@@ -137,7 +140,7 @@ export function PartialResumeDrawer({
                         }))
                       }
                     >
-                      Absent (False)
+                      {t("absentFalse")}
                     </button>
                     <button
                       type="button"
@@ -149,7 +152,7 @@ export function PartialResumeDrawer({
                         }))
                       }
                     >
-                      Present (True)
+                      {t("presentTrue")}
                     </button>
                   </div>
                 )}
@@ -179,7 +182,7 @@ export function PartialResumeDrawer({
                       type="number"
                       step="any"
                       className="resume-input mono"
-                      placeholder="Value"
+                      placeholder={t("valuePlaceholder")}
                       value={entry.value}
                       onChange={(e) =>
                         setDraft((prev) => ({
@@ -232,7 +235,7 @@ export function PartialResumeDrawer({
         <div className="resume-drawer-actions">
           <button type="submit" className="btn btn-primary" disabled={submitting}>
             <CheckCircle2 size={14} aria-hidden="true" />
-            <span>{submitting ? "Recomputing..." : "Verify & Promote to ANSWERED"}</span>
+            <span>{submitting ? t("resumeBtnBusy") : t("resumeBtnIdle")}</span>
           </button>
         </div>
       </form>

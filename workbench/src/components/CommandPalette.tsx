@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Calculator, FileText, FolderKanban, Search } from "lucide-react";
+import { useI18n } from "../i18n";
 import type { CalculatorInfo, CaseListItem, RunSummary } from "../types/api";
 
 interface CommandPaletteProps {
@@ -16,7 +17,8 @@ interface CommandPaletteProps {
 
 interface PaletteItem {
   id: string;
-  group: "Runs" | "Cases" | "Calculators";
+  groupKind: "Runs" | "Cases" | "Calculators";
+  groupLabel: string;
   label: string;
   meta: string;
   action: () => void;
@@ -33,6 +35,7 @@ export function CommandPalette({
   onSelectCalculator,
   onSelectCase,
 }: CommandPaletteProps) {
+  const { t, calcName } = useI18n();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [query, setQuery] = useState("");
@@ -64,9 +67,10 @@ export function CommandPalette({
       ) {
         out.push({
           id: `run:${r.run_id}`,
-          group: "Runs",
+          groupKind: "Runs",
+          groupLabel: t("paletteGroupRuns"),
           label: r.label,
-          meta: `${r.n_cases} cases · ${r.missing_criterion_policy}${r.run_id === activeRunId ? " · active" : ""}`,
+          meta: `${r.n_cases} · ${r.missing_criterion_policy}${r.run_id === activeRunId ? " · ●" : ""}`,
           action: () => onSelectRun(r.run_id),
         });
       }
@@ -85,34 +89,40 @@ export function CommandPalette({
     for (const c of matchedCases) {
       out.push({
         id: `case:${c.case_id}`,
-        group: "Cases",
+        groupKind: "Cases",
+        groupLabel: t("paletteGroupCases"),
         label: `${c.case_id} · ${c.calculator_id}`,
-        meta: `${c.outcome} · ${c.inferred_mode}${c.was_repaired ? " · repaired" : ""}`,
+        meta: `${c.outcome} · ${c.inferred_mode}${c.was_repaired ? " · R" : ""}`,
         action: () => onSelectCase(c.case_id),
       });
     }
 
-    if (!q || "all calculators".includes(q)) {
+    const allCalcsLabel = t("paletteAllCalcs");
+    if (!q || allCalcsLabel.toLowerCase().includes(q) || "all".includes(q)) {
       out.push({
         id: "calc:__all__",
-        group: "Calculators",
-        label: "All Calculators (clear filter)",
-        meta: `${calculators.length} registered`,
+        groupKind: "Calculators",
+        groupLabel: t("paletteGroupCalcs"),
+        label: allCalcsLabel,
+        meta: `${calculators.length} ${t("paletteRegistered")}`,
         action: () => onSelectCalculator(null),
       });
     }
 
     for (const calc of calculators) {
+      const localized = calcName(calc.slug, calc.display_name);
       if (
         !q ||
         calc.slug.toLowerCase().includes(q) ||
         calc.display_name.toLowerCase().includes(q) ||
+        localized.toLowerCase().includes(q) ||
         calc.domain.toLowerCase().includes(q)
       ) {
         out.push({
           id: `calc:${calc.slug}`,
-          group: "Calculators",
-          label: `${calc.display_name} (${calc.slug})`,
+          groupKind: "Calculators",
+          groupLabel: t("paletteGroupCalcs"),
+          label: `${localized} (${calc.slug})`,
           meta: `${calc.domain} · ${calc.category}`,
           action: () => onSelectCalculator(calc.slug),
         });
@@ -120,7 +130,18 @@ export function CommandPalette({
     }
 
     return out;
-  }, [query, runs, activeRunId, cases, calculators, onSelectRun, onSelectCase, onSelectCalculator]);
+  }, [
+    query,
+    runs,
+    activeRunId,
+    cases,
+    calculators,
+    onSelectRun,
+    onSelectCase,
+    onSelectCalculator,
+    t,
+    calcName,
+  ]);
 
   useEffect(() => {
     setSelectedIdx(0);
@@ -140,7 +161,6 @@ export function CommandPalette({
     }
   };
 
-  // Fallback light-dismiss when clicking backdrop on browsers without closedby="any"
   const handleDialogClick = (e: React.MouseEvent<HTMLDialogElement>) => {
     const dialog = dialogRef.current;
     if (!dialog) return;
@@ -171,21 +191,21 @@ export function CommandPalette({
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Jump to run, case ID, or calculator..."
-          aria-label="Search runs, cases, and calculators"
+          placeholder={t("palettePlaceholder")}
+          aria-label={t("palettePlaceholder")}
           className="palette-input"
         />
         <kbd className="kbd-hint">ESC</kbd>
       </div>
-      <div className="palette-list" role="listbox" aria-label="Search results">
+      <div className="palette-list" role="listbox" aria-label={t("palettePlaceholder")}>
         {items.length === 0 ? (
-          <div className="palette-empty">No matching runs, cases, or calculators.</div>
+          <div className="palette-empty">{t("paletteEmpty")}</div>
         ) : (
           items.map((item, idx) => {
             const Icon =
-              item.group === "Runs"
+              item.groupKind === "Runs"
                 ? FolderKanban
-                : item.group === "Cases"
+                : item.groupKind === "Cases"
                   ? FileText
                   : Calculator;
             return (
@@ -203,7 +223,7 @@ export function CommandPalette({
               >
                 <span className="palette-item-left">
                   <Icon size={14} className="palette-item-icon" aria-hidden="true" />
-                  <span className="palette-item-group">{item.group}</span>
+                  <span className="palette-item-group">{item.groupLabel}</span>
                   <span className="palette-item-label">{item.label}</span>
                 </span>
                 <span className="palette-item-meta mono">{item.meta}</span>

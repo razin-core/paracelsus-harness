@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { ChevronDown, ChevronRight, Lock, ShieldAlert, ShieldCheck } from "lucide-react";
+import { useI18n } from "../i18n";
 import type { TurnTrace } from "../types/api";
 
 interface HarnessTraceAccordionProps {
@@ -11,20 +12,21 @@ export function HarnessTraceAccordion({
   turns,
   inferredMode,
 }: HarnessTraceAccordionProps) {
+  const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
 
-  const totalMs = turns.reduce((acc, t) => acc + (t.metrics?.total_latency_ms ?? 0), 0);
+  const totalMs = turns.reduce((acc, tr) => acc + (tr.metrics?.total_latency_ms ?? 0), 0);
   const repairTurns = turns.filter(
-    (t) => t.turn_index > 0 && t.raw_response_text !== "[operator_resume]"
+    (tr) => tr.turn_index > 0 && tr.raw_response_text !== "[operator_resume]"
   ).length;
-  const hasOperatorTurn = turns.some((t) => t.raw_response_text === "[operator_resume]");
+  const hasOperatorTurn = turns.some((tr) => tr.raw_response_text === "[operator_resume]");
   const totalBlocked = turns.reduce(
-    (acc, t) => acc + (t.frozen_field_overwrites_blocked ?? 0),
+    (acc, tr) => acc + (tr.frozen_field_overwrites_blocked ?? 0),
     0
   );
 
   return (
-    <section className="trace-accordion" aria-label="Harness Trace">
+    <section className="trace-accordion" aria-label={t("traceTitle")}>
       <button
         type="button"
         className="trace-toggle-bar"
@@ -33,16 +35,16 @@ export function HarnessTraceAccordion({
       >
         <span className="trace-toggle-left">
           {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-          <span className="trace-title">Harness Trace</span>
+          <span className="trace-title">{t("traceTitle")}</span>
           <span className="mono trace-summary">
-            {inferredMode} · Repair: {repairTurns}
-            {hasOperatorTurn ? " · +Operator" : ""} ·{" "}
+            {inferredMode} · {t("traceRepair")}: {repairTurns}
+            {hasOperatorTurn ? ` · ${t("traceOperator")}` : ""} ·{" "}
             {totalMs >= 1000 ? `${(totalMs / 1000).toFixed(2)}s` : `${Math.round(totalMs)}ms`}
           </span>
         </span>
         {totalBlocked > 0 && (
           <span className="pill pill-muted mono">
-            <Lock size={11} aria-hidden="true" /> {totalBlocked} freeze-blocked
+            <Lock size={11} aria-hidden="true" /> {totalBlocked} {t("traceFreezeBlocked")}
           </span>
         )}
       </button>
@@ -52,10 +54,10 @@ export function HarnessTraceAccordion({
           {turns.map((turn) => {
             const isOperator = turn.raw_response_text === "[operator_resume]";
             const label = isOperator
-              ? `Turn ${turn.turn_index} · Operator Resume (0 LLM)`
+              ? `Turn ${turn.turn_index} · ${t("traceTurnOperator")}`
               : turn.turn_index === 0
-                ? "Turn 0 · Initial Extraction"
-                : `Turn ${turn.turn_index} · Targeted Repair`;
+                ? `Turn 0 · ${t("traceTurnInitial")}`
+                : `Turn ${turn.turn_index} · ${t("traceTurnRepair")}`;
             const frozenCount = Object.keys(turn.guard_result.normalized_params).length;
 
             return (
@@ -90,12 +92,18 @@ export function HarnessTraceAccordion({
                 </header>
 
                 <div className="trace-turn-meta mono">
-                  <span>normalized: {frozenCount}</span>
-                  <span>spans: {turn.guard_result.verified_spans.length}</span>
-                  <span>unmentioned: {turn.guard_result.unmentioned_fields.length}</span>
+                  <span>
+                    {t("traceNormalized")}: {frozenCount}
+                  </span>
+                  <span>
+                    {t("traceSpans")}: {turn.guard_result.verified_spans.length}
+                  </span>
+                  <span>
+                    {t("traceUnmentioned")}: {turn.guard_result.unmentioned_fields.length}
+                  </span>
                   {turn.frozen_field_overwrites_blocked > 0 && (
                     <span className="badge-freeze">
-                      Partial Freeze blocked: {turn.frozen_field_overwrites_blocked}
+                      {t("tracePartialFreezeBlocked")}: {turn.frozen_field_overwrites_blocked}
                     </span>
                   )}
                 </div>
@@ -110,13 +118,15 @@ export function HarnessTraceAccordion({
                           <span className="violation-code">{v.code}</span>
                           {v.related_fields.length > 0 && (
                             <span className="violation-related">
-                              unfroze: {v.related_fields.join(", ")}
+                              {t("traceUnfroze")}: {v.related_fields.join(", ")}
                             </span>
                           )}
                         </div>
                         <p className="violation-msg">{v.message}</p>
                         {v.raw_quote && (
-                          <p className="violation-quote mono">quote: “{v.raw_quote}”</p>
+                          <p className="violation-quote mono">
+                            {t("traceQuote")}: “{v.raw_quote}”
+                          </p>
                         )}
                       </li>
                     ))}
@@ -125,7 +135,7 @@ export function HarnessTraceAccordion({
 
                 {turn.repair_feedback_sent && (
                   <details className="trace-feedback-details">
-                    <summary>Repair feedback sent to model</summary>
+                    <summary>{t("traceFeedbackSummary")}</summary>
                     <pre className="trace-feedback-pre">{turn.repair_feedback_sent}</pre>
                   </details>
                 )}

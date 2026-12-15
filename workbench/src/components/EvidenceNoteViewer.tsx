@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef } from "react";
 import { AlertTriangle, FileText } from "lucide-react";
+import { useI18n } from "../i18n";
 import type {
   CaseDetailResponse,
   SpanTone,
@@ -22,6 +23,7 @@ export function EvidenceNoteViewer({
   onHoverField,
   onSelectField,
 }: EvidenceNoteViewerProps) {
+  const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   const annotatedSpans = useMemo<AnnotatedSpan[]>(() => {
@@ -51,7 +53,6 @@ export function EvidenceNoteViewer({
     [detail.patient_note, annotatedSpans]
   );
 
-  // Smooth-scroll the matching span into view whenever activeField or lockedField changes
   useEffect(() => {
     const targetField = activeField ?? lockedField;
     if (!targetField || !containerRef.current) return;
@@ -66,24 +67,24 @@ export function EvidenceNoteViewer({
   const highlightedField = activeField ?? lockedField;
 
   return (
-    <section className="pane pane-note" aria-label="Patient Note Evidence">
-      <header className="pane-header">
+    <section className="pane pane-note" aria-label={t("noteTitle")}>
+      <header className="pane-header pane-header-wrap">
         <div className="pane-title-group">
           <FileText size={14} aria-hidden="true" />
-          <h2 className="pane-title">Source Clinical Note</h2>
+          <h2 className="pane-title">{t("noteTitle")}</h2>
           <span className="pill pill-muted mono">{detail.case_id}</span>
         </div>
         <div className="span-legend" aria-label="Span status legend">
-          <span className="legend-dot tone-extracted">extracted</span>
-          <span className="legend-dot tone-absent">absent</span>
-          <span className="legend-dot tone-warning">warning</span>
-          <span className="legend-dot tone-violation">violation</span>
+          <span className="legend-dot tone-extracted">{t("legendExtracted")}</span>
+          <span className="legend-dot tone-absent">{t("legendAbsent")}</span>
+          <span className="legend-dot tone-warning">{t("legendWarning")}</span>
+          <span className="legend-dot tone-violation">{t("legendViolation")}</span>
         </div>
       </header>
 
       {detail.question && (
         <div className="note-question-bar">
-          <span className="note-question-label">Prompt</span>
+          <span className="note-question-label">{t("notePromptLabel")}</span>
           <span>{detail.question}</span>
         </div>
       )}
@@ -91,10 +92,7 @@ export function EvidenceNoteViewer({
       {!detail.note_available && (
         <div className="note-redacted-banner" role="status">
           <AlertTriangle size={14} aria-hidden="true" />
-          <span>
-            Local MedCalc-Bench CSV not found — displaying verified verbatim quotes
-            from the trace only.
-          </span>
+          <span>{t("noteRedactedBanner")}</span>
         </div>
       )}
 
@@ -164,11 +162,17 @@ export function EvidenceNoteViewer({
       </div>
 
       <footer className="pane-footer mono">
-        <span>{detail.verified_spans.length} verified spans</span>
+        <span>
+          {detail.verified_spans.length} {t("noteFooterSpans")}
+        </span>
         <span>·</span>
-        <span>{detail.patient_note.length} chars</span>
+        <span>
+          {detail.patient_note.length} {t("noteFooterChars")}
+        </span>
         <span>·</span>
-        <span>temporal: {detail.temporal_mode}</span>
+        <span>
+          {t("noteFooterTemporal")}: {detail.temporal_mode}
+        </span>
       </footer>
     </section>
   );

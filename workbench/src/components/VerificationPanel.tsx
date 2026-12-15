@@ -9,6 +9,7 @@ import {
   ShieldOff,
   X,
 } from "lucide-react";
+import { useI18n } from "../i18n";
 import type {
   CalculatorFieldInfo,
   CalculatorInfo,
@@ -67,6 +68,7 @@ export function VerificationPanel({
   onResume,
   onResetReplay,
 }: VerificationPanelProps) {
+  const { t, calcName } = useI18n();
   const tableRef = useRef<HTMLDivElement | null>(null);
   const [editingField, setEditingField] = useState<string | null>(null);
   const [editBool, setEditBool] = useState<boolean>(false);
@@ -80,7 +82,6 @@ export function VerificationPanel({
     setEditError(null);
   }, [detail.case_id, detail.run_id]);
 
-  // Scroll matching parameter row into view when a span is clicked/hovered on the left
   useEffect(() => {
     const target = lockedField;
     if (!target || !tableRef.current) return;
@@ -173,14 +174,20 @@ export function VerificationPanel({
     } else {
       const parsed = Number(editNum);
       if (!Number.isFinite(parsed)) {
-        setEditError("Enter a valid number.");
+        setEditError(t("editInvalidNumber"));
         return;
       }
-      // S-08.1: explicit {value, unit} required
       valuePayload = { value: parsed, unit: editUnit };
     }
     await onResume({ [name]: valuePayload }, true);
     setEditingField(null);
+  };
+
+  const provLabel = (prov: ParameterSource | "missing"): string => {
+    if (prov === "extracted") return t("prov_extracted");
+    if (prov === "default_zero_fill") return t("prov_default_zero_fill");
+    if (prov === "operator_supplied") return t("prov_operator_supplied");
+    return t("prov_missing");
   };
 
   const highlightedField = activeField ?? lockedField;
@@ -198,7 +205,11 @@ export function VerificationPanel({
       : 0;
 
   return (
-    <section className="pane pane-verify" aria-label="Verification and Provenance">
+    <section
+      id="pane-verification"
+      className="pane pane-verify"
+      aria-label={t("mobileTabResult")}
+    >
       {/* Outcome Header */}
       <header className={`outcome-header outcome-${detail.outcome.toLowerCase()}`}>
         <div className="outcome-top-row">
@@ -206,28 +217,28 @@ export function VerificationPanel({
             {detail.outcome === "ANSWERED" && (
               <span className="status-badge status-answered">
                 <CheckCircle2 size={14} aria-hidden="true" />
-                ANSWERED
+                {t("outcomeAnswered")}
               </span>
             )}
             {detail.outcome === "PARTIAL" && (
               <span className="status-badge status-partial">
                 <AlertTriangle size={14} aria-hidden="true" />
-                PARTIAL ({detail.unmentioned_fields.length} unmentioned)
+                {t("outcomePartial")} ({detail.unmentioned_fields.length} {t("unmentionedSuffix")})
               </span>
             )}
             {detail.outcome === "ABSTAIN" && (
               <span className="status-badge status-abstain">
                 <ShieldOff size={14} aria-hidden="true" />
-                ABSTAIN
+                {t("outcomeAbstain")}
               </span>
             )}
             <span className="calc-heading">
-              {calculator?.display_name ?? detail.calculator_id}
+              {calcName(detail.calculator_id, calculator?.display_name)}
             </span>
             <span className="pill pill-muted mono">{detail.calculator_id}</span>
             {calculator?.superseded_by && (
               <span className="pill pill-warn mono">
-                superseded → {calculator.superseded_by}
+                {t("supersededPrefix")} {calculator.superseded_by}
               </span>
             )}
           </div>
@@ -238,10 +249,10 @@ export function VerificationPanel({
                 type="button"
                 className="btn btn-ghost btn-xs"
                 onClick={onResetReplay}
-                title="Reset operator overrides back to original replay trace"
+                title={t("resetReplay")}
               >
                 <RotateCcw size={12} aria-hidden="true" />
-                <span>Reset Replay</span>
+                <span>{t("resetReplay")}</span>
               </button>
             )}
           </div>
@@ -266,20 +277,20 @@ export function VerificationPanel({
           {detail.outcome === "PARTIAL" && (
             <div className="partial-readout">
               <div className="result-readout">
-                <span className="result-label">Provisional</span>
+                <span className="result-label">{t("provisionalLabel")}</span>
                 <span className="result-number mono">
                   {formatNum(detail.provisional_answer)}
                 </span>
                 {bounds && (
                   <span className="pill pill-amber mono">
-                    Bounds: [{formatNum(bounds.min)} .. {formatNum(bounds.max)}]
+                    {t("boundsLabel")}: [{formatNum(bounds.min)} .. {formatNum(bounds.max)}]
                   </span>
                 )}
               </div>
               {bounds && (
                 <div
                   className="bounds-bar-wrap"
-                  aria-label={`Score interval ${bounds.min} to ${bounds.max}`}
+                  aria-label={`${t("boundsLabel")} ${bounds.min} .. ${bounds.max}`}
                 >
                   <span className="mono bounds-edge">{formatNum(bounds.min)}</span>
                   <div className="bounds-track">
@@ -287,7 +298,7 @@ export function VerificationPanel({
                     <div
                       className="bounds-marker"
                       style={{ left: `${provisionalPct}%` }}
-                      title={`Provisional lower-bound: ${formatNum(detail.provisional_answer)}`}
+                      title={`${t("provisionalLabel")}: ${formatNum(detail.provisional_answer)}`}
                     />
                   </div>
                   <span className="mono bounds-edge">{formatNum(bounds.max)}</span>
@@ -306,8 +317,7 @@ export function VerificationPanel({
                     : "abstained"}
                 </div>
                 <div className="abstain-msg">
-                  {primaryViolation?.message ??
-                    "Verification gates blocked calculation; no numeric answer emitted."}
+                  {primaryViolation?.message ?? t("abstainFallbackMsg")}
                 </div>
               </div>
             </div>
@@ -347,13 +357,11 @@ export function VerificationPanel({
         />
       )}
 
-      {/* Parameters & Provenance Table (responsive-table pattern) */}
+      {/* Parameters & Provenance Table */}
       <div className="params-section">
         <div className="section-subhead">
-          <h3 className="section-title">Extracted Parameters &amp; Provenance</h3>
-          <span className="section-hint">
-            Hover or click row to locate span · Click Edit for 0ms operator override
-          </span>
+          <h3 className="section-title">{t("paramsTitle")}</h3>
+          <span className="section-hint">{t("paramsHint")}</span>
         </div>
 
         <div
@@ -365,15 +373,15 @@ export function VerificationPanel({
         >
           <table className="params-table">
             <caption id="params-table-caption" className="sr-only">
-              Extracted clinical parameters, provenance, verbatim quotes, and normalized values
+              {t("paramsTitle")}
             </caption>
             <thead>
               <tr>
-                <th scope="col">Parameter</th>
-                <th scope="col">Provenance</th>
-                <th scope="col">Raw Quote</th>
-                <th scope="col">Normalized</th>
-                <th scope="col">Override</th>
+                <th scope="col">{t("colParameter")}</th>
+                <th scope="col">{t("colProvenance")}</th>
+                <th scope="col">{t("colRawQuote")}</th>
+                <th scope="col">{t("colNormalized")}</th>
+                <th scope="col">{t("colOverride")}</th>
               </tr>
             </thead>
             <tbody>
@@ -429,11 +437,13 @@ export function VerificationPanel({
                       )}
                     </th>
 
-                    <td className="param-prov-cell">
-                      <span className={`prov-badge prov-${prov} mono`}>{prov}</span>
+                    <td className="param-prov-cell" data-label={t("colProvenance")}>
+                      <span className={`prov-badge prov-${prov} mono`} title={prov}>
+                        {provLabel(prov)}
+                      </span>
                     </td>
 
-                    <td className="param-quote-cell">
+                    <td className="param-quote-cell" data-label={t("colRawQuote")}>
                       {rawQuote ? (
                         <span className="raw-quote-text" title={rawQuote}>
                           “{rawQuote}”
@@ -443,7 +453,7 @@ export function VerificationPanel({
                       )}
                     </td>
 
-                    <td className="param-val-cell mono">
+                    <td className="param-val-cell mono" data-label={t("colNormalized")}>
                       {isEditing ? (
                         <div
                           className="inline-edit-box"
@@ -516,6 +526,7 @@ export function VerificationPanel({
 
                     <td
                       className="param-action-cell"
+                      data-label={t("colOverride")}
                       onClick={(e) => e.stopPropagation()}
                     >
                       {isEditing ? (
@@ -523,7 +534,8 @@ export function VerificationPanel({
                           <button
                             type="button"
                             className="icon-btn icon-btn-ok"
-                            title="Apply 0ms override"
+                            title={t("btnSave")}
+                            aria-label={t("btnSave")}
                             disabled={submittingResume}
                             onClick={() => void commitInlineEdit(name)}
                           >
@@ -532,7 +544,8 @@ export function VerificationPanel({
                           <button
                             type="button"
                             className="icon-btn"
-                            title="Cancel"
+                            title={t("btnCancel")}
+                            aria-label={t("btnCancel")}
                             onClick={() => setEditingField(null)}
                           >
                             <X size={13} />
@@ -542,11 +555,11 @@ export function VerificationPanel({
                         <button
                           type="button"
                           className="btn-inline-edit"
-                          title={`Override ${name} (0ms, no LLM)`}
+                          title={`${t("btnEdit")} ${name}`}
                           onClick={() => startInlineEdit(name)}
                         >
                           <Pencil size={11} aria-hidden="true" />
-                          <span>Edit</span>
+                          <span>{t("btnEdit")}</span>
                         </button>
                       )}
                     </td>

@@ -9,6 +9,7 @@ import {
   Server,
 } from "lucide-react";
 import { fetchLiveStatus, postLiveRun, postResume } from "../api/client";
+import { useI18n } from "../i18n";
 import type {
   CalculatorInfo,
   CaseDetailResponse,
@@ -28,6 +29,7 @@ export function LiveModeWorkspace({
   calculators,
   onSwitchToReplay,
 }: LiveModeWorkspaceProps) {
+  const { t, calcName } = useI18n();
   const [status, setStatus] = useState<LiveStatusResponse | null>(null);
   const [checkingStatus, setCheckingStatus] = useState(false);
 
@@ -197,7 +199,7 @@ export function LiveModeWorkspace({
         {!editingNote && liveDetail ? (
           <div className="live-note-viewer-wrap">
             <div className="live-viewer-bar">
-              <span className="mono muted">Live Extraction Result</span>
+              <span className="mono muted">{t("liveResultBanner")}</span>
               <div className="live-viewer-actions">
                 <button
                   type="button"
@@ -205,7 +207,7 @@ export function LiveModeWorkspace({
                   onClick={() => setEditingNote(true)}
                 >
                   <Edit3 size={12} aria-hidden="true" />
-                  <span>Edit Note</span>
+                  <span>{t("liveEditNote")}</span>
                 </button>
                 <button
                   type="button"
@@ -214,7 +216,7 @@ export function LiveModeWorkspace({
                   onClick={() => void handleRun()}
                 >
                   <Play size={12} aria-hidden="true" />
-                  <span>{running ? "Running…" : "Re-run"}</span>
+                  <span>{running ? t("liveRunning") : t("liveRerun")}</span>
                 </button>
               </div>
             </div>
@@ -229,11 +231,11 @@ export function LiveModeWorkspace({
             />
           </div>
         ) : (
-          <section className="pane pane-note live-composer" aria-label="Live Extraction Input">
-            <header className="pane-header">
+          <section className="pane pane-note live-composer" aria-label={t("liveNoteTitle")}>
+            <header className="pane-header pane-header-wrap">
               <div className="pane-title-group">
                 <Activity size={14} aria-hidden="true" />
-                <h2 className="pane-title">Live Patient Note</h2>
+                <h2 className="pane-title">{t("liveNoteTitle")}</h2>
                 <span className="pill pill-muted mono">strict_clinical</span>
               </div>
               <div className="live-status-pill-group">
@@ -252,17 +254,17 @@ export function LiveModeWorkspace({
                     {backend === "openai_compat" ? (
                       status.llama_server_reachable ? (
                         <>
-                          <CheckCircle2 size={11} aria-hidden="true" /> llama-server ready
+                          <CheckCircle2 size={11} aria-hidden="true" /> {t("liveServerReady")}
                         </>
                       ) : (
                         <>
-                          <Server size={11} aria-hidden="true" /> server offline
+                          <Server size={11} aria-hidden="true" /> {t("liveServerOffline")}
                         </>
                       )
                     ) : status.litert_lm_available ? (
-                      "LiteRT-LM ready"
+                      t("liveLitertReady")
                     ) : (
-                      "LiteRT-LM not installed"
+                      t("liveLitertMissing")
                     )}
                   </span>
                 )}
@@ -271,7 +273,7 @@ export function LiveModeWorkspace({
                   className="icon-btn"
                   onClick={() => void refreshStatus(endpointUrl)}
                   disabled={checkingStatus}
-                  title="Probe local inference status"
+                  title="Refresh"
                   aria-label="Refresh backend status"
                 >
                   <RefreshCw size={13} />
@@ -280,10 +282,9 @@ export function LiveModeWorkspace({
             </header>
 
             <div className="live-composer-body">
-              {/* Synthetic 1-click Presets */}
               {status && status.sample_presets.length > 0 && (
                 <div className="live-presets-block">
-                  <span className="live-field-label">Synthetic OOD presets (1-click)</span>
+                  <span className="live-field-label">{t("livePresetsLabel")}</span>
                   <div className="live-presets-row">
                     {status.sample_presets.map((p) => (
                       <button
@@ -305,10 +306,11 @@ export function LiveModeWorkspace({
                 </div>
               )}
 
-              {/* Calculator + Controls */}
               <div className="live-controls-grid">
                 <label className="live-control-col">
-                  <span className="live-field-label">Calculator ({calculators.length})</span>
+                  <span className="live-field-label">
+                    {t("liveCalculatorLabel")} ({calculators.length})
+                  </span>
                   <select
                     className="live-select"
                     value={calculatorId}
@@ -316,38 +318,37 @@ export function LiveModeWorkspace({
                   >
                     {calculators.map((c) => (
                       <option key={c.slug} value={c.slug}>
-                        {c.display_name} ({c.slug} · {c.domain})
+                        {calcName(c.slug, c.display_name)} ({c.slug})
                       </option>
                     ))}
                   </select>
                 </label>
 
                 <div className="live-control-col">
-                  <span className="live-field-label">Operating Preset</span>
-                  <div className="segmented-toggle" role="group" aria-label="Operating preset">
+                  <span className="live-field-label">{t("liveOperatingPresetLabel")}</span>
+                  <div className="segmented-toggle" role="group" aria-label={t("liveOperatingPresetLabel")}>
                     <button
                       type="button"
                       className={`seg-btn${preset === "safety" ? " is-active" : ""}`}
                       onClick={() => setPreset("safety")}
                     >
-                      Safety (M2, K=0)
+                      {t("livePresetSafety")}
                     </button>
                     <button
                       type="button"
                       className={`seg-btn${preset === "coverage" ? " is-active" : ""}`}
                       onClick={() => setPreset("coverage")}
                     >
-                      Coverage (M3, K=2)
+                      {t("livePresetCoverage")}
                     </button>
                   </div>
                 </div>
               </div>
 
-              {/* Backend Selector */}
               <div className="live-controls-grid">
                 <div className="live-control-col">
-                  <span className="live-field-label">Local Backend</span>
-                  <div className="segmented-toggle" role="group" aria-label="Inference backend">
+                  <span className="live-field-label">{t("liveBackendLabel")}</span>
+                  <div className="segmented-toggle" role="group" aria-label={t("liveBackendLabel")}>
                     <button
                       type="button"
                       className={`seg-btn${backend === "openai_compat" ? " is-active" : ""}`}
@@ -367,7 +368,7 @@ export function LiveModeWorkspace({
 
                 {backend === "openai_compat" ? (
                   <label className="live-control-col">
-                    <span className="live-field-label">Local Endpoint (loopback)</span>
+                    <span className="live-field-label">{t("liveEndpointLabel")}</span>
                     <input
                       type="url"
                       className="live-input mono"
@@ -378,7 +379,7 @@ export function LiveModeWorkspace({
                   </label>
                 ) : (
                   <label className="live-control-col">
-                    <span className="live-field-label">Device</span>
+                    <span className="live-field-label">{t("liveDeviceLabel")}</span>
                     <select
                       className="live-select mono"
                       value={litertDevice}
@@ -396,7 +397,7 @@ export function LiveModeWorkspace({
 
               {backend === "openai_compat" ? (
                 <label className="live-control-col">
-                  <span className="live-field-label">Model Identifier</span>
+                  <span className="live-field-label">{t("liveModelIdLabel")}</span>
                   <input
                     type="text"
                     className="live-input mono"
@@ -406,7 +407,7 @@ export function LiveModeWorkspace({
                 </label>
               ) : (
                 <label className="live-control-col">
-                  <span className="live-field-label">Local .litertlm Model Path</span>
+                  <span className="live-field-label">{t("liveLitertPathLabel")}</span>
                   {litertModels.length > 0 ? (
                     <select
                       className="live-select mono"
@@ -431,53 +432,44 @@ export function LiveModeWorkspace({
                 </label>
               )}
 
-              {/* Non-aggressive Offline Guidance */}
               {backendUnavailable && (
                 <div className="live-offline-notice" role="status">
                   <AlertCircle size={14} aria-hidden="true" />
                   <div className="live-offline-text">
                     {backend === "openai_compat" ? (
-                      <>
-                        <span>
-                          No local <code>llama-server</code> detected at{" "}
-                          <code className="mono">{endpointUrl}</code>. Start one with{" "}
-                          <code className="mono">
-                            llama-server -m model.gguf --port 8080
-                          </code>{" "}
-                          or inspect saved traces offline.
-                        </span>
-                      </>
+                      <span>
+                        {t("liveOfflineLlamaLead")}{" "}
+                        <code className="mono">{endpointUrl}</code>.{" "}
+                        {t("liveOfflineLlamaCmd")}{" "}
+                        <code className="mono">llama-server -m model.gguf --port 8080</code>{" "}
+                        {t("liveOfflineLlamaTail")}
+                      </span>
                     ) : (
                       <span>
-                        Optional <code>litert-lm</code> extra is not installed. Run{" "}
-                        <code className="mono">uv sync --extra litert</code> or switch to
-                        Replay Mode.
+                        {t("liveOfflineLitert")}{" "}
+                        <code className="mono">uv sync --extra litert</code>{" "}
+                        {t("liveOfflineLitertTail")}
                       </span>
                     )}
-                    <button
-                      type="button"
-                      className="btn-link"
-                      onClick={onSwitchToReplay}
-                    >
-                      Switch to Replay Mode →
+                    <button type="button" className="btn-link" onClick={onSwitchToReplay}>
+                      {t("liveSwitchReplay")}
                     </button>
                   </div>
                 </div>
               )}
 
-              {/* Note Textarea */}
               <label className="live-textarea-wrap">
                 <div className="live-textarea-header">
-                  <span className="live-field-label">Clinical Note (synthetic / de-identified)</span>
-                  <span className="mono muted">Cmd+Enter to run</span>
+                  <span className="live-field-label">{t("liveNoteLabel")}</span>
+                  <span className="mono muted">{t("liveCmdEnter")}</span>
                 </div>
                 <textarea
                   className="live-textarea"
                   value={patientNote}
                   onChange={(e) => setPatientNote(e.target.value)}
                   onKeyDown={handleTextareaKeyDown}
-                  placeholder="Paste a synthetic or de-identified clinical note..."
-                  rows={9}
+                  placeholder={t("liveTextareaPlaceholder")}
+                  rows={8}
                 />
               </label>
 
@@ -495,7 +487,7 @@ export function LiveModeWorkspace({
                     onChange={(e) => setAbstainOnIncomplete(e.target.checked)}
                   />
                   <span>
-                    <code>--abstain-on-incomplete</code> (route PARTIAL → ABSTAIN)
+                    <code>--abstain-on-incomplete</code> {t("liveAbstainLabel")}
                   </span>
                 </label>
 
@@ -506,7 +498,7 @@ export function LiveModeWorkspace({
                       className="btn btn-ghost"
                       onClick={() => setEditingNote(false)}
                     >
-                      Back to Spans
+                      {t("liveBackToSpans")}
                     </button>
                   )}
                   <button
@@ -516,7 +508,7 @@ export function LiveModeWorkspace({
                     onClick={() => void handleRun()}
                   >
                     <Play size={13} aria-hidden="true" />
-                    <span>{running ? "Running Gates 1–3…" : "Run Verification"}</span>
+                    <span>{running ? t("liveRunBusy") : t("liveRunBtn")}</span>
                   </button>
                 </div>
               </div>
@@ -524,7 +516,7 @@ export function LiveModeWorkspace({
           </section>
         )}
 
-        {/* Right Column (55%): Identical VerificationPanel with 0ms override + PARTIAL Resume */}
+        {/* Right Column (55%) */}
         {liveDetail ? (
           <VerificationPanel
             detail={liveDetail}
@@ -550,12 +542,9 @@ export function LiveModeWorkspace({
         ) : (
           <section className="pane pane-verify">
             <div className="empty-state">
-              <p className="empty-title">Live Verification Ready</p>
+              <p className="empty-title">{t("liveEmptyTitle")}</p>
               <p className="muted" style={{ maxWidth: 420, textAlign: "center" }}>
-                Select a calculator and synthetic note on the left, then click{" "}
-                <strong>Run Verification</strong> (or press <kbd className="kbd-hint">Cmd+Enter</kbd>)
-                to run Gates 1–3 locally. Results support instant 0ms operator overrides and
-                interactive <code>PARTIAL</code> completion.
+                {t("liveEmptyBody")}
               </p>
             </div>
           </section>
