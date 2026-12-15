@@ -178,13 +178,35 @@ def _run_anion_gap(params: Mapping[str, ParamValue]) -> CalculationResult:
 
 
 def _run_corrected_sodium(params: Mapping[str, ParamValue]) -> CalculationResult:
-    return (
-        corrected_sodium(
-            sodium_meq=req_float(params, "sodium"),
-            glucose_mgdl=req_float(params, "glucose"),
-        ),
-        [],
-    )
+    sodium_meq = req_float(params, "sodium")
+    glucose_mgdl = req_float(params, "glucose")
+    result = corrected_sodium(sodium_meq=sodium_meq, glucose_mgdl=glucose_mgdl)
+    flags: list[ClinicalFlag] = [
+        ClinicalFlag(
+            field_name="sodium",
+            analyte_id="sodium",
+            flag_code="formula_variant",
+            canonical_value=round(result, 4),
+            canonical_unit="mEq/L",
+            severity="warning",
+            message="Katz (+1.6 per 100 mg/dL above 100)",
+        )
+    ]
+    if glucose_mgdl < 200.0:
+        flags.append(
+            ClinicalFlag(
+                field_name="glucose",
+                analyte_id="glucose",
+                flag_code="normoglycemia_correction_minimal",
+                canonical_value=glucose_mgdl,
+                canonical_unit="mg/dL",
+                severity="warning",
+                message=(
+                    "Glucose < 200 mg/dL: hyperglycemic sodium correction is clinically minimal."
+                ),
+            )
+        )
+    return result, flags
 
 
 def _run_serum_osmolality(params: Mapping[str, ParamValue]) -> CalculationResult:

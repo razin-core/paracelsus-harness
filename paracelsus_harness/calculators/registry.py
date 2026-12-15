@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+
 from paracelsus_harness.calculators import (
     cardiology,
     critical_care,
@@ -15,6 +17,7 @@ from paracelsus_harness.calculators.base import (
     FieldPolicy,
     ValueType,
 )
+from paracelsus_harness.specs import load_spec_json
 
 DOMAIN_MODULES = (
     nephrology,
@@ -25,12 +28,45 @@ DOMAIN_MODULES = (
 )
 
 
+def _load_boolean_anchors() -> dict[str, tuple[str, ...]]:
+    raw = load_spec_json("boolean_anchors.json")
+    fields_map = raw.get("fields", {})
+    out: dict[str, tuple[str, ...]] = {}
+    if isinstance(fields_map, dict):
+        for name, terms in fields_map.items():
+            if isinstance(terms, list):
+                out[str(name)] = tuple(str(t) for t in terms if str(t).strip())
+    return out
+
+
+def _attach_boolean_anchors(
+    entry: DomainCalculator,
+    anchors_by_field: dict[str, tuple[str, ...]],
+) -> DomainCalculator:
+    updated_fields: list[FieldPolicy] = []
+    changed = False
+    for policy in entry.spec.fields:
+        if policy.value_type == "bool" and not policy.anchor_terms:
+            scoped_key = f"{entry.spec.slug}.{policy.name}"
+            terms = anchors_by_field.get(scoped_key) or anchors_by_field.get(policy.name)
+            if terms:
+                updated_fields.append(replace(policy, anchor_terms=terms))
+                changed = True
+                continue
+        updated_fields.append(policy)
+    if not changed:
+        return entry
+    return replace(entry, spec=replace(entry.spec, fields=tuple(updated_fields)))
+
+
 def _assemble_domain_calculators() -> tuple[DomainCalculator, ...]:
+    anchors_by_field = _load_boolean_anchors()
     seen_slugs: set[str] = set()
     seen_medcalc_ids: set[int] = set()
     collected: list[DomainCalculator] = []
     for mod in DOMAIN_MODULES:
-        for entry in mod.DOMAIN_CALCULATORS:
+        for raw_entry in mod.DOMAIN_CALCULATORS:
+            entry = _attach_boolean_anchors(raw_entry, anchors_by_field)
             slug = entry.spec.slug
             if slug in seen_slugs:
                 raise RuntimeError(f"Duplicate calculator slug across domain modules: {slug!r}")

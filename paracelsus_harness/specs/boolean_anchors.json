@@ -1,0 +1,406 @@
+{
+  "version": "0.3.2",
+  "description": "Declarative clinical anchor terms for boolean criteria (warning-only S-02 / R-02 signal).",
+  "fields": {
+    "chf": [
+      "chf",
+      "heart failure",
+      "congestive heart failure",
+      "hfref",
+      "hfpef",
+      "lvef",
+      "ejection fraction",
+      "lv dysfunction",
+      "cardiomyopathy",
+      "systolic dysfunction",
+      "diastolic dysfunction",
+      "pulmonary edema"
+    ],
+    "hypertension": [
+      "hypertension",
+      "htn",
+      "high blood pressure",
+      "elevated bp",
+      "antihypertensive",
+      "normotensive",
+      "bp",
+      "blood pressure"
+    ],
+    "stroke_tia_te": [
+      "stroke",
+      "cva",
+      "tia",
+      "transient ischemic",
+      "thromboembol",
+      "cerebrovascular",
+      "ischemic stroke",
+      "embolism",
+      "emboli"
+    ],
+    "vascular_disease": [
+      "vascular disease",
+      "cad",
+      "coronary artery",
+      "myocardial infarction",
+      "mi",
+      "nstemi",
+      "stemi",
+      "pad",
+      "pvd",
+      "peripheral artery",
+      "peripheral vascular",
+      "aortic plaque",
+      "atherosclero",
+      "cabg",
+      "pci",
+      "stent"
+    ],
+    "diabetes": [
+      "diabetes",
+      "dm",
+      "dm2",
+      "dm1",
+      "t2dm",
+      "t1dm",
+      "diabetic",
+      "hyperglycemia",
+      "insulin",
+      "metformin",
+      "hba1c",
+      "a1c"
+    ],
+    "clinical_dvt_signs": [
+      "dvt",
+      "leg swelling",
+      "calf swelling",
+      "edema",
+      "swollen",
+      "deep vein",
+      "tenderness",
+      "erythema",
+      "homans",
+      "lower extremit"
+    ],
+    "pe_most_likely": [
+      "pe",
+      "pulmonary embol",
+      "alternative",
+      "most likely",
+      "equally likely",
+      "likely diagnosis",
+      "suspicion",
+      "differential"
+    ],
+    "immobilization_3d": [
+      "immobil",
+      "bedridden",
+      "bed rest",
+      "bedbound",
+      "non-ambulatory",
+      "ambulat",
+      "confined to bed",
+      "cast",
+      "wheelchair"
+    ],
+    "surgery_4w": [
+      "surgery",
+      "surgical",
+      "operation",
+      "operative",
+      "post-op",
+      "postop",
+      "procedure",
+      "arthroplasty",
+      "resection"
+    ],
+    "prior_pe": [
+      "pe",
+      "pulmonary embol",
+      "vte",
+      "venous thromboembol"
+    ],
+    "prior_dvt": [
+      "dvt",
+      "deep vein thromb",
+      "deep venous thromb",
+      "vte",
+      "venous thromboembol"
+    ],
+    "hemoptysis": [
+      "hemoptysis",
+      "haemoptysis",
+      "coughing up blood",
+      "blood-tinged",
+      "bloody sputum"
+    ],
+    "malignancy": [
+      "malignan",
+      "cancer",
+      "carcinoma",
+      "tumor",
+      "tumour",
+      "neoplasm",
+      "chemotherapy",
+      "radiation",
+      "oncolog",
+      "metastat",
+      "lymphoma",
+      "leukemia",
+      "sarcoma"
+    ],
+    "active_cancer": [
+      "cancer",
+      "malignan",
+      "carcinoma",
+      "tumor",
+      "tumour",
+      "neoplasm",
+      "chemotherapy",
+      "radiation",
+      "palliative",
+      "oncolog",
+      "metastat",
+      "lymphoma",
+      "leukemia"
+    ],
+    "paralysis_paresis_plaster": [
+      "paralysis",
+      "paresis",
+      "hemipleg",
+      "parapleg",
+      "plaster",
+      "cast",
+      "immobiliz",
+      "weakness",
+      "strength",
+      "motor"
+    ],
+    "localized_tenderness": [
+      "tenderness",
+      "tender",
+      "pain",
+      "palpation",
+      "deep vein",
+      "calf"
+    ],
+    "entire_leg_swollen": [
+      "entire leg",
+      "whole leg",
+      "leg swell",
+      "leg swollen",
+      "lower extremity swell",
+      "thigh",
+      "edema",
+      "swelling"
+    ],
+    "calf_swelling_gt_3cm": [
+      "calf",
+      "circumference",
+      "swelling",
+      "swollen",
+      "cm",
+      "asymmetry",
+      "larger"
+    ],
+    "pitting_edema_symptomatic_leg": [
+      "pitting",
+      "edema",
+      "oedema",
+      "swelling",
+      "leg"
+    ],
+    "collateral_superficial_veins": [
+      "collateral",
+      "superficial vein",
+      "varicose",
+      "venous",
+      "veins"
+    ],
+    "bedridden_gt_3d": [
+      "bedridden",
+      "bed rest",
+      "bedbound",
+      "immobil",
+      "ambulat",
+      "confined to bed"
+    ],
+    "major_surgery_12w": [
+      "surgery",
+      "surgical",
+      "operation",
+      "operative",
+      "post-op",
+      "postop",
+      "anesthesia",
+      "procedure"
+    ],
+    "alternative_dx_as_likely": [
+      "alternative",
+      "dvt",
+      "cellulitis",
+      "baker",
+      "likely",
+      "diagnosis",
+      "differential"
+    ],
+    "atherosclerotic_disease": [
+      "atherosclero",
+      "cad",
+      "coronary",
+      "myocardial infarction",
+      "mi",
+      "cabg",
+      "pci",
+      "stent",
+      "stroke",
+      "cva",
+      "tia",
+      "pad",
+      "pvd",
+      "peripheral artery",
+      "peripheral vascular"
+    ],
+    "hypercholesterolemia": [
+      "hypercholesterolemia",
+      "hyperlipidemia",
+      "dyslipidemia",
+      "hld",
+      "cholesterol",
+      "statin",
+      "atorvastatin",
+      "rosuvastatin",
+      "simvastatin",
+      "ldl"
+    ],
+    "obesity": [
+      "obes",
+      "bmi",
+      "overweight",
+      "morbid"
+    ],
+    "smoking": [
+      "smok",
+      "tobacco",
+      "cigarette",
+      "pack-year",
+      "pack year",
+      "nicotine",
+      "vaping"
+    ],
+    "family_history_premature_cvd": [
+      "family history",
+      "fhx",
+      "father",
+      "mother",
+      "brother",
+      "sister",
+      "parent",
+      "sibling",
+      "cad",
+      "mi",
+      "heart disease",
+      "cardiac"
+    ],
+    "dialysis_twice_past_week": [
+      "dialysis",
+      "hemodialysis",
+      "hd",
+      "rrt",
+      "renal replacement",
+      "esrd"
+    ],
+    "cvvhd_24h_past_week": [
+      "cvvhd",
+      "crrt",
+      "cvvh",
+      "continuous",
+      "dialysis",
+      "hemofiltration"
+    ],
+    "renal_disease": [
+      "renal",
+      "kidney",
+      "ckd",
+      "esrd",
+      "dialysis",
+      "transplant",
+      "creatinine",
+      "nephropathy"
+    ],
+    "liver_disease": [
+      "liver",
+      "hepatic",
+      "cirrhosis",
+      "hepatitis",
+      "bilirubin",
+      "ast",
+      "alt",
+      "transaminase"
+    ],
+    "stroke_history": [
+      "stroke",
+      "cva",
+      "tia",
+      "cerebrovascular",
+      "ischemic"
+    ],
+    "prior_bleeding": [
+      "bleed",
+      "hemorrhage",
+      "haemorrhage",
+      "gi bleed",
+      "melena",
+      "hematemesis",
+      "anemia",
+      "epistaxis"
+    ],
+    "labile_inr": [
+      "inr",
+      "labile",
+      "supratherapeutic",
+      "subtherapeutic",
+      "warfarin",
+      "ttr",
+      "time in therapeutic"
+    ],
+    "medication_usage_bleeding": [
+      "aspirin",
+      "asa",
+      "clopidogrel",
+      "plavix",
+      "antiplatelet",
+      "nsaid",
+      "ibuprofen",
+      "naproxen",
+      "ketorolac",
+      "diclofenac",
+      "anticoagul"
+    ],
+    "alcohol_use": [
+      "alcohol",
+      "etoh",
+      "drink",
+      "beer",
+      "wine",
+      "liquor",
+      "ethanol",
+      "substance"
+    ],
+    "confusion": [
+      "confus",
+      "disorient",
+      "altered mental",
+      "ams",
+      "delirium",
+      "letharg",
+      "obtund",
+      "somnol",
+      "encephalopath",
+      "alert",
+      "oriented",
+      "a&o",
+      "aaox",
+      "gcs"
+    ]
+  }
+}

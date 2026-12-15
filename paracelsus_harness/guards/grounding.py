@@ -278,6 +278,8 @@ def _validate_numeric_field(
         return
 
     if status == "not_mentioned":
+        if policy.allow_not_mentioned:
+            return
         violations.append(
             GuardViolation(
                 gate="grounding_guard",
@@ -857,6 +859,8 @@ def run_grounding_guard(
     for policy in spec.fields:
         field_data = _extract_field_dict(raw_parameters.get(policy.name))
         if field_data is None:
+            if policy.field_kind == "numeric_measurement" and policy.allow_not_mentioned:
+                continue
             violations.append(
                 GuardViolation(
                     gate="grounding_guard",

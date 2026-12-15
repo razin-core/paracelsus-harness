@@ -36,6 +36,9 @@ ViolationCode = Literal[
     "non_patient_target_value",
     "unknown_or_incompatible_unit",
     "hard_impossible_bound",
+    "applicability_violation",
+    "result_out_of_range",
+    "cross_field_inconsistency",
     "population_mismatch_strict",
     "incomplete_criteria_strict",
 ]
@@ -148,6 +151,7 @@ class ClinicalFlag(BaseModel):
     canonical_value: float | str | None = None
     canonical_unit: str | None = None
     severity: Literal["warning", "critical_clinical"]
+    message: str | None = None
 
 
 class GuardResult(BaseModel):
@@ -262,10 +266,14 @@ class EvalMetrics(BaseModel):
     guard_version: str | None = None
     missing_criterion_policy: MissingCriterionPolicy | None = None
     prompt_version: str | None = None
+    prompt_sha256: str | None = None
     source_commit: str | None = None
     n_total: int
     n_answered: int
     n_abstain: int
+    n_partial: int = 0
+    n_partial_bounds_checked: int = 0
+    partial_bounds_contain_truth_rate: float | None = None
     n_correct: int
     n_false_answers: int
     overall_accuracy: float

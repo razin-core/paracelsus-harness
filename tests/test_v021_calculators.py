@@ -120,7 +120,8 @@ def test_ldl_friedewald_gate3_applicability_mgdl_and_mmol() -> None:
     g3 = run_physiology_guard(spec, g2)
     assert g3.passed is False
     assert any(
-        v.field_name == "triglycerides" and v.code == "hard_impossible_bound" for v in g3.violations
+        v.field_name == "triglycerides" and v.code == "applicability_violation"
+        for v in g3.violations
     )
 
 

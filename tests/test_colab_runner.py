@@ -111,7 +111,7 @@ def test_generate_ablation_report_stamps_metadata_and_copies_m0(
     assert len(metrics_list) == 4  # M0, M1, M2, M3
 
     # Manifest stamps
-    assert manifest["guard_version"] == GUARD_VERSION == "0.3.0"
+    assert manifest["guard_version"] == GUARD_VERSION == "0.3.1"
     assert manifest["missing_criterion_policy"] == policy
     assert manifest["source_commit"] == "abc1234"
 

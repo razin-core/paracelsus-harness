@@ -433,10 +433,23 @@ class ParacelsusEngine:
                 and bool(current_violation_pairs & prev_violation_pairs)
             )
 
+            # Immediate Turn-0 ABSTAIN when all violations are Gate-1-verified applicability
+            # violations (e.g. Friedewald LDL with verified TG >= 400 mg/dL): no repair needed.
+            verified_span_fields = {s.field_name for s in guard_result.verified_spans}
+            is_terminal_applicability = (
+                not guard_result.passed
+                and bool(guard_result.violations)
+                and all(
+                    v.code == "applicability_violation" and v.field_name in verified_span_fields
+                    for v in guard_result.violations
+                )
+            )
+
             feedback: str | None = None
             if (
                 not guard_result.passed
                 and not is_confirmed_missing
+                and not is_terminal_applicability
                 and not is_stalled_repeat
                 and not is_repeated_violation
                 and turn_index < self.max_repair_turns

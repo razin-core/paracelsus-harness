@@ -66,6 +66,8 @@ class CaseEvalRecord:
     calculator_id: str | None = None
     m2_answered: bool | None = None
     m2_is_correct: bool | None = None
+    is_partial: bool = False
+    partial_bounds_contain_truth: bool | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -125,6 +127,7 @@ def compute_eval_metrics(
     guard_version: str | None = None,
     missing_criterion_policy: MissingCriterionPolicy | None = None,
     prompt_version: str | None = None,
+    prompt_sha256: str | None = None,
     source_commit: str | None = None,
     gate_trigger_counts: dict[str, int] | None = None,
     gate_false_reject_counts: dict[str, int] | None = None,
@@ -136,6 +139,18 @@ def compute_eval_metrics(
     n_total = len(records)
     n_answered = sum(1 for r in records if r.answered)
     n_abstain = n_total - n_answered
+    n_partial = sum(1 for r in records if r.is_partial)
+    partial_checked = [
+        r.partial_bounds_contain_truth
+        for r in records
+        if r.is_partial and r.partial_bounds_contain_truth is not None
+    ]
+    n_partial_bounds_checked = len(partial_checked)
+    partial_bounds_contain_truth_rate: float | None = (
+        (sum(1 for ok in partial_checked if ok) / n_partial_bounds_checked)
+        if n_partial_bounds_checked > 0
+        else None
+    )
     n_correct = sum(1 for r in records if r.answered and r.is_correct)
     n_false_answers = sum(1 for r in records if r.answered and not r.is_correct)
 
@@ -228,10 +243,14 @@ def compute_eval_metrics(
         guard_version=guard_version,
         missing_criterion_policy=missing_criterion_policy,
         prompt_version=prompt_version,
+        prompt_sha256=prompt_sha256,
         source_commit=source_commit,
         n_total=n_total,
         n_answered=n_answered,
         n_abstain=n_abstain,
+        n_partial=n_partial,
+        n_partial_bounds_checked=n_partial_bounds_checked,
+        partial_bounds_contain_truth_rate=partial_bounds_contain_truth_rate,
         n_correct=n_correct,
         n_false_answers=n_false_answers,
         overall_accuracy=overall_accuracy,

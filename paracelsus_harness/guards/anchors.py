@@ -63,6 +63,55 @@ _COMPATIBLE_ANCHOR_GROUPS: dict[str, frozenset[str]] = {
     "dbp": frozenset({"dbp", "sbp"}),
 }
 
+# Declarative specific-beats-general pairs (R-12 / S-09):
+# e.g. "urine creatinine" beats "creatinine" and "urine sodium" beats "sodium" at the same end.
+SPECIFIC_ANCHOR_PAIRS: tuple[dict[str, str], ...] = (
+    {"general": "creatinine", "specific": "urine_creatinine"},
+    {"general": "sodium", "specific": "urine_sodium"},
+)
+
+
+def _resolve_nearest_preceding_anchors(
+    text: str,
+    analyte_id: str,
+    extra_anchors: tuple[str, ...],
+) -> tuple[int, set[str]]:
+    """Find analyte anchor(s) ending closest to the end of text, preferring longest match (S-09)."""
+    best_end = -1
+    best_len = -1
+    best_ids: set[str] = set()
+
+    for cand_id, patterns in ANALYTE_ANCHOR_PATTERNS.items():
+        for pat in patterns:
+            for match in pat.finditer(text):
+                m_end = match.end()
+                m_len = m_end - match.start()
+                if m_end > best_end or (m_end == best_end and m_len > best_len):
+                    best_end = m_end
+                    best_len = m_len
+                    best_ids = {cand_id}
+                elif m_end == best_end and m_len == best_len:
+                    best_ids.add(cand_id)
+
+    for term in extra_anchors:
+        pat = re.compile(rf"\b{re.escape(term.casefold())}\b")
+        for match in pat.finditer(text):
+            m_end = match.end()
+            m_len = m_end - match.start()
+            if m_end > best_end or (m_end == best_end and m_len > best_len):
+                best_end = m_end
+                best_len = m_len
+                best_ids = {analyte_id}
+            elif m_end == best_end and m_len == best_len:
+                best_ids.add(analyte_id)
+
+    # Apply declarative specific-beats-general pruning if both survived at identical end
+    for pair in SPECIFIC_ANCHOR_PAIRS:
+        if pair["specific"] in best_ids and pair["general"] in best_ids:
+            best_ids.discard(pair["general"])
+
+    return best_end, best_ids
+
 # Self-identifying anthropometric/age unit markers inside raw_quote when no competing anchor exists.
 _SELF_ANCHORING_UNIT_RE: dict[str, re.Pattern[str]] = {
     "weight": re.compile(r"\b(?:kg|kgs|kilograms?|lbs?|pounds?)\b"),
@@ -121,27 +170,12 @@ def check_analyte_anchor_detail(
     val_abs = norm_start + val_rel
     compatible = _COMPATIBLE_ANCHOR_GROUPS.get(analyte_id, frozenset({analyte_id}))
 
-    # 1. Check quote_prefix (text inside raw_quote before the number)
+    # 1. Check quote_prefix (text inside raw_quote before the number; longest-match wins, S-09)
     quote_prefix = norm_quote[:val_rel]
     if quote_prefix:
-        q_nearest_end = -1
-        q_nearest_ids: set[str] = set()
-        for cand_id, patterns in ANALYTE_ANCHOR_PATTERNS.items():
-            for pat in patterns:
-                for match in pat.finditer(quote_prefix):
-                    if match.end() > q_nearest_end:
-                        q_nearest_end = match.end()
-                        q_nearest_ids = {cand_id}
-                    elif match.end() == q_nearest_end:
-                        q_nearest_ids.add(cand_id)
-        for term in extra_anchors:
-            pat = re.compile(rf"\b{re.escape(term.casefold())}\b")
-            for match in pat.finditer(quote_prefix):
-                if match.end() > q_nearest_end:
-                    q_nearest_end = match.end()
-                    q_nearest_ids = {analyte_id}
-                elif match.end() == q_nearest_end:
-                    q_nearest_ids.add(analyte_id)
+        q_nearest_end, q_nearest_ids = _resolve_nearest_preceding_anchors(
+            quote_prefix, analyte_id, extra_anchors
+        )
         if q_nearest_end >= 0:
             return (bool(q_nearest_ids & compatible), False)
 
@@ -153,24 +187,40 @@ def check_analyte_anchor_detail(
         # Also stop at comma/semicolon clause boundaries to avoid stealing next lab's label
         bounded_suffix = re.split(r"[,;]", bounded_suffix, maxsplit=1)[0]
         s_first_start: int | None = None
+        s_best_len = -1
         s_first_ids: set[str] = set()
         for cand_id, patterns in ANALYTE_ANCHOR_PATTERNS.items():
             for pat in patterns:
                 s_match = pat.search(bounded_suffix)
                 if s_match is not None:
-                    if s_first_start is None or s_match.start() < s_first_start:
+                    s_len = s_match.end() - s_match.start()
+                    if (
+                        s_first_start is None
+                        or s_match.start() < s_first_start
+                        or (s_match.start() == s_first_start and s_len > s_best_len)
+                    ):
                         s_first_start = s_match.start()
+                        s_best_len = s_len
                         s_first_ids = {cand_id}
-                    elif s_match.start() == s_first_start:
+                    elif s_match.start() == s_first_start and s_len == s_best_len:
                         s_first_ids.add(cand_id)
         for term in extra_anchors:
             t_match = re.search(rf"\b{re.escape(term.casefold())}\b", bounded_suffix)
             if t_match is not None:
-                if s_first_start is None or t_match.start() < s_first_start:
+                t_len = t_match.end() - t_match.start()
+                if (
+                    s_first_start is None
+                    or t_match.start() < s_first_start
+                    or (t_match.start() == s_first_start and t_len > s_best_len)
+                ):
                     s_first_start = t_match.start()
+                    s_best_len = t_len
                     s_first_ids = {analyte_id}
-                elif t_match.start() == s_first_start:
+                elif t_match.start() == s_first_start and t_len == s_best_len:
                     s_first_ids.add(analyte_id)
+        for pair in SPECIFIC_ANCHOR_PAIRS:
+            if pair["specific"] in s_first_ids and pair["general"] in s_first_ids:
+                s_first_ids.discard(pair["general"])
         if s_first_start is not None:
             return (bool(s_first_ids & compatible), False)
 
@@ -179,29 +229,11 @@ def check_analyte_anchor_detail(
     if self_unit_re is not None and self_unit_re.search(norm_quote) is not None:
         return (True, False)
 
-    # 4. Left sentence window before the value in norm_note
+    # 4. Left sentence window before the value in norm_note (longest-match wins, S-09)
     left_ctx = left_sentence_window(norm_note, val_abs, max_chars=left_window_chars)
-
-    nearest_end = -1
-    nearest_analytes: set[str] = set()
-
-    for cand_id, patterns in ANALYTE_ANCHOR_PATTERNS.items():
-        for pat in patterns:
-            for match in pat.finditer(left_ctx):
-                if match.end() > nearest_end:
-                    nearest_end = match.end()
-                    nearest_analytes = {cand_id}
-                elif match.end() == nearest_end:
-                    nearest_analytes.add(cand_id)
-
-    for term in extra_anchors:
-        pat = re.compile(rf"\b{re.escape(term.casefold())}\b")
-        for match in pat.finditer(left_ctx):
-            if match.end() > nearest_end:
-                nearest_end = match.end()
-                nearest_analytes = {analyte_id}
-            elif match.end() == nearest_end:
-                nearest_analytes.add(analyte_id)
+    nearest_end, nearest_analytes = _resolve_nearest_preceding_anchors(
+        left_ctx, analyte_id, extra_anchors
+    )
 
     if nearest_end >= 0:
         return (bool(nearest_analytes & compatible), False)

@@ -3011,9 +3011,11 @@
         "unit": "mmol/L"
       }
     },
-    "expected_gate_status": "PASS",
+    "expected_gate_status": "PASS_WITH_FLAGS",
     "expected_violation_codes": [],
-    "expected_flag_codes": [],
+    "expected_flag_codes": [
+      "formula_variant"
+    ],
     "expected_answer": 134.165824
   },
   {
@@ -3075,7 +3077,7 @@
     },
     "expected_gate_status": "REJECT_REPAIRABLE",
     "expected_violation_codes": [
-      "hard_impossible_bound"
+      "applicability_violation"
     ],
     "expected_flag_codes": [],
     "expected_answer": null
@@ -3147,5 +3149,110 @@
     "expected_violation_codes": [],
     "expected_flag_codes": [],
     "expected_answer": 0.290177
+  },
+  {
+    "id": "v032_01_fena_longest_match_reject",
+    "calculator_id": "fena",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "strict_clinical",
+    "note_excerpt": "Labs: serum sodium 138 mEq/L, serum creatinine 1.8 mg/dL, urine sodium 120 mEq/L, urine creatinine 90 mg/dL.",
+    "mock_extraction": {
+      "sodium": {
+        "status": "present",
+        "raw_quote": "urine sodium 120 mEq/L",
+        "value": 120.0,
+        "unit": "mEq/L"
+      },
+      "creatinine": {
+        "status": "present",
+        "raw_quote": "serum creatinine 1.8 mg/dL",
+        "value": 1.8,
+        "unit": "mg/dL"
+      },
+      "urine_sodium": {
+        "status": "present",
+        "raw_quote": "urine sodium 120 mEq/L",
+        "value": 120.0,
+        "unit": "mEq/L"
+      },
+      "urine_creatinine": {
+        "status": "present",
+        "raw_quote": "urine creatinine 90 mg/dL",
+        "value": 90.0,
+        "unit": "mg/dL"
+      }
+    },
+    "expected_gate_status": "REJECT_REPAIRABLE",
+    "expected_violation_codes": [
+      "analyte_anchor_mismatch"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "v032_02_ldl_negative_output_bounds",
+    "calculator_id": "ldl_friedewald",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "strict_clinical",
+    "note_excerpt": "Lipid panel: total cholesterol 100 mg/dL, HDL 80 mg/dL, triglycerides 150 mg/dL.",
+    "mock_extraction": {
+      "total_cholesterol": {
+        "status": "present",
+        "raw_quote": "total cholesterol 100 mg/dL",
+        "value": 100.0,
+        "unit": "mg/dL"
+      },
+      "hdl_cholesterol": {
+        "status": "present",
+        "raw_quote": "HDL 80 mg/dL",
+        "value": 80.0,
+        "unit": "mg/dL"
+      },
+      "triglycerides": {
+        "status": "present",
+        "raw_quote": "triglycerides 150 mg/dL",
+        "value": 150.0,
+        "unit": "mg/dL"
+      }
+    },
+    "expected_gate_status": "REJECT_REPAIRABLE",
+    "expected_violation_codes": [
+      "result_out_of_range"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "v032_03_qtc_hr_rr_inconsistent",
+    "calculator_id": "qtc_bazett",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "strict_clinical",
+    "note_excerpt": "ECG: QT 420 ms, HR 60 bpm, RR 0.5 s.",
+    "mock_extraction": {
+      "qt_interval": {
+        "status": "present",
+        "raw_quote": "QT 420 ms",
+        "value": 420.0,
+        "unit": "ms"
+      },
+      "heart_rate": {
+        "status": "present",
+        "raw_quote": "HR 60 bpm",
+        "value": 60.0,
+        "unit": "bpm"
+      },
+      "rr_interval": {
+        "status": "present",
+        "raw_quote": "RR 0.5 s",
+        "value": 0.5,
+        "unit": "s"
+      }
+    },
+    "expected_gate_status": "REJECT_REPAIRABLE",
+    "expected_violation_codes": [
+      "cross_field_inconsistency"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
   }
 ]

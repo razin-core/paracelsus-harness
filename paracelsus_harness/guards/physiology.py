@@ -181,18 +181,51 @@ def run_physiology_guard(
                 )
             )
 
-    if spec.slug == "ldl_friedewald" and "triglycerides" in normalized_params:
-        tg_raw = normalized_params["triglycerides"]
+    if spec.slug in {"qtc_bazett", "qtc_fridericia"} and (
+        "heart_rate" in normalized_params and "rr_interval" in normalized_params
+    ):
+        hr_raw = normalized_params["heart_rate"]
+        rr_raw = normalized_params["rr_interval"]
+        if (
+            isinstance(hr_raw, (int, float))
+            and not isinstance(hr_raw, bool)
+            and isinstance(rr_raw, (int, float))
+            and not isinstance(rr_raw, bool)
+            and float(hr_raw) > 0.0
+        ):
+            expected_rr = 60.0 / float(hr_raw)
+            rel_diff = abs(float(rr_raw) - expected_rr) / expected_rr
+            if rel_diff > 0.10:
+                violations.append(
+                    GuardViolation(
+                        gate="physiology_guard",
+                        field_name="rr_interval",
+                        code="cross_field_inconsistency",
+                        message=(
+                            f"RR interval ({float(rr_raw):.3f} s) is inconsistent with heart rate "
+                            f"({float(hr_raw):.1f} bpm; expected RR ~ {expected_rr:.3f} s, "
+                            f"diff {rel_diff * 100.0:.1f}% > 10%)."
+                        ),
+                        extracted_value=float(rr_raw),
+                        extracted_unit="s",
+                        related_fields=["heart_rate"],
+                    )
+                )
+
+    if spec.slug == "ldl_friedewald":
+        tg_raw = normalized_params.get("triglycerides")
+        tg_applicable = True
         if (
             isinstance(tg_raw, (int, float))
             and not isinstance(tg_raw, bool)
             and float(tg_raw) >= 400.0
         ):
+            tg_applicable = False
             violations.append(
                 GuardViolation(
                     gate="physiology_guard",
                     field_name="triglycerides",
-                    code="hard_impossible_bound",
+                    code="applicability_violation",
                     message=(
                         f"Friedewald LDL formula is invalid when triglycerides >= 400 mg/dL "
                         f"(got {float(tg_raw):.1f} mg/dL)."
@@ -201,6 +234,34 @@ def run_physiology_guard(
                     extracted_unit="mg/dL",
                 )
             )
+        tc_raw = normalized_params.get("total_cholesterol")
+        hdl_raw = normalized_params.get("hdl_cholesterol")
+        if (
+            tg_applicable
+            and isinstance(tc_raw, (int, float))
+            and not isinstance(tc_raw, bool)
+            and isinstance(hdl_raw, (int, float))
+            and not isinstance(hdl_raw, bool)
+            and isinstance(tg_raw, (int, float))
+            and not isinstance(tg_raw, bool)
+        ):
+            calc_ldl = float(tc_raw) - float(hdl_raw) - (float(tg_raw) / 5.0)
+            if calc_ldl < 0.0:
+                violations.append(
+                    GuardViolation(
+                        gate="physiology_guard",
+                        field_name="total_cholesterol",
+                        code="result_out_of_range",
+                        message=(
+                            f"Friedewald LDL output is negative ({calc_ldl:.2f} mg/dL < 0.0) "
+                            f"for TC={float(tc_raw):.1f}, HDL={float(hdl_raw):.1f}, "
+                            f"TG={float(tg_raw):.1f} mg/dL."
+                        ),
+                        extracted_value=round(calc_ldl, 4),
+                        extracted_unit="mg/dL",
+                        related_fields=["hdl_cholesterol", "triglycerides"],
+                    )
+                )
 
     status, passed = compute_guard_status(violations, bool(clinical_flags))
     return GuardResult(

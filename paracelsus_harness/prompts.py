@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Sequence
+from pathlib import Path
 
 from paracelsus_harness import REGULATORY_DISCLAIMER
 from paracelsus_harness.calculators.registry import FieldPolicy, get_calculator_spec
@@ -204,3 +205,10 @@ def build_m0_prompt(
         "Show brief reasoning if helpful, then end your final line with strictly:\n"
         "Answer: <number>"
     )
+
+
+def compute_prompts_module_sha256() -> str:
+    """Compute canonical SHA-256 digest of prompts.py for PROMPT_VERSION lock (R-13)."""
+    source = Path(__file__).read_text(encoding="utf-8")
+    normalized = source.replace("\r\n", "\n")
+    return hashlib.sha256(normalized.encode("utf-8")).hexdigest()

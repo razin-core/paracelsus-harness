@@ -11,6 +11,7 @@ from paracelsus_harness.eval.dataset import BenchmarkCase
 from paracelsus_harness.eval.grader import grade_prediction
 from paracelsus_harness.eval.metrics import CaseEvalRecord, compute_eval_metrics
 from paracelsus_harness.models import EngineOutput, EvalMetrics, MissingCriterionPolicy
+from paracelsus_harness.prompts import compute_prompts_module_sha256
 
 
 def _reconstruct_effective_final_params(out: EngineOutput) -> dict[str, Any]:
@@ -203,6 +204,12 @@ def summarize_m123_jsonl(
 
         # M3: full harness with Targeted Repair (K=2)
         m3_answered = out.outcome == "ANSWERED" and out.calculated_answer is not None
+        m3_is_partial = out.outcome == "PARTIAL"
+        m3_bounds_contains: bool | None = None
+        if m3_is_partial and out.answer_bounds is not None:
+            lo_b = out.answer_bounds.min - 1e-9
+            hi_b = out.answer_bounds.max + 1e-9
+            m3_bounds_contains = lo_b <= case.ground_truth <= hi_b
         m3_correct = grade_prediction(
             out.calculated_answer,
             ground_truth=case.ground_truth,
@@ -235,9 +242,12 @@ def summarize_m123_jsonl(
                 calculator_id=out.calculator_id,
                 m2_answered=m2_answered,
                 m2_is_correct=m2_correct,
+                is_partial=m3_is_partial,
+                partial_bounds_contain_truth=m3_bounds_contains,
             )
         )
 
+    prompt_sha = compute_prompts_module_sha256()
     return {
         "M1": compute_eval_metrics(
             model_id=model_id,
@@ -248,6 +258,7 @@ def summarize_m123_jsonl(
             guard_version=guard_version,
             missing_criterion_policy=missing_policy,
             prompt_version=prompt_version,
+            prompt_sha256=prompt_sha,
             source_commit=source_commit,
         ),
         "M2": compute_eval_metrics(
@@ -259,6 +270,7 @@ def summarize_m123_jsonl(
             guard_version=guard_version,
             missing_criterion_policy=missing_policy,
             prompt_version=prompt_version,
+            prompt_sha256=prompt_sha,
             source_commit=source_commit,
             gate_trigger_counts=gate_triggers,
             anchor_vacuous_rate=(m2_anchor_vacuous / m2_anchor_total) if m2_anchor_total else 0.0,
@@ -272,6 +284,7 @@ def summarize_m123_jsonl(
             guard_version=guard_version,
             missing_criterion_policy=missing_policy,
             prompt_version=prompt_version,
+            prompt_sha256=prompt_sha,
             source_commit=source_commit,
             gate_trigger_counts=gate_triggers,
             repair_regressions_by_final_status=regressions_by_status,
