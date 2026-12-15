@@ -6,7 +6,10 @@ import json
 from pathlib import Path
 
 import pytest
-from fastapi.testclient import TestClient
+
+pytest.importorskip("fastapi")
+
+from fastapi.testclient import TestClient  # noqa: E402
 
 from paracelsus_harness import GUARD_VERSION, __version__
 from paracelsus_harness.ui.replay_store import SYNTHETIC_DEMO_RUN_ID
