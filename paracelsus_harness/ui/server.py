@@ -13,11 +13,12 @@ from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query, status
+from fastapi import FastAPI, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from paracelsus_harness import (
     CALCULATOR_VERSION,
@@ -62,6 +63,53 @@ _DEFAULT_ALLOWED_ORIGINS = [
     "http://127.0.0.1:8080",
     "http://localhost:8080",
 ]
+
+_DEFAULT_ALLOWED_HOSTS: tuple[str, ...] = (
+    "127.0.0.1",
+    "localhost",
+    "[::1]",
+    "testserver",
+)
+
+
+def _resolve_allowed_hosts(extra_hosts: list[str] | None = None) -> list[str]:
+    hosts: list[str] = list(_DEFAULT_ALLOWED_HOSTS)
+    env_hosts = os.environ.get("PARACELSUS_UI_ALLOWED_HOSTS", "")
+    candidates: list[str] = []
+    if extra_hosts:
+        candidates.extend(extra_hosts)
+    if env_hosts.strip():
+        candidates.extend(part.strip() for part in env_hosts.split(","))
+    for raw in candidates:
+        cleaned = raw.strip()
+        if not cleaned or cleaned in {"0.0.0.0", "::", "[::]"}:
+            continue
+        if ":" in cleaned and not cleaned.startswith("["):
+            cleaned = f"[{cleaned}]"
+        if cleaned not in hosts:
+            hosts.append(cleaned)
+    return hosts
+
+
+def _verify_post_origin(request: Request, allowed_hostnames: frozenset[str]) -> None:
+    """Reject cross-site POST requests whose Origin host is not in allowed_hosts (S-12)."""
+    origin = request.headers.get("origin")
+    if not origin:
+        return
+    if "*" in allowed_hostnames:
+        return
+    parsed = urlparse(origin.strip())
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Invalid Origin header.",
+        )
+    host = parsed.hostname.strip("[]").lower()
+    if host not in allowed_hostnames:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Origin host {host!r} is not allowed.",
+        )
 
 
 class HealthResponse(BaseModel):
@@ -501,6 +549,7 @@ def create_app(
     static_dir: Path | None = None,
     models_dir: Path | None = None,
     allow_remote_endpoints: bool | None = None,
+    allowed_hosts: list[str] | None = None,
     adapter_factory: LiveAdapterFactory | None = None,
 ) -> FastAPI:
     """Create the Evidence Workbench FastAPI application."""
@@ -518,6 +567,10 @@ def create_app(
         else os.environ.get("PARACELSUS_UI_ALLOW_REMOTE", "").strip().lower()
         in {"1", "true", "yes"}
     )
+    resolved_allowed_hosts = _resolve_allowed_hosts(allowed_hosts)
+    allowed_origin_hostnames = frozenset(
+        h.strip("[]").lower() for h in resolved_allowed_hosts
+    )
     resolved_adapter_factory = (
         adapter_factory if adapter_factory is not None else _default_live_adapter_factory
     )
@@ -527,6 +580,11 @@ def create_app(
         title="Paracelsus Evidence Workbench API",
         version=__version__,
         description=REGULATORY_DISCLAIMER,
+    )
+
+    app.add_middleware(
+        TrustedHostMiddleware,
+        allowed_hosts=resolved_allowed_hosts,
     )
 
     app.add_middleware(
@@ -642,7 +700,8 @@ def create_app(
         return _to_case_detail(run_id, stored)
 
     @app.post("/api/resume", response_model=ResumeResponse)
-    def post_resume(payload: ResumeRequest) -> ResumeResponse:
+    def post_resume(payload: ResumeRequest, request: Request) -> ResumeResponse:
+        _verify_post_origin(request, allowed_origin_hostnames)
         stored_case: StoredCase | None = None
         if payload.previous_output is not None:
             prev_output = payload.previous_output
@@ -751,7 +810,8 @@ def create_app(
         )
 
     @app.post("/api/live/run", response_model=CaseDetailResponse)
-    def post_live_run(payload: LiveRunRequest) -> CaseDetailResponse:
+    def post_live_run(payload: LiveRunRequest, request: Request) -> CaseDetailResponse:
+        _verify_post_origin(request, allowed_origin_hostnames)
         try:
             spec = get_calculator_spec(payload.calculator_id)
         except ValueError as exc:

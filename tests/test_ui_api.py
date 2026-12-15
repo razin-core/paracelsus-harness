@@ -356,3 +356,72 @@ def test_live_run_ssrf_guard_and_resume_chain(tmp_path: Path) -> None:
     )
     assert abstain_resp.status_code == 200
     assert abstain_resp.json()["outcome"] == "ABSTAIN"
+
+
+def test_dns_rebinding_trusted_host_blocks_foreign_host(tmp_path: Path) -> None:
+    app = create_app(
+        runs_dir=tmp_path / "runs",
+        data_dir=tmp_path / "data",
+        static_dir=tmp_path / "no_static",
+        allowed_hosts=["100.119.36.33"],
+    )
+    client = TestClient(app)
+
+    # T-12-1: foreign Host header rejected with 400 (DNS rebinding guard)
+    evil = client.get("/api/health", headers={"Host": "evil.example"})
+    assert evil.status_code == 400
+
+    # Loopback and explicitly configured bind/Tailscale host succeed
+    ok_local = client.get("/api/health", headers={"Host": "127.0.0.1:8080"})
+    assert ok_local.status_code == 200
+    ok_ts = client.get("/api/health", headers={"Host": "100.119.36.33:8080"})
+    assert ok_ts.status_code == 200
+
+
+def test_post_origin_guard_blocks_foreign_origin(tmp_path: Path) -> None:
+    app = create_app(
+        runs_dir=tmp_path / "runs",
+        data_dir=tmp_path / "data",
+        static_dir=tmp_path / "no_static",
+    )
+    client = TestClient(app)
+
+    # T-12-2: cross-origin POST to /api/resume and /api/live/run blocked with 403
+    evil_resume = client.post(
+        "/api/resume",
+        headers={"Origin": "https://evil.example"},
+        json={
+            "run_id": SYNTHETIC_DEMO_RUN_ID,
+            "case_id": "ood_cha2ds2_02",
+            "operator_inputs": {"chf": False},
+        },
+    )
+    assert evil_resume.status_code == 403
+
+    evil_live = client.post(
+        "/api/live/run",
+        headers={"Origin": "https://evil.example"},
+        json={
+            "patient_note": "72 yo male, Wt 80 kg, Ht 180 cm.",
+            "calculator_id": "bmi",
+        },
+    )
+    assert evil_live.status_code == 403
+
+    # Allowed loopback Origin passes Origin guard cleanly
+    ok_resume = client.post(
+        "/api/resume",
+        headers={"Origin": "http://127.0.0.1:5173"},
+        json={
+            "run_id": SYNTHETIC_DEMO_RUN_ID,
+            "case_id": "ood_cha2ds2_02",
+            "operator_inputs": {
+                "chf": False,
+                "stroke_tia_te": False,
+                "vascular_disease": False,
+                "diabetes": False,
+            },
+        },
+    )
+    assert ok_resume.status_code == 200
+    assert ok_resume.json()["outcome"] == "ANSWERED"

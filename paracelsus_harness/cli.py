@@ -587,5 +587,6 @@ def ui_cmd(
         runs_dir=runs_dir,
         data_dir=data_dir,
         static_dir=static_dir,
+        allowed_hosts=[host],
     )
     uvicorn.run(fastapi_app, host=host, port=port)
