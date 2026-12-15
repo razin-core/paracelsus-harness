@@ -68,6 +68,7 @@ _COMPATIBLE_ANCHOR_GROUPS: dict[str, frozenset[str]] = {
 SPECIFIC_ANCHOR_PAIRS: tuple[dict[str, str], ...] = (
     {"general": "creatinine", "specific": "urine_creatinine"},
     {"general": "sodium", "specific": "urine_sodium"},
+    {"general": "total_cholesterol", "specific": "hdl_cholesterol"},
 )
 
 

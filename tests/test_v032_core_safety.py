@@ -375,3 +375,42 @@ def test_eval_metrics_prompt_sha_and_partial_bounds_contain_truth_rate() -> None
     assert metrics.n_partial_bounds_checked == 2
     assert metrics.partial_bounds_contain_truth_rate == 0.5
     assert Path("paracelsus_harness/specs/boolean_anchors.json").is_file()
+
+
+def test_hdl_cholesterol_anchor_longest_match_over_total_cholesterol() -> None:
+    """Regression: 'HDL cholesterol 1.2 mmol/L' must pass Gate 1 and not collide with total TC."""
+    spec = get_calculator_spec("ldl_friedewald")
+    note = (
+        "52 yo male, fasting lipid panel: total cholesterol 5.8 mmol/L, "
+        "HDL cholesterol 1.2 mmol/L, triglycerides 4.8 mmol/L."
+    )
+    raw = {
+        "total_cholesterol": {
+            "status": "present",
+            "raw_quote": "total cholesterol 5.8 mmol/L",
+            "value": 5.8,
+            "unit": "mmol/L",
+        },
+        "hdl_cholesterol": {
+            "status": "present",
+            "raw_quote": "HDL cholesterol 1.2 mmol/L",
+            "value": 1.2,
+            "unit": "mmol/L",
+        },
+        "triglycerides": {
+            "status": "present",
+            "raw_quote": "triglycerides 4.8 mmol/L",
+            "value": 4.8,
+            "unit": "mmol/L",
+        },
+    }
+    g1 = run_grounding_guard(spec, note, raw)
+    assert g1.passed is True, f"Unexpected Gate 1 violations: {g1.violations}"
+    g2 = run_unit_guard(spec, raw, g1)
+    assert g2.passed is True
+    g3 = run_physiology_guard(spec, g2)
+    assert g3.passed is False
+    assert any(
+        v.field_name == "triglycerides" and v.code == "applicability_violation"
+        for v in g3.violations
+    )

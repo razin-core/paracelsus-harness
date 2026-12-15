@@ -419,8 +419,8 @@ DOMAIN_ANALYTE_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r"\btc\b(?=\s*(?:[:=\d/(-]|$))"),
     ),
     "hdl_cholesterol": (
-        re.compile(r"\bhigh-?density\s+lipoprotein\b"),
-        re.compile(r"\bhdl(?:-c)?\b"),
+        re.compile(r"\bhigh-?density\s+lipoprotein(?:\s+cholesterol)?\b"),
+        re.compile(r"\bhdl(?:-c)?(?:\s+cholesterol)?\b"),
     ),
     "triglycerides": (
         re.compile(r"\btriglycerides?\b"),
