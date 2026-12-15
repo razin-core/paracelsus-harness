@@ -1135,9 +1135,27 @@ dialog::backdrop {
 
 .params-table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: separate;
   border-spacing: 0;
   font-size: 12px;
+}
+
+.params-table thead th:nth-child(1) {
+  width: 26%;
+}
+.params-table thead th:nth-child(2) {
+  width: 21%;
+}
+.params-table thead th:nth-child(3) {
+  width: 22%;
+}
+.params-table thead th:nth-child(4) {
+  width: 18%;
+}
+.params-table thead th:nth-child(5) {
+  width: 74px;
+  text-align: right;
 }
 
 .params-table thead {
@@ -1160,18 +1178,22 @@ dialog::backdrop {
 
 .params-table tbody th,
 .params-table tbody td {
-  padding: 7px 10px;
+  padding: 7px 8px;
   border-bottom: 1px solid var(--border-subtle);
   vertical-align: top;
+  overflow-wrap: anywhere;
 }
 
 .params-table tbody th {
-  position: sticky;
-  inset-inline-start: 0;
   background: var(--bg-surface);
   text-align: left;
   font-weight: 500;
-  z-index: 1;
+  word-break: break-word;
+}
+
+.param-action-cell {
+  text-align: right;
+  white-space: nowrap;
 }
 
 .param-row {
@@ -1231,8 +1253,12 @@ dialog::backdrop {
 }
 
 .prov-badge {
-  font-size: 10.5px;
-  padding: 2px 6px;
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: 10px;
+  padding: 2px 5px;
   border-radius: 4px;
   white-space: nowrap;
 }
@@ -1257,7 +1283,7 @@ dialog::backdrop {
 
 .raw-quote-text {
   display: block;
-  max-width: 220px;
+  max-width: 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
