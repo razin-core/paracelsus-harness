@@ -277,6 +277,18 @@ def make_trl_grpo_reward_func(
             rewards.append(float(res.reward))
 
             if trace_path is not None:
+                json_parse_ok = False
+                top_level_keys: list[str] = []
+                if content:
+                    try:
+                        parsed_meta = json.loads(content)
+                    except (json.JSONDecodeError, ValueError):
+                        parsed_meta = None
+                    else:
+                        json_parse_ok = True
+                        if isinstance(parsed_meta, dict):
+                            top_level_keys = sorted(str(k) for k in parsed_meta.keys())[:12]
+
                 trace_rows.append(
                     {
                         "case_id": _get_col_value(kwargs, "case_id", idx, None),
@@ -290,6 +302,8 @@ def make_trl_grpo_reward_func(
                         "saw_thought_close": saw_thought_close,
                         "saw_turn_end": saw_turn_end,
                         "starts_with_brace": content.startswith("{"),
+                        "json_parse_ok": json_parse_ok,
+                        "top_level_keys": top_level_keys,
                         "has_thought": bool(thought),
                         "truncated_in_thought": saw_thought_open and not saw_thought_close,
                         "violations": list(res.violations),

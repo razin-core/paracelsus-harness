@@ -73,6 +73,7 @@ class TestInvalidJsonAndAnswerableBranches:
         )
         assert res.reward == pytest.approx(-1.0)
         assert res.outcome == "INVALID_JSON"
+        assert res.violations == ["__root__:missing_parameters_key"]
 
     @pytest.mark.parametrize(
         "bad_payload",

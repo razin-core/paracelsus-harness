@@ -257,6 +257,8 @@ class TestMakeTrlGrpoRewardFunc:
         assert rows[0]["starts_with_brace"] is True
         assert rows[0]["has_thought"] is True
         assert rows[0]["truncated_in_thought"] is False
+        assert rows[0]["json_parse_ok"] is True
+        assert rows[0]["top_level_keys"] == ["extraction_notes", "parameters"]
 
         assert rows[1]["completion_tokens"] == 2
         assert rows[1]["saw_thought_open"] is True
@@ -265,6 +267,28 @@ class TestMakeTrlGrpoRewardFunc:
         assert rows[1]["starts_with_brace"] is False
         assert rows[1]["has_thought"] is True
         assert rows[1]["truncated_in_thought"] is True
+        assert rows[1]["json_parse_ok"] is False
+        assert rows[1]["top_level_keys"] == []
+
+    def test_trace_logs_missing_parameters_key_with_json_parse_ok(self, tmp_path: Path) -> None:
+        trace_path = tmp_path / "missing_params.jsonl"
+        reward_fn = make_trl_grpo_reward_func(tokenizer=None, trace_jsonl_path=trace_path)
+        scores = reward_fn(
+            completions=[json.dumps({"sodium": 140, "chloride": 100})],
+            case_id=["c_flat"],
+            patient_note=[ANION_GAP_NOTE],
+            calculator_id=["anion_gap"],
+            is_unanswerable=[False],
+            ground_truth_answer=[16.0],
+            lower_limit=[15.2],
+            upper_limit=[16.8],
+        )
+        assert scores == pytest.approx([-1.0])
+        row = json.loads(trace_path.read_text(encoding="utf-8").strip())
+        assert row["outcome"] == "INVALID_JSON"
+        assert row["violations"] == ["__root__:missing_parameters_key"]
+        assert row["json_parse_ok"] is True
+        assert row["top_level_keys"] == ["chloride", "sodium"]
 
 
 class TestColabPipelineScriptCli:
@@ -415,6 +439,95 @@ class TestColabPipelineScriptCli:
         assert _is_clean_rft_candidate(clean_answered, is_unanswerable=False, min_reward=0.99)
         assert _is_clean_rft_candidate(clean_abstain, is_unanswerable=True, min_reward=0.99)
         assert not _is_clean_rft_candidate(clean_abstain, is_unanswerable=False, min_reward=0.99)
+
+    def test_closed_thought_prefill_and_sft_label_masking_parity(self) -> None:
+        if str(REPO_ROOT) not in sys.path:
+            sys.path.insert(0, str(REPO_ROOT))
+        from scripts.train_abstain_lora_colab import (
+            CLOSED_THOUGHT_PREFIX,
+            _build_rft_schema_guided_messages,
+            _mask_sft_prompt_labels,
+            _render_gemma4_chat,
+        )
+
+        class _FakeProc:
+            class _Tok:
+                bos_token = "<bos>"
+
+            tokenizer = _Tok()
+
+            def __init__(self, already_closed: bool = False) -> None:
+                self._already_closed = already_closed
+
+            def apply_chat_template(
+                self,
+                messages: list[dict[str, str]],
+                *,
+                tokenize: bool = False,
+                add_generation_prompt: bool = False,
+                enable_thinking: bool = False,
+            ) -> str:
+                del tokenize, enable_thinking
+                base = "<bos><|turn>user\nhi<turn|>\n<|turn>model\n"
+                if self._already_closed:
+                    base += CLOSED_THOUGHT_PREFIX
+                if add_generation_prompt:
+                    return base
+                return base + messages[-1]["content"] + "<turn|>"
+
+        # 1. GRPO generation prompt: appends CLOSED_THOUGHT_PREFIX when missing, never duplicates.
+        r_gen = _render_gemma4_chat(
+            _FakeProc(already_closed=False),
+            [{"role": "user", "content": "hi"}],
+            add_generation_prompt=True,
+            enable_thinking=False,
+        )
+        assert r_gen.endswith(f"<|turn>model\n{CLOSED_THOUGHT_PREFIX}")
+
+        r_gen_dedup = _render_gemma4_chat(
+            _FakeProc(already_closed=True),
+            [{"role": "user", "content": "hi"}],
+            add_generation_prompt=True,
+            enable_thinking=False,
+        )
+        assert r_gen_dedup.count(CLOSED_THOUGHT_PREFIX) == 1
+
+        # 2. SFT training text: inserts CLOSED_THOUGHT_PREFIX right before assistant JSON.
+        sft_msgs = [
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": '{"parameters":{}}'},
+        ]
+        r_sft = _render_gemma4_chat(
+            _FakeProc(already_closed=False),
+            sft_msgs,
+            add_generation_prompt=False,
+            enable_thinking=False,
+        )
+        assert f"<|turn>model\n{CLOSED_THOUGHT_PREFIX}" + '{"parameters":{}}<turn|>' in r_sft
+
+        # 3. SFT label masking: masks prompt + closed-thought prefix with -100, keeps JSON unmasked.
+        # Tokens: [10, 11 (prompt), 20, 21, 22 (<|turn>model\n + closed thought), 30, 31, 32 (JSON)]
+        ids = [[10, 11, 20, 21, 22, 30, 31, 32, 0]]
+        labels = [list(ids[0])]
+        _mask_sft_prompt_labels(
+            ids,
+            labels,
+            response_prefix_ids=[20, 21, 22],
+            fallback_prefix_ids=[20],
+            mask_ids={0},
+        )
+        assert labels[0] == [-100, -100, -100, -100, -100, 30, 31, 32, -100]
+
+        # 4. Schema-guided RFT prompt builder adds schema hint without mutating production prompts.
+        prod_msgs = build_extraction_messages(ANION_GAP_NOTE, "anion_gap")
+        rft_msgs = _build_rft_schema_guided_messages(ANION_GAP_NOTE, "anion_gap")
+        assert rft_msgs[0] == prod_msgs[0]
+        assert rft_msgs[1]["content"].startswith(prod_msgs[1]["content"])
+        assert '"parameters"' in rft_msgs[1]["content"]
+        assert '"sodium"' in rft_msgs[1]["content"]
+        assert '"chloride"' in rft_msgs[1]["content"]
+        assert '"bicarbonate"' in rft_msgs[1]["content"]
+        assert prod_msgs[1]["content"] != rft_msgs[1]["content"]
 
     def test_dry_run_mode_exits_zero_offline(self) -> None:
         dataset_path = REPO_ROOT / "data/abstain_lora/grpo_train.jsonl"

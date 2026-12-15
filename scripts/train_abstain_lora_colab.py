@@ -23,6 +23,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from paracelsus_harness.calculators.registry import get_calculator_spec  # noqa: E402
 from paracelsus_harness.training.gemma4_format import (  # noqa: E402
     build_extraction_messages,
     make_trl_grpo_reward_func,
@@ -34,6 +35,8 @@ from paracelsus_harness.training.grpo_reward import (  # noqa: E402
 )
 
 DEFAULT_MODEL_ID = "google/medgemma-2-E4B-it"
+CLOSED_THOUGHT_PREFIX = "<|channel>thought\n<channel|>\n"
+_MODEL_TURN_MARKERS: tuple[str, ...] = ("<|turn>model\n", "<start_of_turn>model\n")
 LLM_INT8_SKIP_MODULES: tuple[str, ...] = (
     "vision_tower",
     "audio_tower",
@@ -201,6 +204,42 @@ def _get_quantization_config(use_4bit: bool) -> Any:
     )
 
 
+def _inject_closed_thought_prefix(
+    rendered: str,
+    *,
+    add_generation_prompt: bool,
+    enable_thinking: bool,
+) -> str:
+    """Force Gemma 4 closed-thought prefill when enable_thinking=False (GRPO + SFT parity)."""
+    if enable_thinking:
+        return rendered
+
+    # Find the last model turn marker in the rendered chat string.
+    best_pos = -1
+    best_marker = ""
+    for marker in _MODEL_TURN_MARKERS:
+        pos = rendered.rfind(marker)
+        if pos > best_pos:
+            best_pos = pos
+            best_marker = marker
+    if best_pos < 0:
+        return rendered
+
+    after_idx = best_pos + len(best_marker)
+    tail = rendered[after_idx:]
+    if "<channel|>" in tail:
+        return rendered
+    if add_generation_prompt:
+        if tail == "":
+            return rendered + CLOSED_THOUGHT_PREFIX
+        return rendered
+    # For SFT (add_generation_prompt=False), insert closed empty thought block right before
+    # the assistant response so SFT matches GRPO generation prefix byte-for-byte.
+    if tail.startswith("<|channel>thought"):
+        return rendered
+    return rendered[:after_idx] + CLOSED_THOUGHT_PREFIX + tail
+
+
 def _render_gemma4_chat(
     processor: Any,
     messages: list[dict[str, Any]],
@@ -233,7 +272,90 @@ def _render_gemma4_chat(
             add_generation_prompt=add_generation_prompt,
             enable_thinking=enable_thinking,
         )
-    return rendered if rendered.startswith(bos_tok) else (bos_tok + rendered)
+    if not rendered.startswith(bos_tok):
+        rendered = bos_tok + rendered
+    return _inject_closed_thought_prefix(
+        rendered,
+        add_generation_prompt=add_generation_prompt,
+        enable_thinking=enable_thinking,
+    )
+
+
+def _mask_sft_prompt_labels(
+    input_ids_rows: list[list[int]],
+    labels: Any,
+    *,
+    response_prefix_ids: list[int],
+    fallback_prefix_ids: list[int] | None = None,
+    mask_ids: set[int] | None = None,
+) -> Any:
+    """Mask prompt tokens (including closed-thought prefix) with -100 up to assistant JSON."""
+    prefixes = [p for p in (response_prefix_ids, fallback_prefix_ids) if p]
+    for r_idx, row_ids in enumerate(input_ids_rows):
+        if mask_ids:
+            for c_idx, tid in enumerate(row_ids):
+                if tid in mask_ids:
+                    labels[r_idx][c_idx] = -100
+        for prefix in prefixes:
+            m_len = len(prefix)
+            found_pos = -1
+            for pos in range(len(row_ids) - m_len, -1, -1):
+                if row_ids[pos : pos + m_len] == prefix:
+                    found_pos = pos + m_len
+                    break
+            if found_pos >= 0:
+                for c_idx in range(found_pos):
+                    labels[r_idx][c_idx] = -100
+                break
+    return labels
+
+
+def _build_rft_schema_guided_messages(
+    patient_note: str,
+    calculator_id: str,
+    *,
+    question: str | None = None,
+) -> list[dict[str, str]]:
+    """Build RFT-only schema-guided messages (for generation without GBNF).
+
+    Saved SFT traces MUST still use pure build_extraction_messages() for 0% train/serve drift.
+    """
+    msgs = build_extraction_messages(patient_note, calculator_id, question=question)
+    spec = get_calculator_spec(calculator_id)
+    param_template: dict[str, Any] = {}
+    for policy in spec.fields:
+        if policy.field_kind == "numeric_measurement":
+            param_template[policy.name] = {
+                "status": "present|not_mentioned|conflicting",
+                "raw_quote": "<verbatim quote or null>",
+                "value": "<number or null>",
+                "unit": f"<{policy.canonical_unit or 'unit'} or null>",
+            }
+        elif policy.field_kind == "clinical_judgment":
+            val_hint = "|".join(policy.enum_values) if policy.enum_values else "true|false"
+            param_template[policy.name] = {
+                "status": "present|absent|not_mentioned|conflicting",
+                "raw_quotes": ["<verbatim quote>"],
+                "rationale": "<brief rationale>",
+                "value": f"<{val_hint}|null>",
+            }
+        else:
+            val_hint = "|".join(policy.enum_values) if policy.enum_values else "true|false"
+            param_template[policy.name] = {
+                "status": "present|absent|not_mentioned|conflicting",
+                "raw_quote": "<verbatim quote or null>",
+                "value": f"<{val_hint}|null>",
+            }
+    schema_hint = json.dumps(
+        {"extraction_notes": "<brief notes>", "parameters": param_template},
+        ensure_ascii=False,
+    )
+    guided_user = (
+        f"{msgs[-1]['content']}\n\n"
+        "Return ONLY a single JSON object matching this exact structure (no extra text):\n"
+        f"{schema_hint}"
+    )
+    return [msgs[0], {"role": "user", "content": guided_user}]
 
 
 def _discover_lm_target_modules(model: Any) -> list[str]:
@@ -520,7 +642,7 @@ def run_rft_collect(args: argparse.Namespace) -> dict[str, Any]:
             rendered = [
                 _render_gemma4_chat(
                     processor,
-                    build_extraction_messages(
+                    _build_rft_schema_guided_messages(
                         row["patient_note"],
                         row["calculator_id"],
                         question=row.get("question"),
@@ -715,6 +837,13 @@ def run_sft(args: argparse.Namespace) -> dict[str, Any]:
     train_ds = datasets.Dataset.from_list(filtered_rows)
 
     turn_ids = processor.tokenizer.encode("<|turn>model\n", add_special_tokens=False)
+    response_prefix_ids = (
+        processor.tokenizer.encode(
+            f"<|turn>model\n{CLOSED_THOUGHT_PREFIX}", add_special_tokens=False
+        )
+        if not args.enable_thinking
+        else turn_ids
+    )
     mask_ids = {
         tid
         for tid in (
@@ -745,14 +874,13 @@ def run_sft(args: argparse.Namespace) -> dict[str, Any]:
             add_special_tokens=False,
         )
         labels = batch["input_ids"].clone()
-        for mid in mask_ids:
-            labels[labels == mid] = -100
-        m_len = len(turn_ids)
-        for r_idx, row_ids in enumerate(batch["input_ids"].tolist()):
-            for pos in range(len(row_ids) - m_len + 1):
-                if row_ids[pos : pos + m_len] == turn_ids:
-                    labels[r_idx, : pos + m_len] = -100
-                    break
+        _mask_sft_prompt_labels(
+            batch["input_ids"].tolist(),
+            labels,
+            response_prefix_ids=response_prefix_ids,
+            fallback_prefix_ids=turn_ids,
+            mask_ids=mask_ids,
+        )
         batch["labels"] = labels
         return dict(batch)
 

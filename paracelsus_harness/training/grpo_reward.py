@@ -461,12 +461,21 @@ def score_grpo_completion(
     # raw MedGemma 2 thinking output do not spuriously fail into INVALID_JSON.
     _, cleaned_completion = split_gemma4_thought_and_content(raw_completion)
     valid_json, parsed = _parse_model_json(cleaned_completion)
-    if not valid_json or parsed is None or not isinstance(parsed.get("parameters"), dict):
+    if not valid_json or parsed is None:
         return RewardResult(
             reward=-1.0,
             outcome="INVALID_JSON",
             clean_ratio=0.0,
             violations=["__root__:invalid_json"],
+            warnings=[],
+            components={"base": -1.0, "final": -1.0},
+        )
+    if not isinstance(parsed.get("parameters"), dict):
+        return RewardResult(
+            reward=-1.0,
+            outcome="INVALID_JSON",
+            clean_ratio=0.0,
+            violations=["__root__:missing_parameters_key"],
             warnings=[],
             components={"base": -1.0, "final": -1.0},
         )
