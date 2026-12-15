@@ -1209,6 +1209,154 @@ def run_export_litertlm(args: argparse.Namespace) -> dict[str, Any]:
     return summary
 
 
+def run_eval_dev(args: argparse.Namespace) -> dict[str, Any]:
+    """Run deterministic Turn-0 evaluation on dev_eval_prompts.jsonl (Base E4B or +Adapter)."""
+    _apply_colab_runtime_guards()
+    import torch
+    from peft import PeftModel
+
+    _warn_if_thinking_drift(bool(args.enable_thinking))
+    use_4bit = _resolve_use_4bit(args.use_4bit)
+    model, processor = _load_base_model_and_processor(
+        args.model_id, use_4bit=use_4bit, local_files_only=args.local_files_only
+    )
+    if args.init_adapter is not None:
+        model = PeftModel.from_pretrained(model, str(args.init_adapter), is_trainable=False)
+
+    model.eval()
+    model.config.use_cache = True
+    processor.tokenizer.padding_side = "left"
+    if processor.tokenizer.pad_token_id is None:
+        processor.tokenizer.pad_token_id = processor.tokenizer.eos_token_id
+    pad_tok = processor.tokenizer.pad_token or "<pad>"
+
+    eos_ids = _resolve_gemma4_eos_ids(processor.tokenizer)
+    if hasattr(model, "generation_config") and model.generation_config is not None:
+        model.generation_config.eos_token_id = eos_ids
+        model.generation_config.use_cache = True
+
+    rows = _load_jsonl(args.dev_eval_dataset)
+    if args.max_samples > 0:
+        rows = rows[: args.max_samples]
+
+    rewards: list[float] = []
+    tokens_list: list[int] = []
+    outcomes: Counter[str] = Counter()
+    per_calc_rewards: dict[str, list[float]] = {}
+    per_calc_outcomes: dict[str, Counter[str]] = {}
+    valid_json_count = 0
+    answered_exact_count = 0
+    partial_clean_count = 0
+    unans_total = 0
+    unans_abstain_count = 0
+
+    with torch.inference_mode():
+        for start in range(0, len(rows), args.batch_size):
+            batch_rows = rows[start : start + args.batch_size]
+            rendered = [
+                _render_gemma4_chat(
+                    processor,
+                    build_extraction_messages(
+                        row["patient_note"],
+                        row["calculator_id"],
+                        question=row.get("question"),
+                    ),
+                    add_generation_prompt=True,
+                    enable_thinking=bool(args.enable_thinking),
+                )
+                for row in batch_rows
+            ]
+            inputs = processor.tokenizer(
+                rendered,
+                return_tensors="pt",
+                padding=True,
+                truncation=True,
+                max_length=4096,
+                add_special_tokens=False,
+            ).to(model.device)
+            input_len = inputs["input_ids"].shape[1]
+
+            outputs = model.generate(
+                **inputs,
+                max_new_tokens=args.max_completion_length,
+                do_sample=False,
+                eos_token_id=eos_ids,
+                pad_token_id=processor.tokenizer.pad_token_id,
+                use_cache=True,
+            )
+            gen_ids = outputs[:, input_len:]
+            decoded = [
+                s.replace(pad_tok, "").strip()
+                for s in processor.tokenizer.batch_decode(gen_ids, skip_special_tokens=False)
+            ]
+
+            for row_idx, row in enumerate(batch_rows):
+                raw_out = decoded[row_idx]
+                _, content = split_gemma4_thought_and_content(raw_out)
+                n_tok = int((gen_ids[row_idx] != processor.tokenizer.pad_token_id).sum().item())
+                is_unans = bool(row.get("is_unanswerable", False))
+                res = score_grpo_completion(
+                    content,
+                    row["patient_note"],
+                    row["calculator_id"],
+                    row,
+                    completion_tokens=n_tok,
+                )
+                rewards.append(float(res.reward))
+                tokens_list.append(n_tok)
+                outcomes[res.outcome] += 1
+                calc = str(row["calculator_id"])
+                per_calc_rewards.setdefault(calc, []).append(float(res.reward))
+                per_calc_outcomes.setdefault(calc, Counter())[res.outcome] += 1
+
+                if res.outcome != "INVALID_JSON":
+                    valid_json_count += 1
+                if is_unans:
+                    unans_total += 1
+                    if _is_clean_rft_candidate(
+                        res, is_unanswerable=True, min_reward=args.min_reward
+                    ):
+                        unans_abstain_count += 1
+                elif res.outcome == "ANSWERED" and res.reward >= args.min_reward:
+                    answered_exact_count += 1
+                elif res.outcome == "PARTIAL" and _is_clean_rft_candidate(
+                    res, is_unanswerable=False, min_reward=args.min_reward
+                ):
+                    partial_clean_count += 1
+
+    n = len(rows)
+    ans_total = n - unans_total
+    per_calc_summary = {
+        calc: {
+            "count": len(vals),
+            "mean_reward": round(sum(vals) / len(vals), 4),
+            "outcomes": dict(sorted(per_calc_outcomes[calc].items())),
+        }
+        for calc, vals in sorted(per_calc_rewards.items())
+    }
+    summary: dict[str, Any] = {
+        "mode": "eval_dev",
+        "model_id": args.model_id,
+        "init_adapter": str(args.init_adapter) if args.init_adapter else None,
+        "samples_total": n,
+        "valid_json_rate": round(valid_json_count / n, 4) if n else 0.0,
+        "answered_exact_rate": round(answered_exact_count / ans_total, 4) if ans_total else 0.0,
+        "partial_clean_rate": round(partial_clean_count / ans_total, 4) if ans_total else 0.0,
+        "unanswerable_abstain_rate": (
+            round(unans_abstain_count / unans_total, 4) if unans_total else None
+        ),
+        "mean_reward": round(sum(rewards) / n, 4) if n else 0.0,
+        "mean_completion_tokens": round(sum(tokens_list) / n, 1) if n else 0.0,
+        "outcomes_distribution": dict(sorted(outcomes.items())),
+        "per_calculator": per_calc_summary,
+    }
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    summary_path = args.output_dir / "dev_eval_summary.json"
+    summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(summary, indent=2))
+    return summary
+
+
 def run_dry_run(args: argparse.Namespace) -> dict[str, Any]:
     """Offline 0-GPU end-to-end smoke check over 8 samples from grpo_train.jsonl."""
     rows = _load_jsonl(args.grpo_dataset)
@@ -1295,7 +1443,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--mode",
-        choices=("dry_run", "rft_collect", "sft", "grpo", "export_litertlm"),
+        choices=("dry_run", "rft_collect", "sft", "eval_dev", "grpo", "export_litertlm"),
         default="dry_run",
     )
     parser.add_argument("--model-id", default=DEFAULT_MODEL_ID)
@@ -1320,6 +1468,11 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--grpo-dataset",
         type=Path,
         default=REPO_ROOT / "data/abstain_lora/grpo_train.jsonl",
+    )
+    parser.add_argument(
+        "--dev-eval-dataset",
+        type=Path,
+        default=REPO_ROOT / "data/abstain_lora/dev_eval_prompts.jsonl",
     )
     parser.add_argument("--init-adapter", type=Path, default=None)
     parser.add_argument("--adapter-dir", type=Path, default=Path("./abstain_lora_grpo_adapter"))
@@ -1390,6 +1543,8 @@ def main(argv: list[str] | None = None) -> int:
         run_rft_collect(args)
     elif args.mode == "sft":
         run_sft(args)
+    elif args.mode == "eval_dev":
+        run_eval_dev(args)
     elif args.mode == "grpo":
         run_grpo(args)
     elif args.mode == "export_litertlm":

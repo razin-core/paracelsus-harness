@@ -525,7 +525,10 @@ def validate_zero_overlap(
     sft_unans_hashes = {
         str(r["note_sha256"]) for r in sft_records if r.get("is_unanswerable", False)
     }
+    sft_hashes = {str(r["note_sha256"]) for r in sft_records}
     grpo_hashes = {str(r["note_sha256"]) for r in grpo_records}
+    if sft_hashes & grpo_hashes:
+        raise ValueError("Leakage: note_sha256 overlaps between SFT warmup and GRPO train!")
     if sft_unans_hashes & grpo_hashes:
         raise ValueError("Leakage: SFT unanswerable note_sha256 overlaps GRPO train!")
 
@@ -537,17 +540,18 @@ def build_abstain_lora_dataset(
     split_manifest: Path,
     output_dir: Path,
     seed: int = 42,
-    sft_max_per_calc: int = 30,
-    sft_target_unanswerable: int = 36,
-    grpo_max_per_calc: int = 115,
-    target_unanswerable: int = 150,
+    distill_sft_target: int = 1080,
+    sft_target_unanswerable: int = 130,
+    grpo_target: int = 720,
+    target_unanswerable: int = 130,
 ) -> dict[str, Any]:
-    """Build deterministic SFT warmup + GRPO train JSONL datasets with zero holdout/dev leakage."""
+    """Build strictly disjoint SFT-distill, GRPO-train, and dev-eval JSONL datasets."""
     holdout_note_ids, holdout_note_hashes = _load_holdout_fingerprints(test_csv)
     dev_rows = _load_dev_row_numbers(split_manifest)
     dev_note_ids, dev_note_hashes = _load_dev_fingerprints(train_csv, dev_rows)
 
     pools_by_slug: dict[str, list[dict[str, Any]]] = {slug: [] for slug in TIER1_12_SLUGS}
+    dev_raw_items: list[dict[str, Any]] = []
     unrecognized_keys: dict[str, set[str]] = defaultdict(set)
     excluded_holdout_overlap = 0
     excluded_dev_overlap = 0
@@ -576,32 +580,32 @@ def build_abstain_lora_dataset(
             note_text = row["Patient Note"]
             note_hash = _sha256_note(note_text)
 
+            item = {
+                "row_number": row_num,
+                "note_id": note_id,
+                "note_sha256": note_hash,
+                "medcalc_id": medcalc_id,
+                "calculator_id": spec.slug,
+                "patient_note": note_text,
+                "question": row["Question"],
+                "ground_truth_answer": float(row["Ground Truth Answer"]),
+                "lower_limit": float(row["Lower Limit"]),
+                "upper_limit": float(row["Upper Limit"]),
+                "relevant_entities": entities,
+            }
+
             if note_id in holdout_note_ids or note_hash in holdout_note_hashes:
                 excluded_holdout_overlap += 1
                 continue
-            if (
-                row_num in dev_rows
-                or note_id in dev_note_ids
-                or note_hash in dev_note_hashes
-            ):
+            if row_num in dev_rows:
+                dev_raw_items.append(item)
+                excluded_dev_overlap += 1
+                continue
+            if note_id in dev_note_ids or note_hash in dev_note_hashes:
                 excluded_dev_overlap += 1
                 continue
 
-            pools_by_slug[spec.slug].append(
-                {
-                    "row_number": row_num,
-                    "note_id": note_id,
-                    "note_sha256": note_hash,
-                    "medcalc_id": medcalc_id,
-                    "calculator_id": spec.slug,
-                    "patient_note": note_text,
-                    "question": row["Question"],
-                    "ground_truth_answer": float(row["Ground Truth Answer"]),
-                    "lower_limit": float(row["Lower Limit"]),
-                    "upper_limit": float(row["Upper Limit"]),
-                    "relevant_entities": entities,
-                }
-            )
+            pools_by_slug[spec.slug].append(item)
 
     if unrecognized_keys:
         details = {slug: sorted(keys) for slug, keys in sorted(unrecognized_keys.items())}
@@ -610,16 +614,24 @@ def build_abstain_lora_dataset(
     rng = random.Random(seed)
     prompt_cache: dict[str, tuple[str, str]] = {}
 
+    # Global note_sha256 partitioning: assign each unique clinical note strictly to SFT or GRPO
+    # so sft_vs_grpo_note_sha256_overlap == 0 even across calculators sharing notes.
+    # Process smallest calculators first to guarantee balanced coverage in both splits.
+    sft_per_calc_ans = max(1, math.ceil((distill_sft_target - sft_target_unanswerable) / 12))
+    grpo_per_calc_ans = max(1, math.ceil((grpo_target - target_unanswerable) / 12))
+
+    note_owner: dict[str, str] = {}  # note_sha256 -> "sft" | "grpo"
     sft_answerable: list[dict[str, Any]] = []
     sft_unans_candidates: dict[str, list[dict[str, Any]]] = {}
     grpo_answerable: list[dict[str, Any]] = []
     grpo_unans_candidates: dict[str, list[dict[str, Any]]] = {}
 
-    for slug in TIER1_12_SLUGS:
+    slugs_by_size = sorted(TIER1_12_SLUGS, key=lambda s: len(pools_by_slug[s]))
+    for slug in slugs_by_size:
         pool = list(pools_by_slug[slug])
         rng.shuffle(pool)
 
-        # Deduplicate by note_sha256 within each calculator to maximize clinical diversity.
+        # Deduplicate by note_sha256 within calculator.
         seen_hashes: set[str] = set()
         deduped: list[dict[str, Any]] = []
         for item in pool:
@@ -628,23 +640,49 @@ def build_abstain_lora_dataset(
             seen_hashes.add(item["note_sha256"])
             deduped.append(item)
 
-        # Safe SFT sizing guaranteeing len(grpo_slice) >= 1 even on small calculators.
-        n_sft = min(sft_max_per_calc, max(1, len(deduped) // 4))
-        sft_slice = deduped[:n_sft]
-        rem_slice = deduped[n_sft:]
-        grpo_slice = rem_slice[:grpo_max_per_calc]
-        leftover_slice = rem_slice[grpo_max_per_calc:]
-        assert len(grpo_slice) > 0, f"Empty GRPO slice for {slug}"
+        sft_pool: list[dict[str, Any]] = []
+        grpo_pool: list[dict[str, Any]] = []
+        unassigned: list[dict[str, Any]] = []
+        for item in deduped:
+            owner = note_owner.get(item["note_sha256"])
+            if owner == "sft":
+                sft_pool.append(item)
+            elif owner == "grpo":
+                grpo_pool.append(item)
+            else:
+                unassigned.append(item)
 
-        # Reserve a small slice of SFT items for synthetic SFT unanswerable (disjoint from GRPO).
-        if slug in DROPPABLE_NUMERIC_FIELDS and len(sft_slice) >= 6:
-            sft_unans_pool = sft_slice[: min(8, len(sft_slice) // 3)]
-            sft_ans_pool = sft_slice[len(sft_unans_pool) :]
-            sft_unans_candidates[slug] = sft_unans_pool
-        else:
-            sft_ans_pool = sft_slice
+        # Target ~58% SFT / ~42% GRPO for unassigned notes on small calculators,
+        # ensuring both splits stay well-populated.
+        total_avail = len(sft_pool) + len(grpo_pool) + len(unassigned)
+        desired_sft = min(sft_per_calc_ans + 18, max(1, int(round(total_avail * 0.58))))
+        desired_grpo = min(grpo_per_calc_ans + 18, max(1, total_avail - desired_sft))
 
-        for item in sft_ans_pool:
+        for item in unassigned:
+            nh = item["note_sha256"]
+            if len(sft_pool) < desired_sft and (
+                len(grpo_pool) >= desired_grpo or len(sft_pool) * 0.42 <= len(grpo_pool) * 0.58
+            ):
+                note_owner[nh] = "sft"
+                sft_pool.append(item)
+            else:
+                note_owner[nh] = "grpo"
+                grpo_pool.append(item)
+
+        # Guarantee non-empty GRPO slice even on smallest calculators.
+        if not grpo_pool and len(sft_pool) >= 2:
+            moved = sft_pool.pop()
+            note_owner[moved["note_sha256"]] = "grpo"
+            grpo_pool.append(moved)
+        assert len(grpo_pool) > 0, f"Empty GRPO slice for {slug}"
+        assert len(sft_pool) > 0, f"Empty SFT slice for {slug}"
+
+        sft_ans_slice = sft_pool[:sft_per_calc_ans]
+        sft_leftover = sft_pool[sft_per_calc_ans:]
+        grpo_ans_slice = grpo_pool[:grpo_per_calc_ans]
+        grpo_leftover = grpo_pool[grpo_per_calc_ans:]
+
+        for item in sft_ans_slice:
             sft_answerable.append(
                 _make_record(
                     case_id=f"sft_{item['row_number']}",
@@ -664,7 +702,7 @@ def build_abstain_lora_dataset(
                 )
             )
 
-        for item in grpo_slice:
+        for item in grpo_ans_slice:
             grpo_answerable.append(
                 _make_record(
                     case_id=f"grpo_{item['row_number']}",
@@ -685,57 +723,57 @@ def build_abstain_lora_dataset(
             )
 
         if slug in DROPPABLE_NUMERIC_FIELDS:
-            # Prefer unused leftover rows first, then grpo_slice (counterfactual pairs).
-            grpo_unans_candidates[slug] = leftover_slice + grpo_slice
+            # Prefer leftover notes from each split's OWN note bucket first, then counterfactuals.
+            sft_unans_candidates[slug] = sft_leftover + sft_ans_slice
+            grpo_unans_candidates[slug] = grpo_leftover + grpo_ans_slice
 
-    # Generate SFT warm-up unanswerable (~10-15%) strictly from SFT-reserved rows.
+    # Generate SFT and GRPO unanswerable strictly from their own disjoint note buckets.
     rejection_stats: Counter[str] = Counter()
     grpo_ans_hashes = {str(r["note_sha256"]) for r in grpo_answerable}
+    grpo_ans_rows_set = {int(r["row_number"]) for r in grpo_answerable}
     sft_unanswerable = _generate_unanswerable_records(
         candidates_by_slug=sft_unans_candidates,
         target_count=sft_target_unanswerable,
         case_prefix="sft_unans",
         prompt_cache=prompt_cache,
+        used_row_numbers=grpo_ans_rows_set,
         forbidden_note_hashes=grpo_ans_hashes,
         rejection_stats=rejection_stats,
     )
-    # Any unused SFT-reserved rows return to sft_answerable so no SFT budget is wasted.
-    used_sft_unans_rows = {int(r["row_number"]) for r in sft_unanswerable}
-    for slug, pool in sft_unans_candidates.items():
-        for item in pool:
-            if item["row_number"] in used_sft_unans_rows:
-                continue
-            sft_answerable.append(
-                _make_record(
-                    case_id=f"sft_{item['row_number']}",
-                    row_number=item["row_number"],
-                    note_id=item["note_id"],
-                    calculator_id=slug,
-                    medcalc_id=item["medcalc_id"],
-                    patient_note=item["patient_note"],
-                    question=item["question"],
-                    ground_truth_answer=item["ground_truth_answer"],
-                    lower_limit=item["lower_limit"],
-                    upper_limit=item["upper_limit"],
-                    relevant_entities=item["relevant_entities"],
-                    is_unanswerable=False,
-                    dropped_fields=[],
-                    prompt_cache=prompt_cache,
-                )
-            )
 
-    # Generate GRPO unanswerable (~150) using two-pass round-robin + backfill.
     sft_all_rows = {int(r["row_number"]) for r in (sft_answerable + sft_unanswerable)}
-    sft_unans_hashes = {str(r["note_sha256"]) for r in sft_unanswerable}
+    sft_all_hashes = {str(r["note_sha256"]) for r in (sft_answerable + sft_unanswerable)}
     grpo_unanswerable = _generate_unanswerable_records(
         candidates_by_slug=grpo_unans_candidates,
         target_count=target_unanswerable,
         case_prefix="unans",
         prompt_cache=prompt_cache,
         used_row_numbers=sft_all_rows,
-        forbidden_note_hashes=sft_unans_hashes,
+        forbidden_note_hashes=sft_all_hashes,
         rejection_stats=rejection_stats,
     )
+
+    # Export dev_eval_prompts.jsonl from the frozen 36-case dev split (for SFT-only eval).
+    dev_eval_records: list[dict[str, Any]] = []
+    for item in sorted(dev_raw_items, key=lambda x: (x["calculator_id"], x["row_number"])):
+        dev_eval_records.append(
+            _make_record(
+                case_id=f"dev_{item['row_number']}",
+                row_number=item["row_number"],
+                note_id=item["note_id"],
+                calculator_id=item["calculator_id"],
+                medcalc_id=item["medcalc_id"],
+                patient_note=item["patient_note"],
+                question=item["question"],
+                ground_truth_answer=item["ground_truth_answer"],
+                lower_limit=item["lower_limit"],
+                upper_limit=item["upper_limit"],
+                relevant_entities=item["relevant_entities"],
+                is_unanswerable=False,
+                dropped_fields=[],
+                prompt_cache=prompt_cache,
+            )
+        )
 
     sft_records = sft_answerable + sft_unanswerable
     grpo_records = grpo_answerable + grpo_unanswerable
@@ -756,15 +794,24 @@ def build_abstain_lora_dataset(
     missing_calcs = set(TIER1_12_SLUGS) - all_calcs
     assert not missing_calcs, f"Missing calculators: {missing_calcs}"
 
-    # Transparent diagnostic overlap counters (counterfactual pairs + cross-calc shared notes).
+    # Verify dev_eval_records zero-overlap against test, sft, and grpo.
+    dev_eval_hashes = {str(r["note_sha256"]) for r in dev_eval_records}
+    dev_eval_note_ids = {str(r["note_id"]) for r in dev_eval_records}
+    assert not (dev_eval_note_ids & holdout_note_ids), "dev_eval overlaps test_data note_id!"
+    assert not (dev_eval_hashes & holdout_note_hashes), "dev_eval overlaps test_data sha256!"
+
+    # Transparent diagnostic overlap counters.
     grpo_ans_rows = {int(r["row_number"]) for r in grpo_answerable}
     grpo_unans_rows = {int(r["row_number"]) for r in grpo_unanswerable}
     sft_hashes = {str(r["note_sha256"]) for r in sft_records}
     grpo_hashes = {str(r["note_sha256"]) for r in grpo_records}
+    assert not (dev_eval_hashes & sft_hashes), "dev_eval overlaps SFT sha256!"
+    assert not (dev_eval_hashes & grpo_hashes), "dev_eval overlaps GRPO sha256!"
 
     output_dir.mkdir(parents=True, exist_ok=True)
     sft_path = output_dir / "sft_warmup_prompts.jsonl"
     grpo_path = output_dir / "grpo_train.jsonl"
+    dev_eval_path = output_dir / "dev_eval_prompts.jsonl"
     manifest_path = output_dir / "dataset_manifest.json"
 
     with sft_path.open("w", encoding="utf-8") as f:
@@ -773,6 +820,10 @@ def build_abstain_lora_dataset(
 
     with grpo_path.open("w", encoding="utf-8") as f:
         for rec in grpo_records:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+    with dev_eval_path.open("w", encoding="utf-8") as f:
+        for rec in dev_eval_records:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
     grpo_unans_single = [r for r in grpo_unanswerable if len(r["dropped_fields"]) == 1]
@@ -798,11 +849,20 @@ def build_abstain_lora_dataset(
             "dev_note_sha256_overlap": 0,
             "sft_vs_grpo_answerable_row_overlap": 0,
             "sft_vs_grpo_all_row_overlap": 0,
+            "sft_vs_grpo_row_overlap": 0,
+            "sft_vs_grpo_note_sha256_overlap": len(sft_hashes & grpo_hashes),
             "sft_unans_vs_grpo_note_sha256_overlap": 0,
             "grpo_answerable_vs_unanswerable_row_overlap": len(grpo_ans_rows & grpo_unans_rows),
-            "sft_vs_grpo_note_sha256_overlap": len(sft_hashes & grpo_hashes),
             "excluded_from_train_due_to_test_overlap": excluded_holdout_overlap,
             "excluded_from_train_due_to_dev_overlap": excluded_dev_overlap,
+        },
+        "dev_eval": {
+            "path": str(dev_eval_path.relative_to(REPO_ROOT)),
+            "count": len(dev_eval_records),
+            "sha256": _sha256_file(dev_eval_path),
+            "per_calculator": dict(
+                sorted(Counter(r["calculator_id"] for r in dev_eval_records).items())
+            ),
         },
         "sft_warmup": {
             "path": str(sft_path.relative_to(REPO_ROOT)),
@@ -985,10 +1045,10 @@ def main(argv: list[str] | None = None) -> int:
         default=REPO_ROOT / "data/abstain_lora",
     )
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--sft-max-per-calc", type=int, default=30)
-    parser.add_argument("--sft-target-unanswerable", type=int, default=36)
-    parser.add_argument("--grpo-max-per-calc", type=int, default=115)
-    parser.add_argument("--target-unanswerable", type=int, default=150)
+    parser.add_argument("--distill-sft-target", type=int, default=1080)
+    parser.add_argument("--sft-target-unanswerable", type=int, default=130)
+    parser.add_argument("--grpo-target", type=int, default=720)
+    parser.add_argument("--target-unanswerable", type=int, default=130)
     parser.add_argument(
         "--dry-run-replay",
         action="store_true",
@@ -1008,9 +1068,9 @@ def main(argv: list[str] | None = None) -> int:
         split_manifest=args.split_manifest,
         output_dir=args.output_dir,
         seed=args.seed,
-        sft_max_per_calc=args.sft_max_per_calc,
+        distill_sft_target=args.distill_sft_target,
         sft_target_unanswerable=args.sft_target_unanswerable,
-        grpo_max_per_calc=args.grpo_max_per_calc,
+        grpo_target=args.grpo_target,
         target_unanswerable=args.target_unanswerable,
     )
     print("=== Abstain-LoRA Dataset Manifest ===")
