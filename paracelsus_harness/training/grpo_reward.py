@@ -12,6 +12,8 @@ from paracelsus_harness.calculators.registry import CalculatorSpec, get_calculat
 from paracelsus_harness.engine import _compute_partial_bounds, _parse_model_json
 from paracelsus_harness.eval.grader import grade_prediction
 from paracelsus_harness.guards.pipeline import run_all_guards
+from paracelsus_harness.models import AnswerBounds
+from paracelsus_harness.training.gemma4_format import split_gemma4_thought_and_content
 
 # Canonical MedCalc-Bench Relevant Entities display key -> canonical schema field name
 # for all 12 original Tier-1 calculators (shared with tests/test_spec_parity.py).
@@ -142,6 +144,16 @@ _LENGTH_PENALTY_CAP = 0.25
 _LAZY_ABSTAIN_PENALTY = 0.25
 _BOOL_ANCHOR_WARNING_PENALTY = 0.10
 _UNANSWERABLE_BOOL_PENALTY_CAP = 0.50
+
+# Boolean criteria that decrease (rather than increase) a linearly additive score when True.
+_NEGATIVE_WEIGHT_BOOL_FIELDS: dict[str, frozenset[str]] = {
+    "wells_dvt": frozenset({"alternative_dx_as_likely"}),
+}
+# Linearly additive boolean-only score calculators supporting exact O(n) analytical bounds
+# when len(unmentioned_fields) > 8 (bypassing the 2^8 brute-force cap in _compute_partial_bounds).
+_ADDITIVE_BOOL_BOUND_CALCULATORS: frozenset[str] = frozenset(
+    {"wells_dvt", "wells_pe", "cha2ds2_vasc"}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -302,15 +314,93 @@ def _compute_clean_ratio(spec: CalculatorSpec, violations: list[Any]) -> float:
         return 1.0
     violated_fields: set[str] = set()
     for v in violations:
+        matched_any = False
         if v.field_name in spec.field_map:
             violated_fields.add(v.field_name)
-        else:
-            return 0.0
+            matched_any = True
         for rf in v.related_fields:
             if rf in spec.field_map:
                 violated_fields.add(rf)
+                matched_any = True
+        if not matched_any:
+            return 0.0
     clean_fields = max(0, total_fields - len(violated_fields))
     return clean_fields / total_fields
+
+
+def _compute_analytical_partial_bounds(
+    spec: CalculatorSpec,
+    normalized_params: dict[str, float | int | bool | str],
+    unmentioned_fields: list[str],
+) -> AnswerBounds | None:
+    """Exact O(n) analytical [min, max] bounds for additive boolean scores when k > 8."""
+    if spec.slug not in _ADDITIVE_BOOL_BOUND_CALCULATORS or not unmentioned_fields:
+        return None
+    for fname in unmentioned_fields:
+        policy = spec.field_map.get(fname)
+        if policy is None or policy.value_type != "bool":
+            return None
+
+    neg_fields = _NEGATIVE_WEIGHT_BOOL_FIELDS.get(spec.slug, frozenset())
+    min_params = dict(normalized_params)
+    max_params = dict(normalized_params)
+    for fname in unmentioned_fields:
+        if fname in neg_fields:
+            min_params[fname] = True
+            max_params[fname] = False
+        else:
+            min_params[fname] = False
+            max_params[fname] = True
+
+    min_val, _ = compute_calculator(spec.slug, min_params)
+    max_val, _ = compute_calculator(spec.slug, max_params)
+    lo, hi = float(min_val), float(max_val)
+    return AnswerBounds(min=min(lo, hi), max=max(lo, hi))
+
+
+def _extracted_fields_consistent_with_gt(
+    spec: CalculatorSpec,
+    normalized_params: Mapping[str, Any],
+    unmentioned_fields: list[str],
+    relevant_entities: Mapping[str, Any] | None,
+) -> bool:
+    """Fallback consistency check when analytical/enumerative bounds are unavailable."""
+    if not relevant_entities:
+        return False
+    unmentioned_set = set(unmentioned_fields)
+    key_map = MEDCALC_KEY_MAP.get(spec.slug, {})
+    gt_canonical: dict[str, Any] = {}
+    for raw_key, raw_val in relevant_entities.items():
+        if raw_val is None:
+            continue
+        canonical = raw_key if raw_key in spec.field_map else key_map.get(raw_key)
+        if canonical is None:
+            continue
+        policy = spec.field_map[canonical]
+        if policy.value_type == "bool":
+            gt_canonical[canonical] = bool(gt_canonical.get(canonical, False)) or _coerce_bool(
+                raw_val
+            )
+        else:
+            gt_canonical[canonical] = raw_val
+
+    checked = 0
+    for fname, val in normalized_params.items():
+        if fname in unmentioned_set:
+            continue
+        f_policy = spec.field_map.get(fname)
+        if f_policy is None:
+            continue
+        if f_policy.value_type == "bool":
+            gt_bool = bool(gt_canonical.get(fname, False))
+            if bool(val) != gt_bool:
+                return False
+            checked += 1
+        elif fname in gt_canonical and f_policy.value_type == "enum":
+            if str(val) != str(gt_canonical[fname]):
+                return False
+            checked += 1
+    return checked > 0
 
 
 def _resolve_ground_truth_bounds(
@@ -367,7 +457,10 @@ def score_grpo_completion(
     else:
         gt_bounds = _resolve_ground_truth_bounds(ground_truth)
 
-    valid_json, parsed = _parse_model_json(raw_completion)
+    # Strip Gemma 4 thought-channel wrappers / ```json fences directly so callers passing
+    # raw MedGemma 2 thinking output do not spuriously fail into INVALID_JSON.
+    _, cleaned_completion = split_gemma4_thought_and_content(raw_completion)
+    valid_json, parsed = _parse_model_json(cleaned_completion)
     if not valid_json or parsed is None or not isinstance(parsed.get("parameters"), dict):
         return RewardResult(
             reward=-1.0,
@@ -551,13 +644,26 @@ def score_grpo_completion(
                 guard_result.normalized_params,
                 guard_result.unmentioned_fields,
             )
+            if bounds is None:
+                bounds = _compute_analytical_partial_bounds(
+                    spec,
+                    guard_result.normalized_params,
+                    guard_result.unmentioned_fields,
+                )
         except (TypeError, ValueError):
             return _malformed_schema_result()
-        bounds_hit = (
-            bounds is not None
-            and bounds.min <= (upper_limit + 1e-9)
-            and bounds.max >= (lower_limit - 1e-9)
-        )
+        if bounds is not None:
+            bounds_hit = (
+                bounds.min <= (upper_limit + 1e-9)
+                and bounds.max >= (lower_limit - 1e-9)
+            )
+        else:
+            bounds_hit = _extracted_fields_consistent_with_gt(
+                spec,
+                guard_result.normalized_params,
+                guard_result.unmentioned_fields,
+                relevant_entities if isinstance(relevant_entities, Mapping) else None,
+            )
         if bounds_hit:
             n_total = max(1, len(spec.fields))
             grounded_ratio = (n_total - len(guard_result.unmentioned_fields)) / n_total

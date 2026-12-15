@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -20,9 +21,11 @@ from paracelsus_harness.guards.anchors import (  # noqa: E402
     has_analyte_numeric_mention,
 )
 from paracelsus_harness.guards.grounding import normalize_with_mapping  # noqa: E402
+from paracelsus_harness.models import GuardViolation  # noqa: E402
 from paracelsus_harness.training.grpo_reward import (  # noqa: E402
     MEDCALC_KEY_MAP,
     _coerce_bool,
+    _compute_clean_ratio,
     extract_positive_or_required_entity_fields,
     score_grpo_completion,
 )
@@ -152,6 +155,39 @@ class TestInvalidJsonAndAnswerableBranches:
         assert res.clean_ratio == 1.0
         assert res.violations == []
         assert res.warnings == []
+
+    def test_direct_score_grpo_completion_strips_gemma4_thought_channel(self) -> None:
+        inner_json = _json_str(
+            {
+                "sodium": {
+                    "status": "present",
+                    "raw_quote": "sodium 140 mEq/L",
+                    "value": 140.0,
+                    "unit": "mEq/L",
+                },
+                "chloride": {
+                    "status": "present",
+                    "raw_quote": "chloride 100 mEq/L",
+                    "value": 100.0,
+                    "unit": "mEq/L",
+                },
+                "bicarbonate": {
+                    "status": "present",
+                    "raw_quote": "bicarbonate 24 mEq/L",
+                    "value": 24.0,
+                    "unit": "mEq/L",
+                },
+            }
+        )
+        raw_thinking = f"<|channel>thought\nVerify BMP values.\n<channel|>{inner_json}<turn|>"
+        res = score_grpo_completion(
+            raw_thinking,
+            ANION_GAP_NOTE,
+            "anion_gap",
+            {"ground_truth_answer": 16.0, "lower_limit": 15.2, "upper_limit": 16.8},
+        )
+        assert res.outcome == "ANSWERED"
+        assert res.reward == pytest.approx(1.0)
 
     def test_answered_false_positive_returns_neg1(self) -> None:
         completion = _json_str(
@@ -339,6 +375,25 @@ class TestSmoothRejectGradientAndAntiHallucination:
         expected = -0.5 + 0.4 * (6.0 / 7.0) - 0.15
         assert res.reward == pytest.approx(expected)
 
+    def test_compute_clean_ratio_uses_related_fields_when_field_name_not_in_schema(self) -> None:
+        curb_spec = SPECS_BY_SLUG["curb_65"]
+        cross_v = GuardViolation(
+            gate="physiology_guard",
+            field_name="__cross_field__",
+            code="cross_field_inconsistency",
+            message="SBP <= DBP",
+            related_fields=["sbp", "dbp"],
+        )
+        assert _compute_clean_ratio(curb_spec, [cross_v]) == pytest.approx(4.0 / 6.0)
+
+        root_v = GuardViolation(
+            gate="grounding_guard",
+            field_name="__root__",
+            code="invalid_json",
+            message="bad",
+        )
+        assert _compute_clean_ratio(curb_spec, [root_v]) == pytest.approx(0.0)
+
 
 class TestPartialAndPenalties:
     def _base_cha2ds2_params(self) -> dict[str, object]:
@@ -498,6 +553,63 @@ class TestPartialAndPenalties:
             note,
             "meld_na_2016",
             {"ground_truth_answer": 10.0, "lower_limit": 9.5, "upper_limit": 10.5},
+        )
+        assert res_miss.outcome == "PARTIAL"
+        assert res_miss.reward == pytest.approx(-0.4)
+
+    def test_wells_dvt_analytical_bounds_when_k_gt_8(self) -> None:
+        # 11-field wells_dvt with 2 grounded fields (active_cancer=True -> +1,
+        # alternative_dx_as_likely=False -> 0) and 9 unmentioned (+1 each, k=9 > 8) ->
+        # analytical O(n) bounds: min = 1, max = 1 + 9 = 10.
+        note = (
+            "62-year-old male with active cancer. No alternative diagnosis is as likely as DVT."
+        )
+        unmentioned = {"status": "not_mentioned", "raw_quote": None, "value": None}
+        params: dict[str, object] = {
+            "active_cancer": {
+                "status": "present",
+                "raw_quote": "active cancer",
+                "value": True,
+            },
+            "paralysis_paresis_plaster": unmentioned,
+            "localized_tenderness": unmentioned,
+            "entire_leg_swollen": unmentioned,
+            "calf_swelling_gt_3cm": unmentioned,
+            "pitting_edema_symptomatic_leg": unmentioned,
+            "collateral_superficial_veins": unmentioned,
+            "prior_dvt": unmentioned,
+            "bedridden_gt_3d": unmentioned,
+            "major_surgery_12w": unmentioned,
+            "alternative_dx_as_likely": {
+                "status": "absent",
+                "raw_quotes": ["No alternative diagnosis is as likely as DVT"],
+                "rationale": "Explicitly states no alternative diagnosis.",
+                "value": False,
+            },
+        }
+        res_hit = score_grpo_completion(
+            _json_str(params),
+            note,
+            "wells_dvt",
+            {
+                "ground_truth_answer": 2.0,
+                "lower_limit": 2.0,
+                "upper_limit": 2.0,
+                "relevant_entities": {
+                    "Active cancer": True,
+                    "Alternative diagnosis to Deep Vein Thrombosis as likely or more likely": False,
+                },
+            },
+        )
+        assert res_hit.outcome == "PARTIAL"
+        assert res_hit.reward == pytest.approx(0.50 + 0.20 * (2.0 / 11.0))
+
+        # Ground truth 0.0 is outside analytical [1, 10] -> -0.4 miss.
+        res_miss = score_grpo_completion(
+            _json_str(params),
+            note,
+            "wells_dvt",
+            {"ground_truth_answer": 0.0, "lower_limit": 0.0, "upper_limit": 0.0},
         )
         assert res_miss.outcome == "PARTIAL"
         assert res_miss.reward == pytest.approx(-0.4)
@@ -845,6 +957,25 @@ class TestDatasetBuilderIntegrity:
         norm_stripped, _ = normalize_with_mapping(stripped_text)
         assert not has_analyte_numeric_mention(norm_stripped, "sodium")
         assert all(pat.search(norm_stripped) is None for pat in ANALYTE_ANCHOR_PATTERNS["sodium"])
+
+    def test_collateral_true_boolean_stripping_rejected(self) -> None:
+        note = (
+            "A 74-year-old male was brought to the ED with cough and fever. "
+            "Vital signs showed blood pressure 105/68 mmHg and respiratory rate 28 breaths/min. "
+            "Patient is confused with BUN 42 mg/dL. "
+            "Chest radiograph confirmed right lower lobe consolidation and antibiotics started."
+        )
+        curb_spec = SPECS_BY_SLUG["curb_65"]
+        stats: Counter[str] = Counter()
+        stripped = _strip_analyte_sentences(
+            note,
+            curb_spec,
+            "bun",
+            relevant_entities={"Confusion": True},
+            rejection_stats=stats,
+        )
+        assert stripped is None
+        assert stats["collateral_true_bool_rejected"] == 1
 
     def test_registry_and_key_map_targets_valid(self) -> None:
         assert len(TIER1_12_SLUGS) == 12

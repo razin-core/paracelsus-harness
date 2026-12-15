@@ -22,6 +22,7 @@ import re
 import statistics
 import sys
 from collections import Counter, defaultdict
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -55,6 +56,7 @@ from paracelsus_harness.schemas import build_extraction_schema, serialize_schema
 from paracelsus_harness.training.grpo_reward import (  # noqa: E402
     MEDCALC_IGNORED_KEYS,
     MEDCALC_KEY_MAP,
+    extract_positive_or_required_entity_fields,
     score_grpo_completion,
 )
 
@@ -184,12 +186,43 @@ def _field_present_in_norm_note(
     )
 
 
+def _true_booleans_survived(
+    norm_orig: str,
+    norm_cand: str,
+    spec: CalculatorSpec,
+    relevant_entities: Mapping[str, Any] | None,
+) -> bool:
+    """Reject synthetic unanswerable drops that collaterally strip a True boolean anchor."""
+    if not relevant_entities:
+        return True
+    positive_fields = extract_positive_or_required_entity_fields(spec.slug, relevant_entities)
+    for fname in positive_fields:
+        policy = spec.field_map.get(fname)
+        if policy is None or policy.value_type != "bool" or not policy.anchor_terms:
+            continue
+        in_orig = any(
+            re.search(rf"\b{re.escape(term.casefold())}", norm_orig) is not None
+            for term in policy.anchor_terms
+        )
+        if not in_orig:
+            continue
+        in_cand = any(
+            re.search(rf"\b{re.escape(term.casefold())}", norm_cand) is not None
+            for term in policy.anchor_terms
+        )
+        if not in_cand:
+            return False
+    return True
+
+
 def _strip_analyte_sentences(
     patient_note: str,
     spec: CalculatorSpec,
     field_name: str,
     *,
     allow_multi_field: bool = False,
+    relevant_entities: Mapping[str, Any] | None = None,
+    rejection_stats: Counter[str] | None = None,
 ) -> tuple[str, list[str]] | None:
     """Remove sentences mentioning field_name and audit survival of all other required fields.
 
@@ -233,12 +266,20 @@ def _strip_analyte_sentences(
         return None
 
     # Strict post-check: target analyte must be completely absent from candidate.
+    norm_orig, _ = normalize_with_mapping(patient_note)
     norm_cand, _ = normalize_with_mapping(candidate)
     if has_analyte_numeric_mention(norm_cand, analyte_id):
         return None
     if any(pat.search(norm_cand) is not None for pat in patterns):
         return None
     if self_unit_re is not None and self_unit_re.search(norm_cand) is not None:
+        return None
+
+    # Collateral True-boolean protection: never strip an anchored True comorbidity/symptom
+    # (prevents spurious lazy_abstain_penalty during GRPO on wells_pe / curb_65 / meld_na_2016).
+    if not _true_booleans_survived(norm_orig, norm_cand, spec, relevant_entities):
+        if rejection_stats is not None:
+            rejection_stats["collateral_true_bool_rejected"] += 1
         return None
 
     # Collateral-loss audit over ALL required fields of the calculator spec.
@@ -330,6 +371,8 @@ def _generate_unanswerable_records(
     case_prefix: str,
     prompt_cache: dict[str, tuple[str, str]],
     used_row_numbers: set[int] | None = None,
+    forbidden_note_hashes: set[str] | None = None,
+    rejection_stats: Counter[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Round-robin two-pass generator with cyclic field rotation and backfill."""
     if target_count <= 0:
@@ -363,10 +406,17 @@ def _generate_unanswerable_records(
                     spec,
                     fname,
                     allow_multi_field=allow_multi_field,
+                    relevant_entities=item["relevant_entities"],
+                    rejection_stats=rejection_stats,
                 )
                 if stripped is None:
                     continue
                 stripped_note, dropped_fields = stripped
+                if (
+                    forbidden_note_hashes is not None
+                    and _sha256_note(stripped_note) in forbidden_note_hashes
+                ):
+                    continue
                 used_rows.add(row_num)
                 cursor_by_slug[slug] = idx + 1
                 tag = "_".join(dropped_fields)
@@ -471,6 +521,13 @@ def validate_zero_overlap(
     grpo_rows = {int(r["row_number"]) for r in grpo_records}
     if sft_rows & grpo_rows:
         raise ValueError("Leakage: row_number overlaps between SFT warmup and GRPO train!")
+
+    sft_unans_hashes = {
+        str(r["note_sha256"]) for r in sft_records if r.get("is_unanswerable", False)
+    }
+    grpo_hashes = {str(r["note_sha256"]) for r in grpo_records}
+    if sft_unans_hashes & grpo_hashes:
+        raise ValueError("Leakage: SFT unanswerable note_sha256 overlaps GRPO train!")
 
 
 def build_abstain_lora_dataset(
@@ -632,11 +689,15 @@ def build_abstain_lora_dataset(
             grpo_unans_candidates[slug] = leftover_slice + grpo_slice
 
     # Generate SFT warm-up unanswerable (~10-15%) strictly from SFT-reserved rows.
+    rejection_stats: Counter[str] = Counter()
+    grpo_ans_hashes = {str(r["note_sha256"]) for r in grpo_answerable}
     sft_unanswerable = _generate_unanswerable_records(
         candidates_by_slug=sft_unans_candidates,
         target_count=sft_target_unanswerable,
         case_prefix="sft_unans",
         prompt_cache=prompt_cache,
+        forbidden_note_hashes=grpo_ans_hashes,
+        rejection_stats=rejection_stats,
     )
     # Any unused SFT-reserved rows return to sft_answerable so no SFT budget is wasted.
     used_sft_unans_rows = {int(r["row_number"]) for r in sft_unanswerable}
@@ -665,12 +726,15 @@ def build_abstain_lora_dataset(
 
     # Generate GRPO unanswerable (~150) using two-pass round-robin + backfill.
     sft_all_rows = {int(r["row_number"]) for r in (sft_answerable + sft_unanswerable)}
+    sft_unans_hashes = {str(r["note_sha256"]) for r in sft_unanswerable}
     grpo_unanswerable = _generate_unanswerable_records(
         candidates_by_slug=grpo_unans_candidates,
         target_count=target_unanswerable,
         case_prefix="unans",
         prompt_cache=prompt_cache,
         used_row_numbers=sft_all_rows,
+        forbidden_note_hashes=sft_unans_hashes,
+        rejection_stats=rejection_stats,
     )
 
     sft_records = sft_answerable + sft_unanswerable
@@ -725,6 +789,7 @@ def build_abstain_lora_dataset(
         "included_calculators": list(TIER1_12_SLUGS),
         "excluded_ood_calculators": sorted(V021_EXCLUDED_SLUGS),
         "unrecognized_relevant_entity_keys": 0,
+        "collateral_true_bool_rejected": int(rejection_stats["collateral_true_bool_rejected"]),
         "zero_overlap_verified": {
             "test_note_id_overlap": 0,
             "test_note_sha256_overlap": 0,
@@ -733,6 +798,7 @@ def build_abstain_lora_dataset(
             "dev_note_sha256_overlap": 0,
             "sft_vs_grpo_answerable_row_overlap": 0,
             "sft_vs_grpo_all_row_overlap": 0,
+            "sft_unans_vs_grpo_note_sha256_overlap": 0,
             "grpo_answerable_vs_unanswerable_row_overlap": len(grpo_ans_rows & grpo_unans_rows),
             "sft_vs_grpo_note_sha256_overlap": len(sft_hashes & grpo_hashes),
             "excluded_from_train_due_to_test_overlap": excluded_holdout_overlap,
@@ -838,7 +904,14 @@ def run_dry_run_replay(replay_jsonl: Path, test_csv: Path) -> dict[str, Any]:
                 continue
             t0 = turns[0]
             raw_text = str(t0.get("raw_response_text", ""))
-            tokens = t0.get("metrics", {}).get("completion_tokens")
+            metrics = t0.get("metrics", {})
+            comp_tokens = metrics.get("completion_tokens")
+            reason_tokens = metrics.get("reasoning_tokens")
+            total_tokens: int | None = None
+            if comp_tokens is not None:
+                total_tokens = int(comp_tokens) + (
+                    int(reason_tokens) if reason_tokens is not None else 0
+                )
 
             res = score_grpo_completion(
                 raw_text,
@@ -851,7 +924,7 @@ def run_dry_run_replay(replay_jsonl: Path, test_csv: Path) -> dict[str, Any]:
                     "relevant_entities": case_info["relevant_entities"],
                     "is_unanswerable": False,
                 },
-                completion_tokens=int(tokens) if tokens is not None else None,
+                completion_tokens=total_tokens,
             )
             rewards.append(res.reward)
             outcomes[res.outcome] += 1

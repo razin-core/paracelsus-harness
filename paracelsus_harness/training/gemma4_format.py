@@ -12,7 +12,6 @@ from paracelsus_harness.calculators.registry import get_calculator_spec
 from paracelsus_harness.models import TemporalMode
 from paracelsus_harness.prompts import build_system_prompt, build_user_prompt
 from paracelsus_harness.schemas import SchemaMode
-from paracelsus_harness.training.grpo_reward import score_grpo_completion
 
 _THOUGHT_PREFIX_RE = re.compile(r"^.*?<\|channel>thought\s*", re.DOTALL)
 _CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*\n?(.*?)\n?```$", re.DOTALL | re.IGNORECASE)
@@ -134,6 +133,8 @@ def make_trl_grpo_reward_func(
     trace_path = Path(trace_jsonl_path) if trace_jsonl_path is not None else None
     if trace_path is not None:
         trace_path.parent.mkdir(parents=True, exist_ok=True)
+
+    from paracelsus_harness.training.grpo_reward import score_grpo_completion
 
     def reward_func(completions: list[Any], **kwargs: Any) -> list[float]:
         rewards: list[float] = []
