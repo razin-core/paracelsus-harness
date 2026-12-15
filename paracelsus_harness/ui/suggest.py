@@ -1,0 +1,221 @@
+"""Deterministic, zero-LLM calculator auto-suggest for Live Mode (~1 ms)."""
+
+from __future__ import annotations
+
+import functools
+import re
+from dataclasses import dataclass
+
+from paracelsus_harness.calculators.registry import CALCULATOR_SPECS, CalculatorSpec
+from paracelsus_harness.guards.anchors import (
+    ANALYTE_ANCHOR_PATTERNS,
+    NUMBER_RE,
+    SPECIFIC_ANCHOR_PAIRS,
+)
+from paracelsus_harness.guards.grounding import normalize_with_mapping
+
+_DEMOGRAPHIC_FIELDS: frozenset[str] = frozenset({"age", "sex"})
+
+_SEX_RE = re.compile(r"\b(?:male|female|man|woman|gentleman|lady)\b")
+_AGE_SELF_RE = re.compile(
+    r"(?:\b|\d)(?:yo|y/o|y\.o\.|year-?old|years?\s+old|yrs?\s+old)\b"
+)
+_WEIGHT_SELF_RE = re.compile(r"\b\d+(?:\.\d+)?\s*(?:kg|kgs|kilograms?|lbs?|pounds?)\b")
+_HEIGHT_SELF_RE = re.compile(
+    r"(?:\b\d+(?:\.\d+)?\s*(?:cm|centimeters?|centimetres?|meters?|metres?)\b"
+    r"|\b\d+\s*(?:ft|')\s*\d+(?:\s*(?:in|\"))?)"
+)
+_HR_SELF_RE = re.compile(r"\b\d+(?:\.\d+)?\s*(?:bpm|beats\s*(?:/|per)\s*min(?:ute)?)\b")
+_RR_SELF_RE = re.compile(r"\b\d+(?:\.\d+)?\s*(?:breaths\s*(?:/|per)\s*min(?:ute)?)\b")
+_BP_SLASH_RE = re.compile(
+    r"\b(?:bp|blood\s+pressure)?\s*\d{2,3}\s*/\s*\d{2,3}\s*(?:mm\s*hg|mmhg)?\b"
+)
+
+_JUDGMENT_ENUM_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
+    "ecg": (
+        re.compile(r"\b(?:ecg|ekg|electrocardiogram|st[\s-]?segment|st\s+elevation|st\s+depression|t[\s-]?wave)\b"),
+    ),
+    "initial_troponin": (
+        re.compile(r"\btroponin\b"),
+    ),
+    "suspicion_history": (
+        re.compile(r"\b(?:chest\s+pain|angina|substernal|retrosternal)\b"),
+    ),
+}
+
+
+@dataclass(frozen=True, slots=True)
+class CalculatorSuggestion:
+    calculator_id: str
+    display_name: str
+    matched_fields: tuple[str, ...]
+    matched_count: int
+    total_required: int
+    all_required_matched: bool
+    specific_matched_count: int
+
+
+@functools.lru_cache(maxsize=1)
+def _compiled_bool_anchor_patterns() -> dict[str, tuple[re.Pattern[str], ...]]:
+    compiled: dict[str, tuple[re.Pattern[str], ...]] = {}
+    for spec in CALCULATOR_SPECS:
+        for policy in spec.fields:
+            if policy.value_type != "bool" or not policy.anchor_terms:
+                continue
+            key = f"{spec.slug}.{policy.name}"
+            compiled[key] = tuple(
+                re.compile(rf"\b{re.escape(term.casefold())}") for term in policy.anchor_terms
+            )
+    return compiled
+
+
+def _detect_numeric_analytes(norm_note: str) -> set[str]:
+    """Detect analytes mentioned with a nearby number, respecting longest-match & specific pairs."""
+    detected: set[str] = set()
+
+    for sentence in re.split(r"[.;!?\n]+", norm_note):
+        if not sentence.strip():
+            continue
+        # Collect (end_pos, match_len, analyte_id) for matches that have a number in window
+        by_end: dict[int, list[tuple[int, str]]] = {}
+        for analyte_id, patterns in ANALYTE_ANCHOR_PATTERNS.items():
+            for pat in patterns:
+                for match in pat.finditer(sentence):
+                    win = sentence[
+                        max(0, match.start() - 20) : min(len(sentence), match.end() + 35)
+                    ]
+                    if NUMBER_RE.search(win):
+                        by_end.setdefault(match.end(), []).append(
+                            (match.end() - match.start(), analyte_id)
+                        )
+
+        for candidates in by_end.values():
+            max_len = max(length for length, _ in candidates)
+            winners = {aid for length, aid in candidates if length == max_len}
+            for pair in SPECIFIC_ANCHOR_PAIRS:
+                if pair["specific"] in winners and pair["general"] in winners:
+                    winners.discard(pair["general"])
+            detected.update(winners)
+
+    # Self-identifying unit/format patterns for vitals & anthropometry
+    if _AGE_SELF_RE.search(norm_note):
+        detected.add("age")
+    if _WEIGHT_SELF_RE.search(norm_note):
+        detected.add("weight")
+    if _HEIGHT_SELF_RE.search(norm_note):
+        detected.add("height")
+    if _HR_SELF_RE.search(norm_note):
+        detected.add("heart_rate")
+    if _RR_SELF_RE.search(norm_note):
+        detected.add("respiratory_rate")
+    if _BP_SLASH_RE.search(norm_note):
+        detected.add("sbp")
+        detected.add("dbp")
+
+    return detected
+
+
+def _score_calculator(
+    spec: CalculatorSpec,
+    norm_note: str,
+    numeric_analytes: set[str],
+    has_sex: bool,
+    bool_patterns: dict[str, tuple[re.Pattern[str], ...]],
+) -> CalculatorSuggestion | None:
+    matched_fields: list[str] = []
+    matched_set: set[str] = set()
+
+    for policy in spec.fields:
+        hit = False
+        if policy.field_kind == "numeric_measurement":
+            if policy.analyte_id and policy.analyte_id in numeric_analytes:
+                hit = True
+        elif policy.name == "sex":
+            hit = has_sex
+        elif policy.value_type == "bool":
+            pats = bool_patterns.get(f"{spec.slug}.{policy.name}", ())
+            if any(p.search(norm_note) is not None for p in pats):
+                hit = True
+        elif policy.field_kind == "clinical_judgment":
+            pats = _JUDGMENT_ENUM_PATTERNS.get(policy.name, ())
+            if any(p.search(norm_note) is not None for p in pats):
+                hit = True
+
+        if hit:
+            matched_fields.append(policy.name)
+            matched_set.add(policy.name)
+
+    # Rule 1: age/sex alone NEVER trigger a calculator suggestion
+    specific_matched = [f for f in matched_fields if f not in _DEMOGRAPHIC_FIELDS]
+    if not specific_matched:
+        return None
+
+    required_fields = [f.name for f in spec.fields if not f.allow_not_mentioned]
+    total_required = len(required_fields)
+
+    matched_required = 0
+    for req_name in required_fields:
+        if req_name in matched_set:
+            matched_required += 1
+        elif (
+            spec.slug in {"qtc_bazett", "qtc_fridericia"}
+            and req_name == "heart_rate"
+            and "rr_interval" in matched_set
+        ):
+            matched_required += 1
+
+    all_required_matched = total_required > 0 and matched_required == total_required
+    return CalculatorSuggestion(
+        calculator_id=spec.slug,
+        display_name=spec.display_name,
+        matched_fields=tuple(matched_fields),
+        matched_count=matched_required if total_required > 0 else len(matched_fields),
+        total_required=total_required if total_required > 0 else len(spec.fields),
+        all_required_matched=all_required_matched,
+        specific_matched_count=len(specific_matched),
+    )
+
+
+def suggest_calculators(
+    patient_note: str,
+    *,
+    limit: int = 3,
+) -> tuple[list[CalculatorSuggestion], str | None]:
+    """Return top-N deterministic calculator suggestions and optional unambiguous auto_select_id."""
+    if not patient_note or not patient_note.strip():
+        return [], None
+
+    norm_note, _ = normalize_with_mapping(patient_note)
+    numeric_analytes = _detect_numeric_analytes(norm_note)
+    has_sex = _SEX_RE.search(norm_note) is not None
+    bool_patterns = _compiled_bool_anchor_patterns()
+
+    candidates: list[CalculatorSuggestion] = []
+    for spec in CALCULATOR_SPECS:
+        scored = _score_calculator(spec, norm_note, numeric_analytes, has_sex, bool_patterns)
+        if scored is not None:
+            candidates.append(scored)
+
+    candidates.sort(
+        key=lambda item: (
+            1 if item.all_required_matched else 0,
+            (item.matched_count / item.total_required) if item.total_required > 0 else 0.0,
+            item.specific_matched_count,
+            len(item.matched_fields),
+            item.calculator_id,
+        ),
+        reverse=True,
+    )
+
+    top = candidates[: max(1, limit)]
+    auto_select_id: str | None = None
+    if top and top[0].all_required_matched:
+        if len(top) == 1 or not top[1].all_required_matched:
+            auto_select_id = top[0].calculator_id
+        elif top[0].specific_matched_count > top[1].specific_matched_count:
+            auto_select_id = top[0].calculator_id
+
+    return top, auto_select_id
+
+
+__all__ = ["CalculatorSuggestion", "suggest_calculators"]

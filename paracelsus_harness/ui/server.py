@@ -54,6 +54,7 @@ from paracelsus_harness.ui.replay_store import (
     get_analyte_accepted_units,
     get_calculator_domains,
 )
+from paracelsus_harness.ui.suggest import suggest_calculators
 
 _DEFAULT_ALLOWED_ORIGINS = [
     "http://127.0.0.1:5173",
@@ -327,6 +328,31 @@ class LiveRunRequest(BaseModel):
     litert_model_path: str | None = None
     litert_device: Literal["cpu", "gpu", "npu"] = "gpu"
     temporal_mode: TemporalMode = "admission_baseline"
+
+
+class LiveSuggestRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    patient_note: str = Field(max_length=20_000)
+
+
+class LiveSuggestionItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    calculator_id: str
+    display_name: str
+    matched_fields: list[str]
+    matched_count: int
+    total_required: int
+    all_required_matched: bool
+    specific_matched_count: int
+
+
+class LiveSuggestResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    suggestions: list[LiveSuggestionItem] = Field(default_factory=list)
+    auto_select_id: str | None = None
 
 
 LiveAdapterFactory = Callable[[LiveRunRequest, str, str], AbstractContextManager[ModelAdapter]]
@@ -807,6 +833,28 @@ def create_app(
             local_models=_discover_local_models(resolved_models_dir),
             allow_remote_endpoints=resolved_allow_remote,
             sample_presets=sample_presets,
+        )
+
+    @app.post("/api/live/suggest", response_model=LiveSuggestResponse)
+    def post_live_suggest(
+        payload: LiveSuggestRequest, request: Request
+    ) -> LiveSuggestResponse:
+        _verify_post_origin(request, allowed_origin_hostnames)
+        suggestions, auto_select_id = suggest_calculators(payload.patient_note, limit=3)
+        return LiveSuggestResponse(
+            suggestions=[
+                LiveSuggestionItem(
+                    calculator_id=s.calculator_id,
+                    display_name=s.display_name,
+                    matched_fields=list(s.matched_fields),
+                    matched_count=s.matched_count,
+                    total_required=s.total_required,
+                    all_required_matched=s.all_required_matched,
+                    specific_matched_count=s.specific_matched_count,
+                )
+                for s in suggestions
+            ],
+            auto_select_id=auto_select_id,
         )
 
     @app.post("/api/live/run", response_model=CaseDetailResponse)

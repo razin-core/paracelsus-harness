@@ -256,3 +256,18 @@ export interface LiveRunRequestPayload {
   litert_device?: "cpu" | "gpu" | "npu";
   temporal_mode?: "admission_baseline" | "latest_current";
 }
+
+export interface LiveSuggestionItem {
+  calculator_id: string;
+  display_name: string;
+  matched_fields: string[];
+  matched_count: number;
+  total_required: number;
+  all_required_matched: boolean;
+  specific_matched_count: number;
+}
+
+export interface LiveSuggestResponse {
+  suggestions: LiveSuggestionItem[];
+  auto_select_id: string | null;
+}

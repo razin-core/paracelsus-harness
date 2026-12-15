@@ -8,7 +8,7 @@ import {
   RefreshCw,
   Server,
 } from "lucide-react";
-import { fetchLiveStatus, postLiveRun, postResume } from "../api/client";
+import { fetchLiveStatus, postLiveRun, postLiveSuggest, postResume } from "../api/client";
 import { useI18n } from "../i18n";
 import type {
   CalculatorInfo,
@@ -16,6 +16,7 @@ import type {
   LiveBackendName,
   LivePresetName,
   LiveStatusResponse,
+  LiveSuggestionItem,
 } from "../types/api";
 import { EvidenceNoteViewer } from "./EvidenceNoteViewer";
 import { VerificationPanel } from "./VerificationPanel";
@@ -55,7 +56,11 @@ export function LiveModeWorkspace({
   const [resumeError, setResumeError] = useState<string | null>(null);
   const [activeFields, setActiveFields] = useState<string[]>([]);
   const [lockedFields, setLockedFields] = useState<string[]>([]);
+  const [suggestions, setSuggestions] = useState<LiveSuggestionItem[]>([]);
+  const [autoSelectedCalc, setAutoSelectedCalc] = useState(false);
   const presetInitializedRef = useRef(false);
+  const manualCalcSelectedRef = useRef(false);
+  const pendingPasteAutoSelectRef = useRef(false);
 
   const toggleLockedFields = useCallback((fields: string[]) => {
     setLockedFields((prev) =>
@@ -96,6 +101,39 @@ export function LiveModeWorkspace({
   useEffect(() => {
     void refreshStatus();
   }, [refreshStatus]);
+
+  // Debounced deterministic Auto-Suggest (280ms, 0 LLM calls)
+  useEffect(() => {
+    const trimmed = patientNote.trim();
+    if (!trimmed) {
+      setSuggestions([]);
+      pendingPasteAutoSelectRef.current = false;
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      postLiveSuggest(patientNote, controller.signal)
+        .then((resp) => {
+          setSuggestions(resp.suggestions);
+          if (
+            pendingPasteAutoSelectRef.current &&
+            !manualCalcSelectedRef.current &&
+            resp.auto_select_id
+          ) {
+            setCalculatorId(resp.auto_select_id);
+            setAutoSelectedCalc(true);
+          }
+          pendingPasteAutoSelectRef.current = false;
+        })
+        .catch(() => {
+          // ignore aborted or transient suggest errors
+        });
+    }, 280);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [patientNote]);
 
   const handleRun = useCallback(async () => {
     if (!patientNote.trim() || running) return;
@@ -297,6 +335,8 @@ export function LiveModeWorkspace({
                           patientNote === p.patient_note ? " is-active" : ""
                         }`}
                         onClick={() => {
+                          manualCalcSelectedRef.current = true;
+                          setAutoSelectedCalc(false);
                           setCalculatorId(p.calculator_id);
                           setPatientNote(p.patient_note);
                           setRunError(null);
@@ -311,13 +351,22 @@ export function LiveModeWorkspace({
 
               <div className="live-controls-grid">
                 <label className="live-control-col">
-                  <span className="live-field-label">
-                    {t("liveCalculatorLabel")} ({calculators.length})
+                  <span className="live-field-label live-label-row">
+                    <span>
+                      {t("liveCalculatorLabel")} ({calculators.length})
+                    </span>
+                    {autoSelectedCalc && (
+                      <span className="pill pill-indigo mono">{t("liveAutoBadge")}</span>
+                    )}
                   </span>
                   <select
                     className="live-select"
                     value={calculatorId}
-                    onChange={(e) => setCalculatorId(e.target.value)}
+                    onChange={(e) => {
+                      manualCalcSelectedRef.current = true;
+                      setAutoSelectedCalc(false);
+                      setCalculatorId(e.target.value);
+                    }}
                   >
                     {calculators.map((c) => (
                       <option key={c.slug} value={c.slug}>
@@ -470,11 +519,43 @@ export function LiveModeWorkspace({
                   className="live-textarea"
                   value={patientNote}
                   onChange={(e) => setPatientNote(e.target.value)}
+                  onPaste={() => {
+                    pendingPasteAutoSelectRef.current = true;
+                  }}
                   onKeyDown={handleTextareaKeyDown}
                   placeholder={t("liveTextareaPlaceholder")}
                   rows={8}
                 />
               </label>
+
+              {suggestions.length > 0 && (
+                <div className="live-suggest-bar" aria-label={t("liveSuggestedLabel")}>
+                  <span className="live-field-label">{t("liveSuggestedLabel")}:</span>
+                  <div className="live-suggest-chips">
+                    {suggestions.map((s) => {
+                      const isCurrent = calculatorId === s.calculator_id;
+                      return (
+                        <button
+                          key={s.calculator_id}
+                          type="button"
+                          className={`suggest-chip${s.all_required_matched ? " is-complete" : ""}${isCurrent ? " is-active" : ""}`}
+                          title={`${s.calculator_id}: ${s.matched_fields.join(", ")}`}
+                          onClick={() => {
+                            manualCalcSelectedRef.current = true;
+                            setAutoSelectedCalc(false);
+                            setCalculatorId(s.calculator_id);
+                          }}
+                        >
+                          <span>{calcName(s.calculator_id, s.display_name)}</span>
+                          <span className="mono suggest-score">
+                            {s.matched_count}/{s.total_required}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {runError && (
                 <div className="inline-error" role="alert">

@@ -5,6 +5,7 @@ import type {
   HealthResponse,
   LiveRunRequestPayload,
   LiveStatusResponse,
+  LiveSuggestResponse,
   OutcomeType,
   ResumeRequestPayload,
   ResumeResponse,
@@ -99,6 +100,20 @@ export async function postLiveRun(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
+    })
+  );
+}
+
+export async function postLiveSuggest(
+  patientNote: string,
+  signal?: AbortSignal
+): Promise<LiveSuggestResponse> {
+  return parseJson<LiveSuggestResponse>(
+    await fetch("/api/live/suggest", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ patient_note: patientNote }),
+      signal,
     })
   );
 }

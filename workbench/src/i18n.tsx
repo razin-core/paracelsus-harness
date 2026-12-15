@@ -280,6 +280,8 @@ const TRANSLATIONS = {
     liveEmptyTitle: "Live Verification Ready",
     liveEmptyBody:
       "Select a calculator and synthetic note, then run Gates 1–3 locally. Results support instant 0ms operator overrides and interactive PARTIAL completion.",
+    liveSuggestedLabel: "Suggested",
+    liveAutoBadge: "Auto",
   },
   uk: {
     modalTitle: "Підтвердження лікаря-оператора",
@@ -429,6 +431,8 @@ const TRANSLATIONS = {
     liveEmptyTitle: "Жива верифікація готова",
     liveEmptyBody:
       "Оберіть калькулятор і синтетичну виписку, після чого запустіть гейти 1–3 локально. Доступні миттєві правки за 0 мс та інтерактивне дозаповнення PARTIAL.",
+    liveSuggestedLabel: "Рекомендовано",
+    liveAutoBadge: "Авто",
   },
   ru: {
     modalTitle: "Подтверждение врача-оператора",
@@ -578,6 +582,8 @@ const TRANSLATIONS = {
     liveEmptyTitle: "Живая верификация готова",
     liveEmptyBody:
       "Выберите калькулятор и синтетическую выписку, затем запустите гейты 1–3 локально. Доступны мгновенные правки за 0 мс и интерактивное дозаполнение PARTIAL.",
+    liveSuggestedLabel: "Подходящие",
+    liveAutoBadge: "Авто",
   },
 } as const;
 

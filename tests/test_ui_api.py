@@ -425,3 +425,56 @@ def test_post_origin_guard_blocks_foreign_origin(tmp_path: Path) -> None:
     )
     assert ok_resume.status_code == 200
     assert ok_resume.json()["outcome"] == "ANSWERED"
+
+
+def test_live_suggest_ranking_demographics_and_security(tmp_path: Path) -> None:
+    app = create_app(
+        runs_dir=tmp_path / "runs",
+        data_dir=tmp_path / "data",
+        static_dir=tmp_path / "no_static",
+    )
+    client = TestClient(app)
+
+    # 1. Lipid panel -> top-1 ldl_friedewald (3/3, all_required_matched=True, auto_select_id)
+    lipid_resp = client.post(
+        "/api/live/suggest",
+        json={
+            "patient_note": (
+                "52 yo male, fasting lipid panel: total cholesterol 5.8 mmol/L, "
+                "HDL cholesterol 1.2 mmol/L, triglycerides 4.8 mmol/L."
+            )
+        },
+    )
+    assert lipid_resp.status_code == 200
+    lbody = lipid_resp.json()
+    assert len(lbody["suggestions"]) >= 1
+    top = lbody["suggestions"][0]
+    assert top["calculator_id"] == "ldl_friedewald"
+    assert top["matched_count"] == 3
+    assert top["total_required"] == 3
+    assert top["all_required_matched"] is True
+    assert lbody["auto_select_id"] == "ldl_friedewald"
+
+    # 2. Demographics only (age + sex) -> ZERO suggestions (Rule 1)
+    demo_resp = client.post(
+        "/api/live/suggest",
+        json={"patient_note": "65-year-old female with no labs mentioned."},
+    )
+    assert demo_resp.status_code == 200
+    assert demo_resp.json()["suggestions"] == []
+    assert demo_resp.json()["auto_select_id"] is None
+
+    # 3. Foreign Origin -> 403 Forbidden (S-12)
+    evil_origin = client.post(
+        "/api/live/suggest",
+        headers={"Origin": "https://evil.example"},
+        json={"patient_note": "Na 140, Cl 104, HCO3 24"},
+    )
+    assert evil_origin.status_code == 403
+
+    # 4. Payload > 20,000 chars -> 422 Unprocessable
+    too_long = client.post(
+        "/api/live/suggest",
+        json={"patient_note": "a" * 20_001},
+    )
+    assert too_long.status_code == 422
