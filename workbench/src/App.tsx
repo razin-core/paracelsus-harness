@@ -399,7 +399,7 @@ export default function App() {
             <BrandLogo size={26} />
             <span className="brand-name">paracelsus</span>
             <span className="brand-badge mono">
-              v{health?.paracelsus_version ?? "0.3.1"} · G{health?.guard_version ?? "0.3.0"}
+              v{health?.paracelsus_version ?? "0.3.2"} · G{health?.guard_version ?? "0.3.1"}
             </span>
           </div>
 

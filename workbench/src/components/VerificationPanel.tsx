@@ -36,6 +36,17 @@ interface VerificationPanelProps {
   onResetReplay: () => void;
 }
 
+const COMPACT_FLAG_LABELS: Record<string, string> = {
+  incomplete_score_unmentioned_criteria: "incomplete_criteria",
+  boolean_anchor_unverified: "anchor_unverified",
+  normoglycemia_correction_minimal: "normoglycemia",
+  pediatric_anthropometry_suspected: "pediatric_suspected",
+};
+
+function formatFlagCode(code: string): string {
+  return COMPACT_FLAG_LABELS[code] ?? code;
+}
+
 function formatNum(val: number | null | undefined): string {
   if (val === null || val === undefined) return "—";
   if (Number.isInteger(val)) return String(val);
@@ -337,9 +348,11 @@ export function VerificationPanel({
               <span
                 key={`${w.field_name}-${w.flag_code}-${idx}`}
                 className={`flag-chip mono ${w.severity === "critical_clinical" ? "flag-critical" : "flag-warn"}`}
+                title={w.message ? `${w.flag_code}: ${w.message}` : w.flag_code}
               >
                 <AlertTriangle size={11} aria-hidden="true" />
-                {w.field_name}: {w.flag_code}
+                {w.field_name}: {formatFlagCode(w.flag_code)}
+                {w.message ? ` (${w.message})` : ""}
               </span>
             ))}
           </div>
@@ -420,8 +433,13 @@ export function VerificationPanel({
                       {rowWarnings.length > 0 && (
                         <div className="row-flags">
                           {rowWarnings.map((w, i) => (
-                            <span key={i} className="flag-mini mono">
-                              {w.flag_code}
+                            <span
+                              key={i}
+                              className="flag-mini mono"
+                              title={w.message ? `${w.flag_code}: ${w.message}` : w.flag_code}
+                              aria-label={w.flag_code}
+                            >
+                              {formatFlagCode(w.flag_code)}
                             </span>
                           ))}
                         </div>
@@ -429,7 +447,12 @@ export function VerificationPanel({
                       {rowViolations.length > 0 && (
                         <div className="row-flags">
                           {rowViolations.map((v, i) => (
-                            <span key={i} className="flag-mini flag-mini-fail mono">
+                            <span
+                              key={i}
+                              className="flag-mini flag-mini-fail mono"
+                              title={`${v.code}: ${v.message}`}
+                              aria-label={v.code}
+                            >
                               {v.code}
                             </span>
                           ))}

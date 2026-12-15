@@ -8,7 +8,7 @@
 
   --text-primary: #0f172a;
   --text-secondary: #334155;
-  --text-muted: #64748b;
+  --text-muted: #475569;
 
   --emerald-bg: #ecfdf5;
   --emerald-border: #a7f3d0;
@@ -58,6 +58,12 @@ body,
 
 .mono {
   font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: 2px;
 }
 
 .muted {
@@ -302,7 +308,17 @@ dialog::backdrop {
   color: var(--text-secondary);
   cursor: pointer;
   white-space: nowrap;
-  transition: all 0.1s ease;
+  transition:
+    background-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 150ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.filter-chip:focus-visible,
+.case-rail-item:focus-visible,
+.evidence-span:focus-visible {
+  outline: 2px solid #2563eb;
+  outline-offset: -2px;
 }
 
 .filter-chip:hover {
@@ -1358,15 +1374,22 @@ dialog::backdrop {
 }
 
 .flag-mini {
+  display: inline-block;
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: 9.5px;
-  padding: 0 4px;
+  padding: 1px 5px;
   border-radius: 3px;
   background: var(--amber-bg);
   color: var(--amber-text);
+  border: 1px solid var(--amber-border);
 }
 .flag-mini-fail {
   background: var(--crimson-bg);
   color: var(--crimson-text);
+  border-color: var(--crimson-border);
 }
 
 .btn-inline-edit {
@@ -2318,5 +2341,15 @@ code {
   .btn,
   .icon-btn {
     min-block-size: 34px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

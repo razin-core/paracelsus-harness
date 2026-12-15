@@ -119,6 +119,7 @@ export interface ClinicalFlag {
   canonical_value: number | string | null;
   canonical_unit: string | null;
   severity: "warning" | "critical_clinical" | string;
+  message?: string | null;
 }
 
 export interface GuardResult {
