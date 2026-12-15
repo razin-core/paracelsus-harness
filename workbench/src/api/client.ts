@@ -117,3 +117,31 @@ export async function postLiveSuggest(
     })
   );
 }
+
+export async function postSaveLiveSession(
+  caseId: string,
+  patientNote: string,
+  output: Record<string, unknown>
+): Promise<CaseDetailResponse> {
+  return parseJson<CaseDetailResponse>(
+    await fetch("/api/runs/live_sessions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        case_id: caseId,
+        patient_note: patientNote,
+        output,
+      }),
+    })
+  );
+}
+
+export async function deleteLiveSession(
+  caseId: string
+): Promise<{ deleted: boolean; run_id: string; case_id: string }> {
+  return parseJson<{ deleted: boolean; run_id: string; case_id: string }>(
+    await fetch(`/api/runs/live_sessions/${encodeURIComponent(caseId)}`, {
+      method: "DELETE",
+    })
+  );
+}

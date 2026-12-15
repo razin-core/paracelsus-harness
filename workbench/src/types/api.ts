@@ -48,6 +48,7 @@ export interface RunSummary {
   label: string;
   source_dir: string;
   is_synthetic_demo: boolean;
+  deletable?: boolean;
   model_id: string;
   missing_criterion_policy: string;
   n_cases: number;

@@ -18,10 +18,20 @@ interface CommandPaletteProps {
 interface PaletteItem {
   id: string;
   groupKind: "Runs" | "Cases" | "Calculators";
-  groupLabel: string;
   label: string;
   meta: string;
   action: () => void;
+}
+
+export function formatRunShortLabel(r: RunSummary): string {
+  if (r.run_id === "demo_synthetic_v02") return "Synthetic Demo (OOD + PARTIAL)";
+  if (r.run_id === "live_sessions") return "Saved Live Sessions";
+  const shortModel = r.model_id.split("/").pop()?.replace(/-it(?:-GGUF)?$/i, "") ?? r.model_id;
+  const tag = r.source_dir
+    .replace(/^ablation_v0\.\d+_/, "")
+    .replace(/^external_ood_v0\.\d+$/, "external_ood");
+  const suffix = r.run_id.includes("pre_ngram") ? " (pre-ngram)" : "";
+  return `${shortModel} · ${tag}${suffix}`;
 }
 
 export function CommandPalette({
@@ -54,29 +64,29 @@ export function CommandPalette({
     }
   }, [open]);
 
-  const items = useMemo<PaletteItem[]>(() => {
+  const sections = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const out: PaletteItem[] = [];
-
+    const runItems: PaletteItem[] = [];
     for (const r of runs) {
+      const shortLabel = formatRunShortLabel(r);
       if (
         !q ||
+        shortLabel.toLowerCase().includes(q) ||
         r.label.toLowerCase().includes(q) ||
         r.run_id.toLowerCase().includes(q) ||
         r.model_id.toLowerCase().includes(q)
       ) {
-        out.push({
+        runItems.push({
           id: `run:${r.run_id}`,
           groupKind: "Runs",
-          groupLabel: t("paletteGroupRuns"),
-          label: r.label,
-          meta: `${r.n_cases} · ${r.missing_criterion_policy}${r.run_id === activeRunId ? " · ●" : ""}`,
+          label: shortLabel,
+          meta: `${r.n_cases}${r.run_id === activeRunId ? " · ●" : ""}`,
           action: () => onSelectRun(r.run_id),
         });
       }
     }
 
-    const matchedCases = cases
+    const caseItems: PaletteItem[] = cases
       .filter(
         (c) =>
           !q ||
@@ -84,31 +94,26 @@ export function CommandPalette({
           c.calculator_id.toLowerCase().includes(q) ||
           c.outcome.toLowerCase().includes(q)
       )
-      .slice(0, 25);
-
-    for (const c of matchedCases) {
-      out.push({
+      .slice(0, 25)
+      .map((c) => ({
         id: `case:${c.case_id}`,
         groupKind: "Cases",
-        groupLabel: t("paletteGroupCases"),
         label: `${c.case_id} · ${c.calculator_id}`,
         meta: `${c.outcome} · ${c.inferred_mode}${c.was_repaired ? " · R" : ""}`,
         action: () => onSelectCase(c.case_id),
-      });
-    }
+      }));
 
+    const calcItems: PaletteItem[] = [];
     const allCalcsLabel = t("paletteAllCalcs");
     if (!q || allCalcsLabel.toLowerCase().includes(q) || "all".includes(q)) {
-      out.push({
+      calcItems.push({
         id: "calc:__all__",
         groupKind: "Calculators",
-        groupLabel: t("paletteGroupCalcs"),
         label: allCalcsLabel,
-        meta: `${calculators.length} ${t("paletteRegistered")}`,
+        meta: `${calculators.length}`,
         action: () => onSelectCalculator(null),
       });
     }
-
     for (const calc of calculators) {
       const localized = calcName(calc.slug, calc.display_name);
       if (
@@ -118,17 +123,26 @@ export function CommandPalette({
         localized.toLowerCase().includes(q) ||
         calc.domain.toLowerCase().includes(q)
       ) {
-        out.push({
+        calcItems.push({
           id: `calc:${calc.slug}`,
           groupKind: "Calculators",
-          groupLabel: t("paletteGroupCalcs"),
-          label: `${localized} (${calc.slug})`,
-          meta: `${calc.domain} · ${calc.category}`,
+          label: localized,
+          meta: calc.slug,
           action: () => onSelectCalculator(calc.slug),
         });
       }
     }
 
+    const out: { key: string; title: string; items: PaletteItem[] }[] = [];
+    if (runItems.length > 0) {
+      out.push({ key: "Runs", title: t("paletteGroupRuns"), items: runItems });
+    }
+    if (caseItems.length > 0) {
+      out.push({ key: "Cases", title: t("paletteGroupCases"), items: caseItems });
+    }
+    if (calcItems.length > 0) {
+      out.push({ key: "Calculators", title: t("paletteGroupCalcs"), items: calcItems });
+    }
     return out;
   }, [
     query,
@@ -143,6 +157,11 @@ export function CommandPalette({
     calcName,
   ]);
 
+  const flatItems = useMemo(
+    () => sections.flatMap((sec) => sec.items),
+    [sections]
+  );
+
   useEffect(() => {
     setSelectedIdx(0);
   }, [query]);
@@ -150,13 +169,15 @@ export function CommandPalette({
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === "ArrowDown") {
       e.preventDefault();
-      setSelectedIdx((prev) => (items.length ? (prev + 1) % items.length : 0));
+      setSelectedIdx((prev) => (flatItems.length ? (prev + 1) % flatItems.length : 0));
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      setSelectedIdx((prev) => (items.length ? (prev - 1 + items.length) % items.length : 0));
-    } else if (e.key === "Enter" && items[selectedIdx]) {
+      setSelectedIdx((prev) =>
+        flatItems.length ? (prev - 1 + flatItems.length) % flatItems.length : 0
+      );
+    } else if (e.key === "Enter" && flatItems[selectedIdx]) {
       e.preventDefault();
-      items[selectedIdx].action();
+      flatItems[selectedIdx].action();
       onClose();
     }
   };
@@ -174,6 +195,8 @@ export function CommandPalette({
       onClose();
     }
   };
+
+  let runningIdx = 0;
 
   return (
     <dialog
@@ -198,38 +221,44 @@ export function CommandPalette({
         <kbd className="kbd-hint">ESC</kbd>
       </div>
       <div className="palette-list" role="listbox" aria-label={t("palettePlaceholder")}>
-        {items.length === 0 ? (
+        {flatItems.length === 0 ? (
           <div className="palette-empty">{t("paletteEmpty")}</div>
         ) : (
-          items.map((item, idx) => {
-            const Icon =
-              item.groupKind === "Runs"
-                ? FolderKanban
-                : item.groupKind === "Cases"
-                  ? FileText
-                  : Calculator;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="option"
-                aria-selected={idx === selectedIdx}
-                className={`palette-item${idx === selectedIdx ? " is-selected" : ""}`}
-                onMouseEnter={() => setSelectedIdx(idx)}
-                onClick={() => {
-                  item.action();
-                  onClose();
-                }}
-              >
-                <span className="palette-item-left">
-                  <Icon size={14} className="palette-item-icon" aria-hidden="true" />
-                  <span className="palette-item-group">{item.groupLabel}</span>
-                  <span className="palette-item-label">{item.label}</span>
-                </span>
-                <span className="palette-item-meta mono">{item.meta}</span>
-              </button>
-            );
-          })
+          sections.map((section) => (
+            <div key={section.key} className="palette-section">
+              <div className="palette-section-header">{section.title}</div>
+              {section.items.map((item) => {
+                const idx = runningIdx;
+                runningIdx += 1;
+                const Icon =
+                  item.groupKind === "Runs"
+                    ? FolderKanban
+                    : item.groupKind === "Cases"
+                      ? FileText
+                      : Calculator;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="option"
+                    aria-selected={idx === selectedIdx}
+                    className={`palette-item${idx === selectedIdx ? " is-selected" : ""}`}
+                    onMouseEnter={() => setSelectedIdx(idx)}
+                    onClick={() => {
+                      item.action();
+                      onClose();
+                    }}
+                  >
+                    <span className="palette-item-left">
+                      <Icon size={14} className="palette-item-icon" aria-hidden="true" />
+                      <span className="palette-item-label">{item.label}</span>
+                    </span>
+                    <span className="palette-item-meta mono">{item.meta}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ))
         )}
       </div>
     </dialog>

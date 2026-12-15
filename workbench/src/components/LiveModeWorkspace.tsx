@@ -2,13 +2,23 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertCircle,
+  BookmarkPlus,
   CheckCircle2,
+  Cpu,
   Edit3,
+  History,
   Play,
   RefreshCw,
   Server,
+  Trash2,
 } from "lucide-react";
-import { fetchLiveStatus, postLiveRun, postLiveSuggest, postResume } from "../api/client";
+import {
+  fetchLiveStatus,
+  postLiveRun,
+  postLiveSuggest,
+  postResume,
+  postSaveLiveSession,
+} from "../api/client";
 import { useI18n } from "../i18n";
 import type {
   CalculatorInfo,
@@ -18,34 +28,109 @@ import type {
   LiveStatusResponse,
   LiveSuggestionItem,
 } from "../types/api";
+import { CalculatorPicker } from "./CalculatorPicker";
 import { EvidenceNoteViewer } from "./EvidenceNoteViewer";
 import { VerificationPanel } from "./VerificationPanel";
+
+const LIVE_PREFS_KEY = "paracelsus_live_prefs_v1";
+const LIVE_HISTORY_KEY = "paracelsus_live_history_v1";
+const MAX_SESSION_HISTORY = 10;
+
+interface LivePrefs {
+  backend?: LiveBackendName;
+  litertDevice?: "cpu" | "gpu" | "npu";
+  preset?: LivePresetName;
+  endpointUrl?: string;
+  modelId?: string;
+  litertModelPath?: string;
+}
+
+function readLivePrefs(): LivePrefs | null {
+  try {
+    const raw = window.localStorage.getItem(LIVE_PREFS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as LivePrefs;
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeLivePrefs(prefs: LivePrefs): void {
+  try {
+    window.localStorage.setItem(LIVE_PREFS_KEY, JSON.stringify(prefs));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function readSessionHistory(): CaseDetailResponse[] {
+  try {
+    const raw = window.sessionStorage.getItem(LIVE_HISTORY_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as CaseDetailResponse[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeSessionHistory(items: CaseDetailResponse[]): void {
+  try {
+    window.sessionStorage.setItem(
+      LIVE_HISTORY_KEY,
+      JSON.stringify(items.slice(0, MAX_SESSION_HISTORY))
+    );
+  } catch {
+    // ignore storage errors
+  }
+}
 
 interface LiveModeWorkspaceProps {
   calculators: CalculatorInfo[];
   onSwitchToReplay: () => void;
+  onLiveSessionSaved?: () => void;
 }
 
 export function LiveModeWorkspace({
   calculators,
   onSwitchToReplay,
+  onLiveSessionSaved,
 }: LiveModeWorkspaceProps) {
   const { t, calcName } = useI18n();
+  const initialPrefsRef = useRef<LivePrefs | null>(readLivePrefs());
+  const hasSavedPrefsRef = useRef<boolean>(initialPrefsRef.current !== null);
+
   const [status, setStatus] = useState<LiveStatusResponse | null>(null);
   const [checkingStatus, setCheckingStatus] = useState(false);
 
   const [calculatorId, setCalculatorId] = useState<string>("cockcroft_gault_crcl");
   const [patientNote, setPatientNote] = useState<string>("");
-  const [backend, setBackend] = useState<LiveBackendName>("openai_compat");
-  const [preset, setPreset] = useState<LivePresetName>("coverage");
+  const [backend, setBackend] = useState<LiveBackendName>(
+    initialPrefsRef.current?.backend ?? "openai_compat"
+  );
+  const [preset, setPreset] = useState<LivePresetName>(
+    initialPrefsRef.current?.preset ?? "coverage"
+  );
   const [abstainOnIncomplete, setAbstainOnIncomplete] = useState<boolean>(false);
-  const [endpointUrl, setEndpointUrl] = useState<string>("http://127.0.0.1:8080");
-  const [modelId, setModelId] = useState<string>("unsloth/medgemma-2-E4B-it-GGUF");
-  const [litertModelPath, setLitertModelPath] = useState<string>("");
-  const [litertDevice, setLitertDevice] = useState<"cpu" | "gpu" | "npu">("gpu");
+  const [endpointUrl, setEndpointUrl] = useState<string>(
+    initialPrefsRef.current?.endpointUrl ?? "http://127.0.0.1:8080"
+  );
+  const [modelId, setModelId] = useState<string>(
+    initialPrefsRef.current?.modelId ?? "unsloth/medgemma-2-E4B-it-GGUF"
+  );
+  const [litertModelPath, setLitertModelPath] = useState<string>(
+    initialPrefsRef.current?.litertModelPath ?? ""
+  );
+  const [litertDevice, setLitertDevice] = useState<"cpu" | "gpu" | "npu">(
+    initialPrefsRef.current?.litertDevice ?? "gpu"
+  );
 
   const [running, setRunning] = useState(false);
   const [runError, setRunError] = useState<string | null>(null);
+  const [savingToReplay, setSavingToReplay] = useState(false);
+  const [savedCaseIds, setSavedCaseIds] = useState<Set<string>>(() => new Set());
+  const [sessionHistory, setSessionHistory] = useState<CaseDetailResponse[]>(readSessionHistory);
 
   const [liveDetail, setLiveDetail] = useState<CaseDetailResponse | null>(null);
   const [originalDetail, setOriginalDetail] = useState<CaseDetailResponse | null>(null);
@@ -58,7 +143,9 @@ export function LiveModeWorkspace({
   const [lockedFields, setLockedFields] = useState<string[]>([]);
   const [suggestions, setSuggestions] = useState<LiveSuggestionItem[]>([]);
   const [autoSelectedCalc, setAutoSelectedCalc] = useState(false);
+
   const presetInitializedRef = useRef(false);
+  const smartDefaultAppliedRef = useRef(false);
   const manualCalcSelectedRef = useRef(false);
   const pendingPasteAutoSelectRef = useRef(false);
 
@@ -74,13 +161,36 @@ export function LiveModeWorkspace({
     return map;
   }, [calculators]);
 
+  // Persist backend settings to localStorage whenever changed
+  useEffect(() => {
+    writeLivePrefs({
+      backend,
+      litertDevice,
+      preset,
+      endpointUrl,
+      modelId,
+      litertModelPath,
+    });
+  }, [backend, litertDevice, preset, endpointUrl, modelId, litertModelPath]);
+
   const refreshStatus = useCallback(async (ep?: string) => {
     setCheckingStatus(true);
     try {
       const resp = await fetchLiveStatus(ep);
       setStatus(resp);
-      if (!ep) {
+      if (!ep && !hasSavedPrefsRef.current) {
         setEndpointUrl(resp.default_endpoint_url);
+      }
+      // Smart default on first run: if no saved prefs, llama-server offline & LiteRT available -> litert + cpu
+      if (
+        !smartDefaultAppliedRef.current &&
+        !hasSavedPrefsRef.current &&
+        !resp.llama_server_reachable &&
+        resp.litert_lm_available
+      ) {
+        smartDefaultAppliedRef.current = true;
+        setBackend("litert");
+        setLitertDevice("cpu");
       }
       const firstLitert = resp.local_models.find((m) => m.format === "litertlm");
       if (firstLitert) {
@@ -158,6 +268,14 @@ export function LiveModeWorkspace({
       setOriginalDetail(detail);
       setIsOverridden(false);
       setEditingNote(false);
+      setSessionHistory((prev) => {
+        const next = [detail, ...prev.filter((item) => item.case_id !== detail.case_id)].slice(
+          0,
+          MAX_SESSION_HISTORY
+        );
+        writeSessionHistory(next);
+        return next;
+      });
     } catch (err) {
       setRunError(err instanceof Error ? err.message : "Live run failed");
     } finally {
@@ -175,6 +293,26 @@ export function LiveModeWorkspace({
     litertModelPath,
     litertDevice,
   ]);
+
+  const handleSaveToReplay = useCallback(async () => {
+    if (!liveDetail || savingToReplay) return;
+    setSavingToReplay(true);
+    setRunError(null);
+    try {
+      await postSaveLiveSession(liveDetail.case_id, liveDetail.patient_note, liveDetail.output);
+      setSavedCaseIds((prev) => new Set(prev).add(liveDetail.case_id));
+      onLiveSessionSaved?.();
+    } catch (err) {
+      setRunError(err instanceof Error ? err.message : "Failed to save session");
+    } finally {
+      setSavingToReplay(false);
+    }
+  }, [liveDetail, savingToReplay, onLiveSessionSaved]);
+
+  const handleClearHistory = () => {
+    setSessionHistory([]);
+    writeSessionHistory([]);
+  };
 
   const handleResume = useCallback(
     async (operatorInputs: Record<string, unknown>, allowOverwriteGrounded: boolean) => {
@@ -235,6 +373,8 @@ export function LiveModeWorkspace({
     (backend === "openai_compat" && status !== null && !status.llama_server_reachable) ||
     (backend === "litert" && status !== null && !status.litert_lm_available);
 
+  const isCurrentSaved = liveDetail !== null && savedCaseIds.has(liveDetail.case_id);
+
   return (
     <main className="workspace-grid">
       <div className="split-workbench">
@@ -244,6 +384,15 @@ export function LiveModeWorkspace({
             <div className="live-viewer-bar">
               <span className="mono muted">{t("liveResultBanner")}</span>
               <div className="live-viewer-actions">
+                <button
+                  type="button"
+                  className={`btn btn-xs ${isCurrentSaved ? "btn-saved" : "btn-ghost"}`}
+                  disabled={savingToReplay || isCurrentSaved}
+                  onClick={() => void handleSaveToReplay()}
+                >
+                  <BookmarkPlus size={12} aria-hidden="true" />
+                  <span>{isCurrentSaved ? t("liveSavedBadge") : t("liveSaveToReplay")}</span>
+                </button>
                 <button
                   type="button"
                   className="btn btn-ghost btn-xs"
@@ -350,7 +499,7 @@ export function LiveModeWorkspace({
               )}
 
               <div className="live-controls-grid">
-                <label className="live-control-col">
+                <div className="live-control-col">
                   <span className="live-field-label live-label-row">
                     <span>
                       {t("liveCalculatorLabel")} ({calculators.length})
@@ -359,26 +508,24 @@ export function LiveModeWorkspace({
                       <span className="pill pill-indigo mono">{t("liveAutoBadge")}</span>
                     )}
                   </span>
-                  <select
-                    className="live-select"
+                  <CalculatorPicker
+                    calculators={calculators}
                     value={calculatorId}
-                    onChange={(e) => {
+                    onChange={(slug) => {
                       manualCalcSelectedRef.current = true;
                       setAutoSelectedCalc(false);
-                      setCalculatorId(e.target.value);
+                      setCalculatorId(slug);
                     }}
-                  >
-                    {calculators.map((c) => (
-                      <option key={c.slug} value={c.slug}>
-                        {calcName(c.slug, c.display_name)} ({c.slug})
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                  />
+                </div>
 
                 <div className="live-control-col">
                   <span className="live-field-label">{t("liveOperatingPresetLabel")}</span>
-                  <div className="segmented-toggle" role="group" aria-label={t("liveOperatingPresetLabel")}>
+                  <div
+                    className="segmented-toggle"
+                    role="group"
+                    aria-label={t("liveOperatingPresetLabel")}
+                  >
                     <button
                       type="button"
                       className={`seg-btn${preset === "safety" ? " is-active" : ""}`}
@@ -430,20 +577,25 @@ export function LiveModeWorkspace({
                     />
                   </label>
                 ) : (
-                  <label className="live-control-col">
+                  <div className="live-control-col">
                     <span className="live-field-label">{t("liveDeviceLabel")}</span>
-                    <select
-                      className="live-select mono"
-                      value={litertDevice}
-                      onChange={(e) =>
-                        setLitertDevice(e.target.value as "cpu" | "gpu" | "npu")
-                      }
+                    <div
+                      className="segmented-toggle segmented-toggle-3"
+                      role="group"
+                      aria-label={t("liveDeviceLabel")}
                     >
-                      <option value="gpu">gpu</option>
-                      <option value="cpu">cpu</option>
-                      <option value="npu">npu</option>
-                    </select>
-                  </label>
+                      {(["cpu", "gpu", "npu"] as const).map((dev) => (
+                        <button
+                          key={dev}
+                          type="button"
+                          className={`seg-btn mono${litertDevice === dev ? " is-active" : ""}`}
+                          onClick={() => setLitertDevice(dev)}
+                        >
+                          {dev.toUpperCase()}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                 )}
               </div>
 
@@ -458,20 +610,30 @@ export function LiveModeWorkspace({
                   />
                 </label>
               ) : (
-                <label className="live-control-col">
+                <div className="live-control-col">
                   <span className="live-field-label">{t("liveLitertPathLabel")}</span>
-                  {litertModels.length > 0 ? (
-                    <select
-                      className="live-select mono"
-                      value={litertModelPath}
-                      onChange={(e) => setLitertModelPath(e.target.value)}
-                    >
+                  {litertModels.length === 1 ? (
+                    <div className="litert-model-pill mono">
+                      <Cpu size={13} aria-hidden="true" />
+                      <span className="litert-model-name">{litertModels[0].filename}</span>
+                      <span className="muted">{litertModels[0].size_mb} MB</span>
+                    </div>
+                  ) : litertModels.length > 1 ? (
+                    <div className="litert-model-list" role="radiogroup" aria-label={t("liveLitertPathLabel")}>
                       {litertModels.map((m) => (
-                        <option key={m.path} value={m.path}>
-                          {m.filename} ({m.size_mb} MB)
-                        </option>
+                        <button
+                          key={m.path}
+                          type="button"
+                          role="radio"
+                          aria-checked={litertModelPath === m.path}
+                          className={`litert-model-option mono${litertModelPath === m.path ? " is-active" : ""}`}
+                          onClick={() => setLitertModelPath(m.path)}
+                        >
+                          <span className="litert-model-name">{m.filename}</span>
+                          <span className="muted">{m.size_mb} MB</span>
+                        </button>
                       ))}
-                    </select>
+                    </div>
                   ) : (
                     <input
                       type="text"
@@ -481,7 +643,7 @@ export function LiveModeWorkspace({
                       placeholder="~/.cache/paracelsus/models/medgemma-2-e4b-it.litertlm"
                     />
                   )}
-                </label>
+                </div>
               )}
 
               {backendUnavailable && (
@@ -553,6 +715,43 @@ export function LiveModeWorkspace({
                         </button>
                       );
                     })}
+                  </div>
+                </div>
+              )}
+
+              {sessionHistory.length > 0 && (
+                <div className="live-history-bar">
+                  <div className="live-history-head">
+                    <span className="live-field-label live-history-label">
+                      <History size={11} aria-hidden="true" /> {t("liveHistoryTitle")} (
+                      {sessionHistory.length})
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-link"
+                      onClick={handleClearHistory}
+                    >
+                      <Trash2 size={11} aria-hidden="true" /> {t("liveHistoryClear")}
+                    </button>
+                  </div>
+                  <div className="live-presets-row">
+                    {sessionHistory.map((item) => (
+                      <button
+                        key={item.case_id}
+                        type="button"
+                        className={`preset-chip mono${liveDetail?.case_id === item.case_id ? " is-active" : ""}`}
+                        onClick={() => {
+                          setLiveDetail(item);
+                          setOriginalDetail(item);
+                          setPatientNote(item.patient_note);
+                          setCalculatorId(item.calculator_id);
+                          setIsOverridden(false);
+                          setEditingNote(false);
+                        }}
+                      >
+                        {item.calculator_id} · {item.outcome}
+                      </button>
+                    ))}
                   </div>
                 </div>
               )}

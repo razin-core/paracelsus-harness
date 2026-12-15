@@ -1,0 +1,177 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Check, ChevronDown, Search, X } from "lucide-react";
+import { useI18n, type TranslationKey } from "../i18n";
+import type { CalculatorInfo } from "../types/api";
+
+interface CalculatorPickerProps {
+  calculators: CalculatorInfo[];
+  value: string;
+  onChange: (slug: string) => void;
+}
+
+const DOMAIN_ORDER: readonly string[] = [
+  "cardiology",
+  "nephrology",
+  "critical_care",
+  "hepatology",
+  "hematology",
+];
+
+export function CalculatorPicker({ calculators, value, onChange }: CalculatorPickerProps) {
+  const { t, calcName } = useI18n();
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const searchRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    if (open && !dialog.open) {
+      setQuery("");
+      dialog.showModal();
+      requestAnimationFrame(() => searchRef.current?.focus());
+    } else if (!open && dialog.open) {
+      dialog.close();
+    }
+  }, [open]);
+
+  const activeCalc = useMemo(
+    () => calculators.find((c) => c.slug === value),
+    [calculators, value]
+  );
+
+  const grouped = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    const byDomain = new Map<string, CalculatorInfo[]>();
+    for (const c of calculators) {
+      const label = calcName(c.slug, c.display_name);
+      if (
+        q &&
+        !c.slug.toLowerCase().includes(q) &&
+        !c.display_name.toLowerCase().includes(q) &&
+        !label.toLowerCase().includes(q) &&
+        !c.domain.toLowerCase().includes(q)
+      ) {
+        continue;
+      }
+      const list = byDomain.get(c.domain) ?? [];
+      list.push(c);
+      byDomain.set(c.domain, list);
+    }
+
+    const ordered: { domain: string; label: string; items: CalculatorInfo[] }[] = [];
+    for (const d of DOMAIN_ORDER) {
+      const items = byDomain.get(d);
+      if (items && items.length > 0) {
+        const key = `domain_${d}` as TranslationKey;
+        ordered.push({ domain: d, label: t(key), items });
+        byDomain.delete(d);
+      }
+    }
+    for (const [d, items] of byDomain.entries()) {
+      ordered.push({ domain: d, label: d, items });
+    }
+    return ordered;
+  }, [calculators, query, calcName, t]);
+
+  const handleBackdropClick = (e: React.MouseEvent<HTMLDialogElement>) => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const rect = dialog.getBoundingClientRect();
+    const outside =
+      e.clientX < rect.left ||
+      e.clientX > rect.right ||
+      e.clientY < rect.top ||
+      e.clientY > rect.bottom;
+    if (outside) {
+      setOpen(false);
+    }
+  };
+
+  return (
+    <>
+      <button
+        type="button"
+        className="calc-picker-trigger"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => setOpen(true)}
+      >
+        <span className="calc-picker-trigger-text">
+          <span className="calc-picker-name">
+            {activeCalc ? calcName(activeCalc.slug, activeCalc.display_name) : value}
+          </span>
+          <span className="mono calc-picker-slug">{value}</span>
+        </span>
+        <ChevronDown size={14} aria-hidden="true" className="calc-picker-chevron" />
+      </button>
+
+      <dialog
+        ref={dialogRef}
+        className="calc-picker-dialog"
+        aria-label={t("liveCalculatorLabel")}
+        onClose={() => setOpen(false)}
+        onClick={handleBackdropClick}
+        {...({ closedby: "any" } as Record<string, string>)}
+      >
+        <div className="calc-picker-head">
+          <Search size={14} className="palette-search-icon" aria-hidden="true" />
+          <input
+            ref={searchRef}
+            type="search"
+            className="palette-input"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={t("calcPickerPlaceholder")}
+            aria-label={t("calcPickerPlaceholder")}
+          />
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={() => setOpen(false)}
+            aria-label={t("calcPickerClose")}
+          >
+            <X size={14} />
+          </button>
+        </div>
+
+        <div className="calc-picker-body" role="listbox" aria-label={t("liveCalculatorLabel")}>
+          {grouped.length === 0 ? (
+            <div className="palette-empty">{t("paletteEmpty")}</div>
+          ) : (
+            grouped.map((group) => (
+              <div key={group.domain} className="calc-picker-group">
+                <div className="palette-section-header">{group.label}</div>
+                {group.items.map((c) => {
+                  const selected = c.slug === value;
+                  return (
+                    <button
+                      key={c.slug}
+                      type="button"
+                      role="option"
+                      aria-selected={selected}
+                      className={`calc-picker-option${selected ? " is-selected" : ""}`}
+                      onClick={() => {
+                        onChange(c.slug);
+                        setOpen(false);
+                      }}
+                    >
+                      <span className="calc-picker-opt-main">
+                        <span className="calc-picker-opt-name">
+                          {calcName(c.slug, c.display_name)}
+                        </span>
+                        <span className="mono calc-picker-opt-slug">{c.slug}</span>
+                      </span>
+                      {selected && <Check size={14} className="calc-picker-check" aria-hidden="true" />}
+                    </button>
+                  );
+                })}
+              </div>
+            ))
+          )}
+        </div>
+      </dialog>
+    </>
+  );
+}

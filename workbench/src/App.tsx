@@ -8,9 +8,11 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Search,
+  Trash2,
   X,
 } from "lucide-react";
 import {
+  deleteLiveSession,
   fetchCalculators,
   fetchCaseDetail,
   fetchHealth,
@@ -20,7 +22,7 @@ import {
 } from "./api/client";
 import { BrandLogo } from "./components/BrandLogo";
 import { ClinicianModal } from "./components/ClinicianModal";
-import { CommandPalette } from "./components/CommandPalette";
+import { CommandPalette, formatRunShortLabel } from "./components/CommandPalette";
 import { EvidenceNoteViewer } from "./components/EvidenceNoteViewer";
 import { LiveModeWorkspace } from "./components/LiveModeWorkspace";
 import { VerificationPanel } from "./components/VerificationPanel";
@@ -294,6 +296,37 @@ export default function App() {
     }
   };
 
+  const refreshRuns = useCallback(async () => {
+    try {
+      const runResp = await fetchRuns();
+      setRuns(runResp.runs);
+      setActiveRunId((prev) => {
+        if (runResp.runs.some((r) => r.run_id === prev)) return prev;
+        return runResp.runs[0]?.run_id ?? "";
+      });
+    } catch {
+      // ignore transient error
+    }
+  }, []);
+
+  const handleDeleteLiveCase = useCallback(
+    async (caseIdToDelete: string) => {
+      try {
+        await deleteLiveSession(caseIdToDelete);
+        setCases((prev) => prev.filter((c) => c.case_id !== caseIdToDelete));
+        if (activeCaseId === caseIdToDelete) {
+          setActiveCaseId("");
+        }
+        await refreshRuns();
+      } catch {
+        // ignore
+      }
+    },
+    [activeCaseId, refreshRuns]
+  );
+
+  const activeRun = runs.find((r) => r.run_id === activeRunId);
+
   const renderCaseListItems = (closeMobileAfterSelect: boolean) => {
     if (loadingList) {
       return <div className="rail-empty">{t("railLoading")}</div>;
@@ -301,40 +334,53 @@ export default function App() {
     if (cases.length === 0) {
       return <div className="rail-empty">{t("railEmpty")}</div>;
     }
+    const isDeletableRun = Boolean(activeRun?.deletable);
     return cases.map((c) => {
       const isSelected = c.case_id === activeCaseId;
       return (
-        <button
-          key={c.case_id}
-          type="button"
-          className={`case-rail-item${isSelected ? " is-selected" : ""}`}
-          onClick={() => {
-            setActiveCaseId(c.case_id);
-            if (closeMobileAfterSelect) {
-              setMobileDrawerOpen(false);
-            }
-          }}
-        >
-          <div className="rail-item-top">
-            <span className={`outcome-dot dot-${c.outcome.toLowerCase()}`} />
-            <span className="mono rail-case-id">{c.case_id}</span>
-            {c.is_correct !== null && (
-              <span className={`rail-grade mono ${c.is_correct ? "grade-ok" : "grade-err"}`}>
-                {c.is_correct ? "✓" : "✗"}
-              </span>
-            )}
-          </div>
-          <div className="rail-item-bottom">
-            <span className="mono rail-calc">{c.calculator_id}</span>
-            <span className="rail-pills">
-              {c.was_repaired && <span className="mini-tag">R</span>}
-              {c.has_warnings && <span className="mini-tag mini-warn">W</span>}
-              {c.unmentioned_count > 0 && (
-                <span className="mini-tag mini-amber">+{c.unmentioned_count}</span>
+        <div key={c.case_id} className="case-rail-row">
+          <button
+            type="button"
+            className={`case-rail-item${isSelected ? " is-selected" : ""}`}
+            onClick={() => {
+              setActiveCaseId(c.case_id);
+              if (closeMobileAfterSelect) {
+                setMobileDrawerOpen(false);
+              }
+            }}
+          >
+            <div className="rail-item-top">
+              <span className={`outcome-dot dot-${c.outcome.toLowerCase()}`} />
+              <span className="mono rail-case-id">{c.case_id}</span>
+              {c.is_correct !== null && (
+                <span className={`rail-grade mono ${c.is_correct ? "grade-ok" : "grade-err"}`}>
+                  {c.is_correct ? "✓" : "✗"}
+                </span>
               )}
-            </span>
-          </div>
-        </button>
+            </div>
+            <div className="rail-item-bottom">
+              <span className="mono rail-calc">{c.calculator_id}</span>
+              <span className="rail-pills">
+                {c.was_repaired && <span className="mini-tag">R</span>}
+                {c.has_warnings && <span className="mini-tag mini-warn">W</span>}
+                {c.unmentioned_count > 0 && (
+                  <span className="mini-tag mini-amber">+{c.unmentioned_count}</span>
+                )}
+              </span>
+            </div>
+          </button>
+          {isDeletableRun && (
+            <button
+              type="button"
+              className="rail-delete-btn"
+              title={t("deleteCaseBtn")}
+              aria-label={`${t("deleteCaseBtn")} ${c.case_id}`}
+              onClick={() => void handleDeleteLiveCase(c.case_id)}
+            >
+              <Trash2 size={12} />
+            </button>
+          )}
+        </div>
       );
     });
   };
@@ -347,8 +393,6 @@ export default function App() {
       setMobileDrawerOpen(false);
     }
   };
-
-  const activeRun = runs.find((r) => r.run_id === activeRunId);
 
   return (
     <div className="workbench-shell">
@@ -405,7 +449,7 @@ export default function App() {
             <BrandLogo size={26} />
             <span className="brand-name">paracelsus</span>
             <span className="brand-badge mono">
-              v{health?.paracelsus_version ?? "0.3.2"} · G{health?.guard_version ?? "0.3.1"}
+              v{health?.paracelsus_version ?? "0.3.3"} · G{health?.guard_version ?? "0.3.1"}
             </span>
           </div>
 
@@ -464,7 +508,7 @@ export default function App() {
                 title="Cmd+K / Ctrl+K"
               >
                 <span className="run-trigger-label">
-                  {activeRun?.label ?? t("selectRunPlaceholder")}
+                  {activeRun ? formatRunShortLabel(activeRun) : t("selectRunPlaceholder")}
                 </span>
                 <span className="kbd-pill mono">
                   <Command size={11} aria-hidden="true" />K
@@ -521,13 +565,24 @@ export default function App() {
         </div>
       </header>
 
-      {appMode === "live" ? (
+      {/* Keep LiveModeWorkspace mounted when switching Replay <-> Live to preserve state */}
+      <div
+        className="mode-pane-host"
+        hidden={appMode !== "live"}
+        style={{ display: appMode === "live" ? "flex" : "none" }}
+      >
         <LiveModeWorkspace
           calculators={calculators}
           onSwitchToReplay={() => setAppMode("replay")}
+          onLiveSessionSaved={() => void refreshRuns()}
         />
-      ) : (
-        <>
+      </div>
+
+      <div
+        className="mode-pane-host"
+        hidden={appMode !== "replay"}
+        style={{ display: appMode === "replay" ? "flex" : "none" }}
+      >
           {/* Filter & Navigation Ribbon */}
           <div className="filter-bar" role="toolbar" aria-label="Case filters">
             <button
@@ -705,8 +760,7 @@ export default function App() {
               </div>
             </main>
           )}
-        </>
-      )}
+      </div>
     </div>
   );
 }
