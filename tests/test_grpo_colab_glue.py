@@ -106,6 +106,22 @@ class TestSplitGemma4ThoughtAndContent:
         assert thought == ""
         assert content == VALID_ANION_GAP_JSON
 
+    def test_fallback_extracts_last_parameters_json_when_special_tokens_stripped(self) -> None:
+        # Simulate TRL skip_special_tokens=True stripping <|channel>thought and <channel|>
+        raw_stripped = (
+            "thought\nLet's check Na=140, Cl=100, HCO3=24. "
+            'Ignoring stray {"not_params": 1}.\n'
+            f"{VALID_ANION_GAP_JSON}"
+        )
+        thought, content = split_gemma4_thought_and_content(raw_stripped)
+        assert thought == ""
+        assert content == VALID_ANION_GAP_JSON
+
+        # Non-parameters JSON block is NOT falsely promoted as valid parameters payload.
+        raw_no_params = 'thought\nReasoning only {"other": 123}'
+        _, content_no_params = split_gemma4_thought_and_content(raw_no_params)
+        assert content_no_params == raw_no_params
+
 
 class TestBuildExtractionMessages:
     @pytest.mark.parametrize("calc_id", ["anion_gap", "cha2ds2_vasc", "wells_pe", "curb_65"])
@@ -200,6 +216,29 @@ class TestColabPipelineScriptCli:
         assert proc.returncode == 0
         assert "transformers>=5.15.0,<5.24.0" in proc.stdout
         assert "litert-lm>=0.20.1" in proc.stdout
+
+    def test_cli_defaults_and_gemma4_eos_ids_helper(self) -> None:
+        if str(REPO_ROOT) not in sys.path:
+            sys.path.insert(0, str(REPO_ROOT))
+        from scripts.train_abstain_lora_colab import _resolve_gemma4_eos_ids, build_arg_parser
+
+        parser = build_arg_parser()
+        default_args = parser.parse_args([])
+        assert default_args.enable_thinking is False
+        assert default_args.report_to == "none"
+
+        thinking_args = parser.parse_args(["--enable-thinking", "--report-to", "tensorboard"])
+        assert thinking_args.enable_thinking is True
+        assert thinking_args.report_to == "tensorboard"
+
+        class _FakeTok:
+            eos_token_id = 1
+            unk_token_id = 0
+
+            def convert_tokens_to_ids(self, token: str) -> int:
+                return 106 if token == "<turn|>" else 0
+
+        assert _resolve_gemma4_eos_ids(_FakeTok()) == [1, 106]
 
     def test_dry_run_mode_exits_zero_offline(self) -> None:
         dataset_path = REPO_ROOT / "data/abstain_lora/grpo_train.jsonl"

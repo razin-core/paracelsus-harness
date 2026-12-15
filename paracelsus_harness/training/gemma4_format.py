@@ -17,11 +17,54 @@ _THOUGHT_PREFIX_RE = re.compile(r"^.*?<\|channel>thought\s*", re.DOTALL)
 _CODE_FENCE_RE = re.compile(r"^```(?:json)?\s*\n?(.*?)\n?```$", re.DOTALL | re.IGNORECASE)
 
 
+def _extract_last_parameters_json_block(text: str) -> str | None:
+    """Extract the last balanced top-level {...} block if it parses as JSON with 'parameters'."""
+    candidates: list[str] = []
+    depth = 0
+    start_idx = -1
+    in_string = False
+    escaped = False
+
+    for idx, ch in enumerate(text):
+        if in_string:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_string = False
+            continue
+        if ch == '"':
+            in_string = True
+        elif ch == "{":
+            if depth == 0:
+                start_idx = idx
+            depth += 1
+        elif ch == "}" and depth > 0:
+            depth -= 1
+            if depth == 0 and start_idx >= 0:
+                candidates.append(text[start_idx : idx + 1])
+                start_idx = -1
+
+    for block in reversed(candidates):
+        try:
+            parsed = json.loads(block)
+        except (json.JSONDecodeError, ValueError):
+            continue
+        if isinstance(parsed, dict) and isinstance(parsed.get("parameters"), dict):
+            return block
+    return None
+
+
 def _clean_content(text: str) -> str:
     cleaned = text.replace("<turn|>", "").replace("<eos>", "").strip()
     fence_match = _CODE_FENCE_RE.match(cleaned)
     if fence_match is not None:
         return fence_match.group(1).strip()
+    if cleaned and not cleaned.startswith("{"):
+        extracted = _extract_last_parameters_json_block(cleaned)
+        if extracted is not None:
+            return extracted
     return cleaned
 
 

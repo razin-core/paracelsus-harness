@@ -318,6 +318,23 @@ def _dequantize_qlora_model_to_bf16_cpu(q_model: Any) -> Any:
     return q_model
 
 
+def _resolve_gemma4_eos_ids(tokenizer: Any) -> list[int]:
+    """Include both eos_token_id and Gemma 4 <turn|> stop token when available."""
+    eos_ids: list[int] = []
+    eos_id = getattr(tokenizer, "eos_token_id", None)
+    if isinstance(eos_id, int):
+        eos_ids.append(eos_id)
+    elif isinstance(eos_id, (list, tuple)):
+        for tid in eos_id:
+            if isinstance(tid, int) and tid not in eos_ids:
+                eos_ids.append(tid)
+    turn_end_id = tokenizer.convert_tokens_to_ids("<turn|>")
+    unk_id = getattr(tokenizer, "unk_token_id", None)
+    if isinstance(turn_end_id, int) and turn_end_id not in eos_ids and turn_end_id != unk_id:
+        eos_ids.append(turn_end_id)
+    return eos_ids
+
+
 def _load_base_model_and_processor(
     model_id: str,
     *,
@@ -350,19 +367,16 @@ def run_rft_collect(args: argparse.Namespace) -> dict[str, Any]:
         args.model_id, use_4bit=use_4bit, local_files_only=args.local_files_only
     )
     model.eval()
+    model.config.use_cache = True
     processor.tokenizer.padding_side = "left"
     if processor.tokenizer.pad_token_id is None:
         processor.tokenizer.pad_token_id = processor.tokenizer.eos_token_id
     pad_tok = processor.tokenizer.pad_token or "<pad>"
 
-    turn_end_id = processor.tokenizer.convert_tokens_to_ids("<turn|>")
-    eos_ids = [processor.tokenizer.eos_token_id]
-    if (
-        isinstance(turn_end_id, int)
-        and turn_end_id not in eos_ids
-        and turn_end_id != processor.tokenizer.unk_token_id
-    ):
-        eos_ids.append(turn_end_id)
+    eos_ids = _resolve_gemma4_eos_ids(processor.tokenizer)
+    if hasattr(model, "generation_config") and model.generation_config is not None:
+        model.generation_config.eos_token_id = eos_ids
+        model.generation_config.use_cache = True
 
     prompts = _load_jsonl(args.sft_prompts)
     if args.max_samples > 0:
@@ -370,6 +384,11 @@ def run_rft_collect(args: argparse.Namespace) -> dict[str, Any]:
 
     clean_records: list[dict[str, Any]] = []
     coverage_by_calc: Counter[str] = Counter()
+    outcomes_dist: Counter[str] = Counter()
+    violations_counter: Counter[str] = Counter()
+    total_completion_tokens = 0
+    total_scored = 0
+    first_failed_preview: str | None = None
     answerable_kept = 0
     unanswerable_kept = 0
 
@@ -385,7 +404,7 @@ def run_rft_collect(args: argparse.Namespace) -> dict[str, Any]:
                         question=row.get("question"),
                     ),
                     add_generation_prompt=True,
-                    enable_thinking=False,
+                    enable_thinking=bool(args.enable_thinking),
                 )
                 for row in batch_rows
             ]
@@ -394,7 +413,7 @@ def run_rft_collect(args: argparse.Namespace) -> dict[str, Any]:
                 return_tensors="pt",
                 padding=True,
                 truncation=True,
-                max_length=2048,
+                max_length=4096,
                 add_special_tokens=False,
             ).to(model.device)
             input_len = inputs["input_ids"].shape[1]
@@ -407,6 +426,7 @@ def run_rft_collect(args: argparse.Namespace) -> dict[str, Any]:
                 num_return_sequences=args.num_samples,
                 eos_token_id=eos_ids,
                 pad_token_id=processor.tokenizer.pad_token_id,
+                use_cache=True,
             )
             gen_ids = outputs[:, input_len:]
             decoded = [
@@ -421,9 +441,9 @@ def run_rft_collect(args: argparse.Namespace) -> dict[str, Any]:
                     flat_i = row_idx * args.num_samples + k_idx
                     raw_out = decoded[flat_i]
                     _, content = split_gemma4_thought_and_content(raw_out)
-                    if not content or content in seen_content:
-                        continue
                     n_tok = int((gen_ids[flat_i] != processor.tokenizer.pad_token_id).sum().item())
+                    total_completion_tokens += n_tok
+                    total_scored += 1
                     res = score_grpo_completion(
                         content,
                         row["patient_note"],
@@ -431,9 +451,17 @@ def run_rft_collect(args: argparse.Namespace) -> dict[str, Any]:
                         row,
                         completion_tokens=n_tok,
                     )
-                    if res.reward >= args.min_reward:
-                        seen_content.add(content)
-                        candidates.append((n_tok, content, res.reward))
+                    outcomes_dist[res.outcome] += 1
+                    for v_label in res.violations:
+                        violations_counter[v_label] += 1
+                    if res.reward < args.min_reward:
+                        if first_failed_preview is None:
+                            first_failed_preview = raw_out[:200]
+                        continue
+                    if not content or content in seen_content:
+                        continue
+                    seen_content.add(content)
+                    candidates.append((n_tok, content, res.reward))
 
                 candidates.sort(key=lambda item: item[0])
                 for n_tok, content, reward in candidates[: args.top_k]:
@@ -468,9 +496,16 @@ def run_rft_collect(args: argparse.Namespace) -> dict[str, Any]:
     summary = {
         "mode": "rft_collect",
         "prompts_total": len(prompts),
+        "samples_scored": total_scored,
         "clean_traces_kept": len(clean_records),
         "answerable_kept": answerable_kept,
         "unanswerable_kept": unanswerable_kept,
+        "mean_completion_tokens": (
+            round(total_completion_tokens / total_scored, 1) if total_scored else 0.0
+        ),
+        "outcomes_distribution": dict(sorted(outcomes_dist.items())),
+        "top_violations": dict(violations_counter.most_common(10)),
+        "first_failed_completion_preview": first_failed_preview,
         "per_calculator": dict(sorted(coverage_by_calc.items())),
         "output_path": str(args.sft_clean_out),
     }
@@ -538,7 +573,10 @@ def run_sft(args: argparse.Namespace) -> dict[str, Any]:
     def gemma4_sft_collate_fn(examples: list[dict[str, Any]]) -> dict[str, Any]:
         texts = [
             _render_gemma4_chat(
-                processor, ex["messages"], add_generation_prompt=False, enable_thinking=False
+                processor,
+                ex["messages"],
+                add_generation_prompt=False,
+                enable_thinking=bool(args.enable_thinking),
             ).strip()
             for ex in examples
         ]
@@ -578,7 +616,7 @@ def run_sft(args: argparse.Namespace) -> dict[str, Any]:
         gradient_checkpointing_kwargs={"use_reentrant": False},
         dataset_kwargs={"skip_prepare_dataset": True},
         remove_unused_columns=False,
-        report_to="tensorboard",
+        report_to=args.report_to,
         push_to_hub=False,
     )
     trainer = SFTTrainer(
@@ -634,11 +672,21 @@ def run_grpo(args: argparse.Namespace) -> dict[str, Any]:
     else:
         base_model.enable_input_require_grads()
 
+    # Keep model.config.use_cache = False for gradient checkpointing backward pass,
+    # while enabling KV-cache + Gemma 4 <turn|> EOS stop token on generation_config for rollouts.
+    eos_ids = _resolve_gemma4_eos_ids(processor.tokenizer)
+    if hasattr(base_model, "generation_config") and base_model.generation_config is not None:
+        base_model.generation_config.eos_token_id = eos_ids
+        base_model.generation_config.use_cache = True
+
     peft_config: Any = None
     if args.init_adapter is not None:
         base_model = PeftModel.from_pretrained(
             base_model, str(args.init_adapter), is_trainable=True
         )
+        if hasattr(base_model, "generation_config") and base_model.generation_config is not None:
+            base_model.generation_config.eos_token_id = eos_ids
+            base_model.generation_config.use_cache = True
     else:
         target_modules = _discover_lm_target_modules(base_model)
         peft_config = LoraConfig(
@@ -665,7 +713,10 @@ def run_grpo(args: argparse.Namespace) -> dict[str, Any]:
             question=row.get("question"),
         )
         rendered = _render_gemma4_chat(
-            processor, msgs, add_generation_prompt=True, enable_thinking=True
+            processor,
+            msgs,
+            add_generation_prompt=True,
+            enable_thinking=bool(args.enable_thinking),
         )
         if adds_bos and rendered.startswith(bos_tok):
             rendered = rendered[len(bos_tok) :]
@@ -712,7 +763,7 @@ def run_grpo(args: argparse.Namespace) -> dict[str, Any]:
         "gradient_checkpointing": True,
         "gradient_checkpointing_kwargs": {"use_reentrant": False},
         "use_vllm": bool(args.use_vllm),
-        "report_to": "tensorboard",
+        "report_to": args.report_to,
         "push_to_hub": False,
     }
     if args.use_vllm:
@@ -1012,6 +1063,18 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--kl-beta", type=float, default=0.02)
     parser.add_argument("--max-steps", type=int, default=20)
     parser.add_argument("--use-vllm", action="store_true")
+    parser.add_argument(
+        "--enable-thinking",
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help="Enable Gemma 4 thinking channel (default: False for production JSON parity).",
+    )
+    parser.add_argument(
+        "--report-to",
+        choices=("none", "tensorboard"),
+        default="none",
+        help="Trainer telemetry backend (default: none to avoid TensorFlow CPU noise).",
+    )
     return parser
 
 
