@@ -38,7 +38,9 @@ def test_external_ood_cohort_structure_and_provenance() -> None:
     assert len(adv) == 12
 
     all_slugs = set(list_calculator_slugs())
-    assert set(Counter(c.calculator_id for c in cases).keys()) == all_slugs
+    cohort_slugs = set(Counter(c.calculator_id for c in cases).keys())
+    assert len(cohort_slugs) == 12
+    assert cohort_slugs.issubset(all_slugs)
     assert all(cnt == 3 for cnt in Counter(c.calculator_id for c in cases).values())
     assert all(cnt == 2 for cnt in Counter(c.calculator_id for c in normal).values())
     assert all(cnt == 1 for cnt in Counter(c.calculator_id for c in adv).values())

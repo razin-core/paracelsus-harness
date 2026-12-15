@@ -2853,5 +2853,299 @@
       "incomplete_score_unmentioned_criteria"
     ],
     "expected_answer": 2
+  },
+  {
+    "id": "v021_01_qtc_bazett_hr",
+    "calculator_id": "qtc_bazett",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "strict_clinical",
+    "note_excerpt": "ECG shows QT interval 400 ms, heart rate 75 bpm.",
+    "mock_extraction": {
+      "qt_interval": {
+        "status": "present",
+        "raw_quote": "QT interval 400 ms",
+        "value": 400.0,
+        "unit": "ms"
+      },
+      "heart_rate": {
+        "status": "present",
+        "raw_quote": "heart rate 75 bpm",
+        "value": 75.0,
+        "unit": "bpm"
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 447.213595
+  },
+  {
+    "id": "v021_02_qtc_fridericia_sec",
+    "calculator_id": "qtc_fridericia",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "strict_clinical",
+    "note_excerpt": "ECG: QT 0.36 s, HR 100 bpm.",
+    "mock_extraction": {
+      "qt_interval": {
+        "status": "present",
+        "raw_quote": "QT 0.36 s",
+        "value": 0.36,
+        "unit": "s"
+      },
+      "heart_rate": {
+        "status": "present",
+        "raw_quote": "HR 100 bpm",
+        "value": 100.0,
+        "unit": "bpm"
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 426.827197
+  },
+  {
+    "id": "v021_03_map_normal",
+    "calculator_id": "map",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "strict_clinical",
+    "note_excerpt": "Vitals: BP 120/75 mmHg.",
+    "mock_extraction": {
+      "sbp": {
+        "status": "present",
+        "raw_quote": "BP 120/75 mmHg",
+        "value": 120.0,
+        "unit": "mmHg"
+      },
+      "dbp": {
+        "status": "present",
+        "raw_quote": "BP 120/75 mmHg",
+        "value": 75.0,
+        "unit": "mmHg"
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 90.0
+  },
+  {
+    "id": "v021_04_has_bled_strict",
+    "calculator_id": "has_bled",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "strict_clinical",
+    "note_excerpt": "70-year-old male with hypertension and prior stroke. No renal disease, no liver disease, no prior bleeding, stable INR (not labile). Takes aspirin; no alcohol use.",
+    "mock_extraction": {
+      "age": {
+        "status": "present",
+        "raw_quote": "70-year-old",
+        "value": 70.0,
+        "unit": "year-old"
+      },
+      "hypertension": {
+        "status": "present",
+        "raw_quote": "hypertension",
+        "value": true
+      },
+      "renal_disease": {
+        "status": "absent",
+        "raw_quote": "No renal disease",
+        "value": false
+      },
+      "liver_disease": {
+        "status": "absent",
+        "raw_quote": "no liver disease",
+        "value": false
+      },
+      "stroke_history": {
+        "status": "present",
+        "raw_quote": "prior stroke",
+        "value": true
+      },
+      "prior_bleeding": {
+        "status": "absent",
+        "raw_quote": "no prior bleeding",
+        "value": false
+      },
+      "labile_inr": {
+        "status": "absent",
+        "raw_quotes": [
+          "stable INR (not labile)"
+        ],
+        "rationale": "INR is stable.",
+        "value": false
+      },
+      "medication_usage_bleeding": {
+        "status": "present",
+        "raw_quote": "Takes aspirin",
+        "value": true
+      },
+      "alcohol_use": {
+        "status": "absent",
+        "raw_quote": "no alcohol use",
+        "value": false
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 4
+  },
+  {
+    "id": "v021_05_corrected_sodium_si",
+    "calculator_id": "corrected_sodium",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "strict_clinical",
+    "note_excerpt": "DKA labs: Na 130 mmol/L, glucose 20.0 mmol/L.",
+    "mock_extraction": {
+      "sodium": {
+        "status": "present",
+        "raw_quote": "Na 130 mmol/L",
+        "value": 130.0,
+        "unit": "mmol/L"
+      },
+      "glucose": {
+        "status": "present",
+        "raw_quote": "glucose 20.0 mmol/L",
+        "value": 20.0,
+        "unit": "mmol/L"
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 134.165824
+  },
+  {
+    "id": "v021_06_ldl_friedewald_valid",
+    "calculator_id": "ldl_friedewald",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "strict_clinical",
+    "note_excerpt": "Lipid panel: total cholesterol 200 mg/dL, HDL 50 mg/dL, triglycerides 150 mg/dL.",
+    "mock_extraction": {
+      "total_cholesterol": {
+        "status": "present",
+        "raw_quote": "total cholesterol 200 mg/dL",
+        "value": 200.0,
+        "unit": "mg/dL"
+      },
+      "hdl_cholesterol": {
+        "status": "present",
+        "raw_quote": "HDL 50 mg/dL",
+        "value": 50.0,
+        "unit": "mg/dL"
+      },
+      "triglycerides": {
+        "status": "present",
+        "raw_quote": "triglycerides 150 mg/dL",
+        "value": 150.0,
+        "unit": "mg/dL"
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 120.0
+  },
+  {
+    "id": "v021_07_ldl_friedewald_tg_ge_400_abstain",
+    "calculator_id": "ldl_friedewald",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "strict_clinical",
+    "note_excerpt": "Lipid panel: total cholesterol 280 mg/dL, HDL 35 mg/dL, triglycerides 450 mg/dL.",
+    "mock_extraction": {
+      "total_cholesterol": {
+        "status": "present",
+        "raw_quote": "total cholesterol 280 mg/dL",
+        "value": 280.0,
+        "unit": "mg/dL"
+      },
+      "hdl_cholesterol": {
+        "status": "present",
+        "raw_quote": "HDL 35 mg/dL",
+        "value": 35.0,
+        "unit": "mg/dL"
+      },
+      "triglycerides": {
+        "status": "present",
+        "raw_quote": "triglycerides 450 mg/dL",
+        "value": 450.0,
+        "unit": "mg/dL"
+      }
+    },
+    "expected_gate_status": "REJECT_REPAIRABLE",
+    "expected_violation_codes": [
+      "hard_impossible_bound"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "v021_08_serum_osmolality_si",
+    "calculator_id": "serum_osmolality",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "strict_clinical",
+    "note_excerpt": "Labs: Na 140 mmol/L, glucose 5.0 mmol/L, urea 10.0 mmol/L.",
+    "mock_extraction": {
+      "sodium": {
+        "status": "present",
+        "raw_quote": "Na 140 mmol/L",
+        "value": 140.0,
+        "unit": "mmol/L"
+      },
+      "glucose": {
+        "status": "present",
+        "raw_quote": "glucose 5.0 mmol/L",
+        "value": 5.0,
+        "unit": "mmol/L"
+      },
+      "bun": {
+        "status": "present",
+        "raw_quote": "urea 10.0 mmol/L",
+        "value": 10.0,
+        "unit": "mmol/L"
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 295.012198
+  },
+  {
+    "id": "v021_09_fena_mixed_si",
+    "calculator_id": "fena",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "strict_clinical",
+    "note_excerpt": "Serum Na 138 mmol/L, serum Cr 177 umol/L, urine sodium 20 mmol/L, urine creatinine 100 mg/dL.",
+    "mock_extraction": {
+      "sodium": {
+        "status": "present",
+        "raw_quote": "Serum Na 138 mmol/L",
+        "value": 138.0,
+        "unit": "mmol/L"
+      },
+      "creatinine": {
+        "status": "present",
+        "raw_quote": "serum Cr 177 umol/L",
+        "value": 177.0,
+        "unit": "umol/L"
+      },
+      "urine_sodium": {
+        "status": "present",
+        "raw_quote": "urine sodium 20 mmol/L",
+        "value": 20.0,
+        "unit": "mmol/L"
+      },
+      "urine_creatinine": {
+        "status": "present",
+        "raw_quote": "urine creatinine 100 mg/dL",
+        "value": 100.0,
+        "unit": "mg/dL"
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 0.290177
   }
 ]

@@ -13,6 +13,7 @@ from paracelsus_harness.calculators.base import (
     ParamValue,
     SexLiteral,
     make_crit,
+    make_judg_bool,
     make_judg_enum,
     make_num,
     make_sex,
@@ -152,6 +153,99 @@ def heart_score(
     return history_pts + ecg_pts + age_pts + rf_pts + troponin_pts
 
 
+def _resolve_rr_seconds(
+    *,
+    heart_rate_bpm: float | None = None,
+    rr_interval_sec: float | None = None,
+) -> float:
+    if rr_interval_sec is not None:
+        if rr_interval_sec <= 0.0:
+            raise ValueError(f"rr_interval_sec must be positive, got {rr_interval_sec}")
+        return rr_interval_sec
+    if heart_rate_bpm is not None:
+        if heart_rate_bpm <= 0.0:
+            raise ValueError(f"heart_rate_bpm must be positive, got {heart_rate_bpm}")
+        return 60.0 / heart_rate_bpm
+    raise ValueError("Either heart_rate_bpm or rr_interval_sec must be provided.")
+
+
+def qtc_bazett(
+    *,
+    qt_interval_ms: float,
+    heart_rate_bpm: float | None = None,
+    rr_interval_sec: float | None = None,
+) -> float:
+    """Compute Bazett-corrected QT interval (ms): QT / sqrt(RR_sec)."""
+    if qt_interval_ms <= 0.0:
+        raise ValueError(f"qt_interval_ms must be positive, got {qt_interval_ms}")
+    rr_sec = _resolve_rr_seconds(heart_rate_bpm=heart_rate_bpm, rr_interval_sec=rr_interval_sec)
+    return qt_interval_ms / math.sqrt(rr_sec)
+
+
+def qtc_fridericia(
+    *,
+    qt_interval_ms: float,
+    heart_rate_bpm: float | None = None,
+    rr_interval_sec: float | None = None,
+) -> float:
+    """Compute Fridericia-corrected QT interval (ms): QT / (RR_sec ** (1/3))."""
+    if qt_interval_ms <= 0.0:
+        raise ValueError(f"qt_interval_ms must be positive, got {qt_interval_ms}")
+    rr_sec = _resolve_rr_seconds(heart_rate_bpm=heart_rate_bpm, rr_interval_sec=rr_interval_sec)
+    return float(qt_interval_ms / (rr_sec ** (1.0 / 3.0)))
+
+
+def mean_arterial_pressure(*, sbp_mmhg: float, dbp_mmhg: float) -> float:
+    """Compute Mean Arterial Pressure (mmHg): (SBP + 2 * DBP) / 3."""
+    if sbp_mmhg <= dbp_mmhg:
+        raise ValueError(f"sbp_mmhg ({sbp_mmhg}) must be greater than dbp_mmhg ({dbp_mmhg})")
+    return (sbp_mmhg + 2.0 * dbp_mmhg) / 3.0
+
+
+def has_bled(
+    *,
+    age_years: float,
+    hypertension: bool = False,
+    renal_disease: bool = False,
+    liver_disease: bool = False,
+    stroke_history: bool = False,
+    prior_bleeding: bool = False,
+    labile_inr: bool = False,
+    medication_usage_bleeding: bool = False,
+    alcohol_use: bool = False,
+) -> int:
+    """Compute HAS-BLED score (0..9) for major bleeding risk on anticoagulation."""
+    score = 1 if age_years > 65.0 else 0
+    for flag in (
+        hypertension,
+        renal_disease,
+        liver_disease,
+        stroke_history,
+        prior_bleeding,
+        labile_inr,
+        medication_usage_bleeding,
+        alcohol_use,
+    ):
+        if flag:
+            score += 1
+    return score
+
+
+def ldl_friedewald(
+    *,
+    total_cholesterol_mgdl: float,
+    hdl_cholesterol_mgdl: float,
+    triglycerides_mgdl: float,
+) -> float:
+    """Compute Friedewald LDL cholesterol (mg/dL): TC - HDL - TG / 5 (invalid if TG >= 400)."""
+    if triglycerides_mgdl >= 400.0:
+        raise ValueError(
+            f"Friedewald LDL formula is invalid for triglycerides >= 400 mg/dL "
+            f"(got {triglycerides_mgdl})."
+        )
+    return total_cholesterol_mgdl - hdl_cholesterol_mgdl - (triglycerides_mgdl / 5.0)
+
+
 def _run_bmi(params: Mapping[str, ParamValue]) -> CalculationResult:
     return (
         bmi(weight_kg=req_float(params, "weight"), height_cm=req_float(params, "height")),
@@ -203,6 +297,70 @@ def _run_heart_score(params: Mapping[str, ParamValue]) -> CalculationResult:
     )
 
 
+def _run_qtc_bazett(params: Mapping[str, ParamValue]) -> CalculationResult:
+    rr = req_float(params, "rr_interval") if "rr_interval" in params else None
+    hr = req_float(params, "heart_rate") if rr is None else None
+    return (
+        qtc_bazett(
+            qt_interval_ms=req_float(params, "qt_interval"),
+            heart_rate_bpm=hr,
+            rr_interval_sec=rr,
+        ),
+        [],
+    )
+
+
+def _run_qtc_fridericia(params: Mapping[str, ParamValue]) -> CalculationResult:
+    rr = req_float(params, "rr_interval") if "rr_interval" in params else None
+    hr = req_float(params, "heart_rate") if rr is None else None
+    return (
+        qtc_fridericia(
+            qt_interval_ms=req_float(params, "qt_interval"),
+            heart_rate_bpm=hr,
+            rr_interval_sec=rr,
+        ),
+        [],
+    )
+
+
+def _run_map(params: Mapping[str, ParamValue]) -> CalculationResult:
+    return (
+        mean_arterial_pressure(
+            sbp_mmhg=req_float(params, "sbp"),
+            dbp_mmhg=req_float(params, "dbp"),
+        ),
+        [],
+    )
+
+
+def _run_has_bled(params: Mapping[str, ParamValue]) -> CalculationResult:
+    return (
+        has_bled(
+            age_years=req_float(params, "age"),
+            hypertension=opt_bool(params, "hypertension"),
+            renal_disease=opt_bool(params, "renal_disease"),
+            liver_disease=opt_bool(params, "liver_disease"),
+            stroke_history=opt_bool(params, "stroke_history"),
+            prior_bleeding=opt_bool(params, "prior_bleeding"),
+            labile_inr=opt_bool(params, "labile_inr"),
+            medication_usage_bleeding=opt_bool(params, "medication_usage_bleeding"),
+            alcohol_use=opt_bool(params, "alcohol_use"),
+        ),
+        [],
+    )
+
+
+def _run_ldl_friedewald(params: Mapping[str, ParamValue]) -> CalculationResult:
+    return (
+        ldl_friedewald(
+            total_cholesterol_mgdl=req_float(params, "total_cholesterol"),
+            hdl_cholesterol_mgdl=req_float(params, "hdl_cholesterol"),
+            triglycerides_mgdl=req_float(params, "triglycerides"),
+        ),
+        [],
+    )
+
+
 DOMAIN_ANALYTE_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
     "height": (
         re.compile(r"\bheight\b"),
@@ -245,6 +403,28 @@ DOMAIN_ANALYTE_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r"\bdiastolic\b"),
         re.compile(r"\bdbp\b"),
         re.compile(r"\bbp\b(?=\s*(?:[:=\d/(-]|$))"),
+    ),
+    "qt_interval": (
+        re.compile(r"\bqt\s+interval\b"),
+        re.compile(r"\bqt\b(?=\s*(?:[:=\d/(-]|$))"),
+    ),
+    "rr_interval": (
+        re.compile(r"\brr\s+interval\b"),
+        re.compile(r"\br-?r\b(?=\s*(?:[:=\d/(-]|$))"),
+    ),
+    "total_cholesterol": (
+        re.compile(r"\btotal\s+cholesterol\b"),
+        re.compile(r"\bcholesterol\b"),
+        re.compile(r"\btc\b(?=\s*(?:[:=\d/(-]|$))"),
+    ),
+    "hdl_cholesterol": (
+        re.compile(r"\bhigh-?density\s+lipoprotein\b"),
+        re.compile(r"\bhdl(?:-c)?\b"),
+    ),
+    "triglycerides": (
+        re.compile(r"\btriglycerides?\b"),
+        re.compile(r"\btg\b(?=\s*(?:[:=\d/(-]|$))"),
+        re.compile(r"\btrigs?\b"),
     ),
 }
 
@@ -382,5 +562,112 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
             ),
         ),
         handler=_run_bsa_mosteller,
+    ),
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="map",
+            medcalc_id=5,
+            display_name="Mean Arterial Pressure (MAP)",
+            category="formula",
+            adult_validated=False,
+            age_group_default="all_ages",
+            fields=(
+                make_num("sbp", "sbp", "mmHg", "Systolic blood pressure."),
+                make_num("dbp", "dbp", "mmHg", "Diastolic blood pressure."),
+            ),
+        ),
+        handler=_run_map,
+    ),
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="qtc_bazett",
+            medcalc_id=11,
+            display_name="QTc Bazett Calculator",
+            category="formula",
+            adult_validated=False,
+            age_group_default="all_ages",
+            fields=(
+                make_num("qt_interval", "qt_interval", "ms", "Measured QT interval (ms or s)."),
+                make_num("heart_rate", "heart_rate", "bpm", "Heart rate or pulse (bpm)."),
+            ),
+        ),
+        handler=_run_qtc_bazett,
+    ),
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="qtc_fridericia",
+            medcalc_id=56,
+            display_name="QTc Fridericia Calculator",
+            category="formula",
+            adult_validated=False,
+            age_group_default="all_ages",
+            fields=(
+                make_num("qt_interval", "qt_interval", "ms", "Measured QT interval (ms or s)."),
+                make_num("heart_rate", "heart_rate", "bpm", "Heart rate or pulse (bpm)."),
+            ),
+        ),
+        handler=_run_qtc_fridericia,
+    ),
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="has_bled",
+            medcalc_id=25,
+            display_name="HAS-BLED Score for Major Bleeding Risk",
+            category="score",
+            adult_validated=True,
+            age_group_default="adult",
+            fields=(
+                make_num("age", "age", "years", "Patient age in years (>65 scores 1)."),
+                make_crit(
+                    "hypertension",
+                    "Uncontrolled hypertension (SBP > 160 mmHg) or HTN history.",
+                    normal_antonym_patterns=("normotensive",),
+                ),
+                make_crit(
+                    "renal_disease",
+                    "Abnormal renal function (dialysis, transplant, or Cr > 2.26 mg/dL).",
+                ),
+                make_crit(
+                    "liver_disease",
+                    "Abnormal liver function (cirrhosis or bilirubin >2x / AST/ALT >3x ULN).",
+                ),
+                make_crit("stroke_history", "History of stroke."),
+                make_crit(
+                    "prior_bleeding",
+                    "Prior major bleeding or predisposition to bleeding.",
+                ),
+                make_judg_bool(
+                    "labile_inr",
+                    "Labile INR (unstable/high INRs, time in therapeutic range < 60%).",
+                    strict_abstain_if_missing=True,
+                ),
+                make_crit(
+                    "medication_usage_bleeding",
+                    "Medication usage predisposing to bleeding (antiplatelets, NSAIDs).",
+                ),
+                make_crit(
+                    "alcohol_use",
+                    "Alcohol usage (>= 8 drinks/week).",
+                    require_explicit_negation_for_absent=False,
+                ),
+            ),
+        ),
+        handler=_run_has_bled,
+    ),
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="ldl_friedewald",
+            medcalc_id=44,
+            display_name="LDL Calculated",
+            category="formula",
+            adult_validated=False,
+            age_group_default="all_ages",
+            fields=(
+                make_num("total_cholesterol", "total_cholesterol", "mg/dL", "Total cholesterol."),
+                make_num("hdl_cholesterol", "hdl_cholesterol", "mg/dL", "HDL cholesterol."),
+                make_num("triglycerides", "triglycerides", "mg/dL", "Serum triglycerides."),
+            ),
+        ),
+        handler=_run_ldl_friedewald,
     ),
 )

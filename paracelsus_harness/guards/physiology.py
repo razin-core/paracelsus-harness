@@ -181,6 +181,27 @@ def run_physiology_guard(
                 )
             )
 
+    if spec.slug == "ldl_friedewald" and "triglycerides" in normalized_params:
+        tg_raw = normalized_params["triglycerides"]
+        if (
+            isinstance(tg_raw, (int, float))
+            and not isinstance(tg_raw, bool)
+            and float(tg_raw) >= 400.0
+        ):
+            violations.append(
+                GuardViolation(
+                    gate="physiology_guard",
+                    field_name="triglycerides",
+                    code="hard_impossible_bound",
+                    message=(
+                        f"Friedewald LDL formula is invalid when triglycerides >= 400 mg/dL "
+                        f"(got {float(tg_raw):.1f} mg/dL)."
+                    ),
+                    extracted_value=float(tg_raw),
+                    extracted_unit="mg/dL",
+                )
+            )
+
     status, passed = compute_guard_status(violations, bool(clinical_flags))
     return GuardResult(
         status=status,

@@ -276,6 +276,131 @@
           "offset": 2.152
         }
       }
+    },
+    "qt_interval": {
+      "canonical_unit": "ms",
+      "conversions": {
+        "ms": {
+          "aliases": ["ms", "msec", "msecs", "millisecond", "milliseconds", "мс"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "s": {
+          "aliases": ["s", "sec", "secs", "second", "seconds", "с"],
+          "scale": 1000.0,
+          "offset": 0.0
+        }
+      }
+    },
+    "rr_interval": {
+      "canonical_unit": "s",
+      "conversions": {
+        "s": {
+          "aliases": ["s", "sec", "secs", "second", "seconds", "с"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "ms": {
+          "aliases": ["ms", "msec", "msecs", "millisecond", "milliseconds", "мс"],
+          "scale": 0.001,
+          "offset": 0.0
+        }
+      }
+    },
+    "glucose": {
+      "canonical_unit": "mg/dL",
+      "conversions": {
+        "mg/dL": {
+          "aliases": ["mg/dl", "mg/dL", "mg%"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "mmol/L": {
+          "aliases": ["mmol/l", "mmol/L", "ммоль/л", "ммоль/Л"],
+          "scale": 18.0182,
+          "offset": 0.0
+        }
+      }
+    },
+    "total_cholesterol": {
+      "canonical_unit": "mg/dL",
+      "conversions": {
+        "mg/dL": {
+          "aliases": ["mg/dl", "mg/dL"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "mmol/L": {
+          "aliases": ["mmol/l", "mmol/L", "ммоль/л", "ммоль/Л"],
+          "scale": 38.67,
+          "offset": 0.0
+        }
+      }
+    },
+    "hdl_cholesterol": {
+      "canonical_unit": "mg/dL",
+      "conversions": {
+        "mg/dL": {
+          "aliases": ["mg/dl", "mg/dL"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "mmol/L": {
+          "aliases": ["mmol/l", "mmol/L", "ммоль/л", "ммоль/Л"],
+          "scale": 38.67,
+          "offset": 0.0
+        }
+      }
+    },
+    "triglycerides": {
+      "canonical_unit": "mg/dL",
+      "conversions": {
+        "mg/dL": {
+          "aliases": ["mg/dl", "mg/dL"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "mmol/L": {
+          "aliases": ["mmol/l", "mmol/L", "ммоль/л", "ммоль/Л"],
+          "scale": 88.57,
+          "offset": 0.0
+        }
+      }
+    },
+    "urine_sodium": {
+      "canonical_unit": "mEq/L",
+      "conversions": {
+        "mEq/L": {
+          "aliases": ["meq/l", "mEq/L"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "mmol/L": {
+          "aliases": ["mmol/l", "mmol/L", "ммоль/л", "ммоль/Л"],
+          "scale": 1.0,
+          "offset": 0.0
+        }
+      }
+    },
+    "urine_creatinine": {
+      "canonical_unit": "mg/dL",
+      "conversions": {
+        "mg/dL": {
+          "aliases": ["mg/dl", "mg/dL"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "umol/L": {
+          "aliases": ["µmol/L", "μmol/L", "umol/L", "umol/l", "mcmol/L", "mcmol/l", "мкмоль/л", "мкмоль/Л"],
+          "scale": 0.011312,
+          "offset": 0.0
+        },
+        "mmol/L": {
+          "aliases": ["mmol/l", "mmol/L", "ммоль/л", "ммоль/Л"],
+          "scale": 11.312,
+          "offset": 0.0
+        }
+      }
     }
   }
 }

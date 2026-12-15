@@ -11,18 +11,20 @@
 
 **Core Principle:** *The model extracts the evidence. Deterministic code decides what unlocks.*
 
-Deterministic clinical parameter extraction and verification harness for evaluating open-weight medical LLMs (`Gemma 4` vs `MedGemma 2`) on the Tier-1 slice of `nsk7153/MedCalc-Bench-Verified` (12 calculators, 240 cases) and a 36-case curated synthetic OOD & adversarial regression suite.
+Deterministic clinical parameter extraction and verification harness for evaluating open-weight medical LLMs (`Gemma 4` vs `MedGemma 2`) across **20 versioned clinical calculators** (12 Tier-1 + 8 `v0.2.1` cardiology/nephrology calculators from `nsk7153/MedCalc-Bench-Verified`, plus a 36-case curated synthetic OOD & adversarial regression suite).
 
-## Architecture (`v0.2.0`, `GUARD_VERSION = 0.2.0`)
+## Architecture (`v0.2.1`, `GUARD_VERSION = 0.3.0`)
 
 1. **LLM Extraction Only:** The model extracts verbatim quotes (`raw_quote` / `raw_quotes`) and raw values/units via GBNF / `LL_GUIDANCE` constrained JSON Schema (`extraction_notes -> parameters -> [z_model_calculated_answer in eval mode]`). The model never performs final arithmetic or unit conversion.
 2. **Three Deterministic Gates:**
-   - **Gate 1 (`grounding_guard`):** NFKC + whitespace-collapsed normalization with exact `norm_to_orig` character offsets back to the unnormalized `Patient Note`, numeric & unit-in-quote verification (`ft_in` compound height, `mg/dL_urea` token checks), nearest-preceding analyte-anchor conflict check (`analyte_anchor_mismatch`), symmetric `absent` negation verification (`absent_without_negation_evidence` + `normal_antonym_patterns`), contrastive `", but"` override, temporal mode filtering (`temporally_unresolved`), per-field `allow_family_history`, and 4-state `CriterionStatus`.
-   - **Gate 2 (`unit_guard`):** Strict `(analyte_id, unit_from, unit_to)` conversion from `paracelsus_harness/specs/units.json`, `parse_compound_height_to_cm`, and `BUN` vs `Urea` protection.
-   - **Gate 3 (`physiology_guard`):** Two-tier bounds (`hard_impossible_bounds` vs `critical_clinical_flags`), age-group profiles (`adult` / `pediatric` / `all_ages`), `sbp > dbp` invariant, and `population_warning` / `population_mismatch_strict` for `age < 18`.
-3. **Programmatic `Partial Freeze`, `PARTIAL` Contract & Fail-Closed `ABSTAIN`:**
-   - Verified Turn-0 fields (including valid `not_mentioned` criteria) are programmatically frozen across Targeted Repair turns (`K = 2`) without mutating the JSON Schema grammar.
-   - Default `missing_criterion_policy = "strict_clinical"` in `ParacelsusEngine` and `paracelsus run`: mandatory judgment omissions fail closed to `ABSTAIN`; unmentioned optional criteria return **`PARTIAL`** (surfacing `unmentioned_fields` for deterministic clinician completion via `resume_with_operator_inputs(...)` without re-invoking the LLM, or `ABSTAIN` when `--abstain-on-incomplete` is passed).
+   - **Gate 1 (`grounding_guard`):** NFKC + whitespace-collapsed normalization with exact `norm_to_orig` character offsets back to the unnormalized `Patient Note`, numeric & unit-in-quote verification (`ft_in` compound height, `mg/dL_urea` token checks), nearest-preceding analyte-anchor conflict check (`analyte_anchor_mismatch`, clause/number-bounded suffix + `anchor_vacuous_rate`), symmetric `absent` negation verification (`absent_without_negation_evidence` + `normal_antonym_patterns`, S-01 standalone `normal`/`not` hardening), clause-scoped post-negation, contrastive `", but"` override, temporal mode filtering (`temporally_unresolved`), per-field `allow_family_history`, and 4-state `CriterionStatus`.
+   - **Gate 2 (`unit_guard`):** Strict `(analyte_id, unit_from, unit_to)` conversion from `paracelsus_harness/specs/units.json` (including Cyrillic SI aliases `ммоль/л`, `мкмоль/л`, `г/л`), `parse_compound_height_to_cm`, and `BUN` vs `Urea` protection.
+   - **Gate 3 (`physiology_guard`):** Two-tier bounds (`hard_impossible_bounds` vs `critical_clinical_flags`), age-group profiles (`adult` / `pediatric` / `all_ages`), `sbp > dbp` invariant (`related_fields=["dbp"]`), Friedewald LDL applicability (`TG < 400 mg/dL`), and `population_warning` / `population_mismatch_strict` for `age < 18`.
+3. **Programmatic `Partial Freeze`, `PARTIAL` Interval Contract & Fail-Closed `ABSTAIN`:**
+   - Verified Turn-0 fields (including valid `not_mentioned` criteria) are programmatically frozen across Targeted Repair turns (`K = 2`) with cross-field unfreezing (`related_fields`) and `(field_name, code)` early-stop.
+   - Default `missing_criterion_policy = "strict_clinical"` in `ParacelsusEngine` and `paracelsus run`: mandatory judgment omissions fail closed to `ABSTAIN`; unmentioned optional criteria return **`PARTIAL`** with `calculated_answer = None`, `provisional_answer`, deterministic **`answer_bounds` (`min`/`max` over `2^k` boolean combinations for `k ≤ 8`)**, and `resume_with_operator_inputs(...)` (requiring explicit `{"value", "unit"}` for numeric inputs unless `assume_canonical_units=True`).
+   - CLI operating presets: `--preset safety` (`M2`, `K = 0`) vs `--preset coverage` (`M3`, `K = 2`).
+   - Metadata deprecation markers (`R-11`): `meld_na_2016` carries `superseded_by = "meld_3_0"`.
    - `--redact-traces` enforces a **deny-by-default allowlist**, replacing all free-text fields (`raw_quote`, `raw_response_text`, `extraction_notes`, `rationale`, `repair_feedback_sent`, `GuardViolation.message`) with `{"sha256": ..., "len": ...}` digests.
 
 ## Quickstart

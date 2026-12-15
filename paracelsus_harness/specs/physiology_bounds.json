@@ -222,6 +222,86 @@
           "critical_high": {"threshold": 120.0, "flag_code": "severe_diastolic_htn"}
         }
       }
+    },
+    "qt_interval": {
+      "unit": "ms",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [100.0, 900.0],
+          "critical_low": {"threshold": 250.0, "flag_code": "short_qt"},
+          "critical_high": {"threshold": 500.0, "flag_code": "prolonged_qt"}
+        }
+      }
+    },
+    "rr_interval": {
+      "unit": "s",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [0.18, 4.0],
+          "critical_low": {"threshold": 0.35, "flag_code": "severe_tachycardia_rr"},
+          "critical_high": {"threshold": 1.5, "flag_code": "severe_bradycardia_rr"}
+        }
+      }
+    },
+    "glucose": {
+      "unit": "mg/dL",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [10.0, 2000.0],
+          "critical_low": {"threshold": 54.0, "flag_code": "critical_hypoglycemia"},
+          "critical_high": {"threshold": 400.0, "flag_code": "severe_hyperglycemia"}
+        }
+      }
+    },
+    "total_cholesterol": {
+      "unit": "mg/dL",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [30.0, 1500.0],
+          "critical_low": null,
+          "critical_high": {"threshold": 400.0, "flag_code": "severe_hypercholesterolemia"}
+        }
+      }
+    },
+    "hdl_cholesterol": {
+      "unit": "mg/dL",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [5.0, 250.0],
+          "critical_low": {"threshold": 20.0, "flag_code": "severe_hypoalphalipoproteinemia"},
+          "critical_high": null
+        }
+      }
+    },
+    "triglycerides": {
+      "unit": "mg/dL",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [10.0, 10000.0],
+          "critical_low": null,
+          "critical_high": {"threshold": 500.0, "flag_code": "severe_hypertriglyceridemia"}
+        }
+      }
+    },
+    "urine_sodium": {
+      "unit": "mEq/L",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [1.0, 400.0],
+          "critical_low": null,
+          "critical_high": null
+        }
+      }
+    },
+    "urine_creatinine": {
+      "unit": "mg/dL",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [1.0, 600.0],
+          "critical_low": null,
+          "critical_high": null
+        }
+      }
     }
   }
 }

@@ -273,7 +273,7 @@ def test_cli_doctor_reports_profile_and_specs() -> None:
     res = runner.invoke(app, ["doctor"])
     assert res.exit_code == 0
     payload = json.loads(res.stdout)
-    assert payload["calculators_registered"] == 12
+    assert payload["calculators_registered"] == 20
     assert payload["specs_present"]["units.json"] is True
     assert payload["specs_present"]["physiology_bounds.json"] is True
     assert payload["specs_present"]["conformance_tests.json"] is True

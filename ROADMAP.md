@@ -20,6 +20,11 @@
   - Full 240-case in-process **`LiteRT-LM`** (`litert-lm==0.20.1`, `NoRepeatNgramConfig(6, 16)`) vs `llama-server` head-to-head benchmark on 2-core ARM64 CPU (`VmHWM = 5.00 GiB`).
   - Curated synthetic 36-case External OOD & Adversarial Gate-3 regression suite (`12/12` `100.0%` adversarial recall, `9/9` Gate-3 specific recall, `0.0%` normal FAR, `0` leaks).
 
+## v0.2.1 (Ready for Release — Core Contract `GUARD_VERSION = 0.3.0` + 20 Calculators)
+- **Domain-Split Architecture:** Modular `calculators/{base,cardiology,nephrology,critical_care,hepatology,hematology}.py` with auto-assembled `CALCULATOR_REGISTRY` / `CALCULATOR_DISPATCH` (1-to-1 slug parity) and `meld_na_2016.superseded_by = "meld_3_0"` (`R-11`).
+- **Frozen Core Contract (`GUARD_VERSION = 0.3.0`):** `(field_name, code)` repair early-stop, `PARTIAL` `answer_bounds` (`min`/`max` over `2^k`, `k ≤ 8`, `calculated_answer = None`, `provisional_answer`), cross-field `related_fields` Partial Freeze unfreezing (`S-06`), strict unit-tagged operator numeric inputs (`S-08.1`), Gate 1 precision (`S-01` fail-closed, `S-02` warning-only, `S-03` clause/number-bounded anchors + `anchor_vacuous_rate`), `S-07` offline `M2_raw -> M2_convert` + exact McNemar test + effective `repair_regressions_by_class`, and CLI `--preset safety | coverage`.
+- **+8 Verified Calculators (20 total, `MedCalc-Bench-Verified` parity):** `qtc_bazett`, `qtc_fridericia`, `map`, `has_bled`, `corrected_sodium` (Katz +1.6), `ldl_friedewald` (Gate 3 `TG >= 400 mg/dL` abstain), `serum_osmolality`, and `fena`, plus Cyrillic SI unit aliases (`ммоль/л`, `мкмоль/л`, `г/л`).
+
 ## v0.3 / Companion Packages (Post-`v0.2.0`)
 - **Sub-Criteria Decomposition for `HEART Score`:** Decompose `ecg` into verifiable boolean sub-criteria computed deterministically in Python.
 - **Thin Optional `paracelsus-mcp` Wrapper:** Expose calculators as external deterministic MCP tools (outside-in integration, default-deny host policy).
