@@ -62,9 +62,15 @@ export default function App() {
   const [resumeError, setResumeError] = useState<string | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
 
-  const [activeField, setActiveField] = useState<string | null>(null);
-  const [lockedField, setLockedField] = useState<string | null>(null);
+  const [activeFields, setActiveFields] = useState<string[]>([]);
+  const [lockedFields, setLockedFields] = useState<string[]>([]);
   const [paletteOpen, setPaletteOpen] = useState(false);
+
+  const toggleLockedFields = useCallback((fields: string[]) => {
+    setLockedFields((prev) =>
+      prev.length === fields.length && prev.every((f, idx) => f === fields[idx]) ? [] : fields
+    );
+  }, []);
   const [railOpen, setRailOpen] = useState(true);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const mobileDrawerRef = useRef<HTMLDialogElement | null>(null);
@@ -168,8 +174,8 @@ export default function App() {
     let cancelled = false;
     setLoadingDetail(true);
     setResumeError(null);
-    setActiveField(null);
-    setLockedField(null);
+    setActiveFields([]);
+    setLockedFields([]);
     fetchCaseDetail(activeRunId, activeCaseId)
       .then((detail) => {
         if (cancelled) return;
@@ -675,26 +681,22 @@ export default function App() {
                     <div id="pane-source-note" className="note-anchor-wrap">
                       <EvidenceNoteViewer
                         detail={caseDetail}
-                        activeField={activeField}
-                        lockedField={lockedField}
-                        onHoverField={setActiveField}
-                        onSelectField={(field) =>
-                          setLockedField((prev) => (prev === field ? null : field))
-                        }
+                        activeFields={activeFields}
+                        lockedFields={lockedFields}
+                        onHoverFields={setActiveFields}
+                        onSelectFields={toggleLockedFields}
                       />
                     </div>
                     <VerificationPanel
                       detail={caseDetail}
                       calculator={calculatorBySlug.get(caseDetail.calculator_id)}
-                      activeField={activeField}
-                      lockedField={lockedField}
+                      activeFields={activeFields}
+                      lockedFields={lockedFields}
                       isOverridden={isOverridden}
                       submittingResume={submittingResume}
                       resumeError={resumeError}
-                      onHoverField={setActiveField}
-                      onSelectField={(field) =>
-                        setLockedField((prev) => (prev === field ? null : field))
-                      }
+                      onHoverFields={setActiveFields}
+                      onSelectFields={toggleLockedFields}
                       onResume={handleResume}
                       onResetReplay={handleResetReplay}
                     />

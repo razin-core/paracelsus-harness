@@ -10,18 +10,18 @@ import { buildAtomicSegments, type AnnotatedSpan } from "../utils/spanSegments";
 
 interface EvidenceNoteViewerProps {
   detail: CaseDetailResponse;
-  activeField: string | null;
-  lockedField: string | null;
-  onHoverField: (field: string | null) => void;
-  onSelectField: (field: string) => void;
+  activeFields: string[];
+  lockedFields: string[];
+  onHoverFields: (fields: string[]) => void;
+  onSelectFields: (fields: string[]) => void;
 }
 
 export function EvidenceNoteViewer({
   detail,
-  activeField,
-  lockedField,
-  onHoverField,
-  onSelectField,
+  activeFields,
+  lockedFields,
+  onHoverFields,
+  onSelectFields,
 }: EvidenceNoteViewerProps) {
   const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -54,7 +54,7 @@ export function EvidenceNoteViewer({
   );
 
   useEffect(() => {
-    const targetField = activeField ?? lockedField;
+    const targetField = activeFields[0] ?? lockedFields[0];
     if (!targetField || !containerRef.current) return;
     const el = containerRef.current.querySelector<HTMLElement>(
       `[data-fields~="${CSS.escape(targetField)}"]`
@@ -62,9 +62,9 @@ export function EvidenceNoteViewer({
     if (el) {
       el.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
-  }, [activeField, lockedField]);
+  }, [activeFields, lockedFields]);
 
-  const highlightedField = activeField ?? lockedField;
+  const highlightedFields = activeFields.length > 0 ? activeFields : lockedFields;
 
   return (
     <section className="pane pane-note" aria-label={t("noteTitle")}>
@@ -104,8 +104,7 @@ export function EvidenceNoteViewer({
                 return <span key={seg.key}>{seg.text}</span>;
               }
               const fieldNames = seg.spans.map((s) => s.field_name);
-              const isHighlighted =
-                highlightedField !== null && fieldNames.includes(highlightedField);
+              const isHighlighted = fieldNames.some((f) => highlightedFields.includes(f));
               const tooltipText = seg.spans
                 .map((s) => {
                   const val = detail.normalized_params[s.field_name];
@@ -122,11 +121,11 @@ export function EvidenceNoteViewer({
                   data-fields={fieldNames.join(" ")}
                   className={`evidence-span tone-${seg.primaryTone}${isHighlighted ? " is-active" : ""}`}
                   title={tooltipText}
-                  onMouseEnter={() => onHoverField(fieldNames[0])}
-                  onMouseLeave={() => onHoverField(null)}
-                  onFocus={() => onHoverField(fieldNames[0])}
-                  onBlur={() => onHoverField(null)}
-                  onClick={() => onSelectField(fieldNames[0])}
+                  onMouseEnter={() => onHoverFields(fieldNames)}
+                  onMouseLeave={() => onHoverFields([])}
+                  onFocus={() => onHoverFields(fieldNames)}
+                  onBlur={() => onHoverFields([])}
+                  onClick={() => onSelectFields(fieldNames)}
                 >
                   {seg.text}
                 </button>
@@ -142,10 +141,10 @@ export function EvidenceNoteViewer({
                   <li key={`${s.field_name}-${idx}`}>
                     <button
                       type="button"
-                      className={`quote-fallback-item${highlightedField === s.field_name ? " is-active" : ""}`}
-                      onMouseEnter={() => onHoverField(s.field_name)}
-                      onMouseLeave={() => onHoverField(null)}
-                      onClick={() => onSelectField(s.field_name)}
+                      className={`quote-fallback-item${highlightedFields.includes(s.field_name) ? " is-active" : ""}`}
+                      onMouseEnter={() => onHoverFields([s.field_name])}
+                      onMouseLeave={() => onHoverFields([])}
+                      onClick={() => onSelectFields([s.field_name])}
                     >
                       <span className="mono">{s.field_name}</span>
                       <span>“{s.raw_quote}”</span>

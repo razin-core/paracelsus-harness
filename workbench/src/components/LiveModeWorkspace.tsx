@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertCircle,
@@ -53,8 +53,15 @@ export function LiveModeWorkspace({
 
   const [submittingResume, setSubmittingResume] = useState(false);
   const [resumeError, setResumeError] = useState<string | null>(null);
-  const [activeField, setActiveField] = useState<string | null>(null);
-  const [lockedField, setLockedField] = useState<string | null>(null);
+  const [activeFields, setActiveFields] = useState<string[]>([]);
+  const [lockedFields, setLockedFields] = useState<string[]>([]);
+  const presetInitializedRef = useRef(false);
+
+  const toggleLockedFields = useCallback((fields: string[]) => {
+    setLockedFields((prev) =>
+      prev.length === fields.length && prev.every((f, idx) => f === fields[idx]) ? [] : fields
+    );
+  }, []);
 
   const calculatorBySlug = useMemo(() => {
     const map = new Map<string, CalculatorInfo>();
@@ -74,12 +81,10 @@ export function LiveModeWorkspace({
       if (firstLitert) {
         setLitertModelPath((prev) => prev || firstLitert.path);
       }
-      if (resp.sample_presets.length > 0) {
-        setPatientNote((prev) => {
-          if (prev.trim()) return prev;
-          setCalculatorId(resp.sample_presets[0].calculator_id);
-          return resp.sample_presets[0].patient_note;
-        });
+      if (!presetInitializedRef.current && resp.sample_presets.length > 0) {
+        presetInitializedRef.current = true;
+        setCalculatorId(resp.sample_presets[0].calculator_id);
+        setPatientNote(resp.sample_presets[0].patient_note);
       }
     } catch {
       // keep existing status on transient failure
@@ -97,8 +102,8 @@ export function LiveModeWorkspace({
     setRunning(true);
     setRunError(null);
     setResumeError(null);
-    setActiveField(null);
-    setLockedField(null);
+    setActiveFields([]);
+    setLockedFields([]);
     try {
       const detail = await postLiveRun({
         patient_note: patientNote,
@@ -222,12 +227,10 @@ export function LiveModeWorkspace({
             </div>
             <EvidenceNoteViewer
               detail={liveDetail}
-              activeField={activeField}
-              lockedField={lockedField}
-              onHoverField={setActiveField}
-              onSelectField={(field) =>
-                setLockedField((prev) => (prev === field ? null : field))
-              }
+              activeFields={activeFields}
+              lockedFields={lockedFields}
+              onHoverFields={setActiveFields}
+              onSelectFields={toggleLockedFields}
             />
           </div>
         ) : (
@@ -521,15 +524,13 @@ export function LiveModeWorkspace({
           <VerificationPanel
             detail={liveDetail}
             calculator={calculatorBySlug.get(liveDetail.calculator_id)}
-            activeField={activeField}
-            lockedField={lockedField}
+            activeFields={activeFields}
+            lockedFields={lockedFields}
             isOverridden={isOverridden}
             submittingResume={submittingResume}
             resumeError={resumeError}
-            onHoverField={setActiveField}
-            onSelectField={(field) =>
-              setLockedField((prev) => (prev === field ? null : field))
-            }
+            onHoverFields={setActiveFields}
+            onSelectFields={toggleLockedFields}
             onResume={handleResume}
             onResetReplay={() => {
               if (originalDetail) {

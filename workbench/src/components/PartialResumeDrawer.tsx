@@ -24,7 +24,7 @@ function buildInitialDraft(
   for (const name of unmentionedFields) {
     const info = fieldMap.get(name);
     if (!info || info.value_type === "bool") {
-      draft[name] = { kind: "bool", value: false };
+      draft[name] = { kind: "bool", value: null };
     } else if (info.value_type === "enum") {
       draft[name] = { kind: "enum", value: info.enum_values?.[0] ?? "" };
     } else {
@@ -132,11 +132,15 @@ export function PartialResumeDrawer({
                   <div className="segmented-toggle" role="group" aria-label={name}>
                     <button
                       type="button"
+                      aria-pressed={entry.value === false}
                       className={`seg-btn${entry.value === false ? " is-active" : ""}`}
                       onClick={() =>
                         setDraft((prev) => ({
                           ...prev,
-                          [name]: { kind: "bool", value: false },
+                          [name]: {
+                            kind: "bool",
+                            value: entry.value === false ? null : false,
+                          },
                         }))
                       }
                     >
@@ -144,11 +148,15 @@ export function PartialResumeDrawer({
                     </button>
                     <button
                       type="button"
+                      aria-pressed={entry.value === true}
                       className={`seg-btn${entry.value === true ? " is-active" : ""}`}
                       onClick={() =>
                         setDraft((prev) => ({
                           ...prev,
-                          [name]: { kind: "bool", value: true },
+                          [name]: {
+                            kind: "bool",
+                            value: entry.value === true ? null : true,
+                          },
                         }))
                       }
                     >

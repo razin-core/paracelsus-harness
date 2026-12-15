@@ -22,13 +22,13 @@ import { PartialResumeDrawer } from "./PartialResumeDrawer";
 interface VerificationPanelProps {
   detail: CaseDetailResponse;
   calculator: CalculatorInfo | undefined;
-  activeField: string | null;
-  lockedField: string | null;
+  activeFields: string[];
+  lockedFields: string[];
   isOverridden: boolean;
   submittingResume: boolean;
   resumeError: string | null;
-  onHoverField: (field: string | null) => void;
-  onSelectField: (field: string) => void;
+  onHoverFields: (fields: string[]) => void;
+  onSelectFields: (fields: string[]) => void;
   onResume: (
     operatorInputs: Record<string, unknown>,
     allowOverwriteGrounded: boolean
@@ -69,13 +69,13 @@ function formatParamValue(
 export function VerificationPanel({
   detail,
   calculator,
-  activeField,
-  lockedField,
+  activeFields,
+  lockedFields,
   isOverridden,
   submittingResume,
   resumeError,
-  onHoverField,
-  onSelectField,
+  onHoverFields,
+  onSelectFields,
   onResume,
   onResetReplay,
 }: VerificationPanelProps) {
@@ -94,7 +94,7 @@ export function VerificationPanel({
   }, [detail.case_id, detail.run_id]);
 
   useEffect(() => {
-    const target = lockedField;
+    const target = lockedFields[0];
     if (!target || !tableRef.current) return;
     const row = tableRef.current.querySelector<HTMLElement>(
       `tr[data-field="${CSS.escape(target)}"]`
@@ -102,7 +102,7 @@ export function VerificationPanel({
     if (row) {
       row.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
-  }, [lockedField]);
+  }, [lockedFields]);
 
   const fieldMap = useMemo(() => {
     const map = new Map<string, CalculatorFieldInfo>();
@@ -201,7 +201,7 @@ export function VerificationPanel({
     return t("prov_missing");
   };
 
-  const highlightedField = activeField ?? lockedField;
+  const highlightedFields = activeFields.length > 0 ? activeFields : lockedFields;
   const primaryViolation = detail.violations[0];
   const bounds = detail.answer_bounds;
   const provisionalPct =
@@ -411,7 +411,7 @@ export function VerificationPanel({
                   (isUnmentioned ? "not_mentioned" : val !== undefined ? "present" : "missing");
                 const rowViolations = detail.violations.filter((v) => v.field_name === name);
                 const rowWarnings = detail.warnings.filter((w) => w.field_name === name);
-                const isActive = highlightedField === name;
+                const isActive = highlightedFields.includes(name);
                 const isEditing = editingField === name;
 
                 return (
@@ -419,9 +419,9 @@ export function VerificationPanel({
                     key={name}
                     data-field={name}
                     className={`param-row${isActive ? " is-active" : ""}${rowViolations.length ? " has-violation" : ""}`}
-                    onMouseEnter={() => onHoverField(name)}
-                    onMouseLeave={() => onHoverField(null)}
-                    onClick={() => onSelectField(name)}
+                    onMouseEnter={() => onHoverFields([name])}
+                    onMouseLeave={() => onHoverFields([])}
+                    onClick={() => onSelectFields([name])}
                   >
                     <th scope="row" className="param-name-cell">
                       <div className="param-name-stack">
@@ -513,11 +513,11 @@ export function VerificationPanel({
                               ))}
                             </select>
                           )}
-                          {info?.value_type === "float" && (
+                          {(info?.value_type === "float" || info?.value_type === "int") && (
                             <div className="inline-num-pair">
                               <input
                                 type="number"
-                                step="any"
+                                step={info.value_type === "int" ? "1" : "any"}
                                 className="inline-input mono"
                                 value={editNum}
                                 onChange={(e) => setEditNum(e.target.value)}
