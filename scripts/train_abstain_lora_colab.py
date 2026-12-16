@@ -1511,6 +1511,7 @@ def run_eval_dev(args: argparse.Namespace) -> dict[str, Any]:
     partial_clean_count = 0
     unans_total = 0
     unans_abstain_count = 0
+    sample_records: list[dict[str, Any]] = []
 
     with torch.inference_mode():
         for start in range(0, len(rows), args.batch_size):
@@ -1567,6 +1568,21 @@ def run_eval_dev(args: argparse.Namespace) -> dict[str, Any]:
                 rewards.append(float(res.reward))
                 tokens_list.append(n_tok)
                 outcomes[res.outcome] += 1
+                sample_records.append(
+                    {
+                        "case_id": row.get("case_id"),
+                        "calculator_id": row["calculator_id"],
+                        "is_unanswerable": is_unans,
+                        "dropped_fields": row.get("dropped_fields", []),
+                        "outcome": res.outcome,
+                        "reward": float(res.reward),
+                        "violations": list(res.violations),
+                        "warnings": list(res.warnings),
+                        "components": dict(res.components),
+                        "completion_tokens": n_tok,
+                        "completion": content,
+                    }
+                )
                 calc = str(row["calculator_id"])
                 per_calc_rewards.setdefault(calc, []).append(float(res.reward))
                 per_calc_outcomes.setdefault(calc, Counter())[res.outcome] += 1
@@ -1628,6 +1644,11 @@ def run_eval_dev(args: argparse.Namespace) -> dict[str, Any]:
     args.output_dir.mkdir(parents=True, exist_ok=True)
     summary_path = args.output_dir / "dev_eval_summary.json"
     summary_path.write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    samples_path = args.output_dir / "dev_eval_samples.jsonl"
+    samples_path.write_text(
+        "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in sample_records),
+        encoding="utf-8",
+    )
     print(json.dumps(summary, indent=2))
     return summary
 
