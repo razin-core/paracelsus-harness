@@ -508,6 +508,13 @@ def _is_clean_rft_candidate(
     return False
 
 
+def _resolve_kl_beta(kl_beta: float | None, *, init_adapter: Path | None) -> float:
+    """Resolve GRPO KL beta: 0.0 when starting from SFT --init-adapter (DAPO/Dr. GRPO)."""
+    if kl_beta is not None:
+        return float(kl_beta)
+    return 0.0 if init_adapter is not None else 0.02
+
+
 def _build_grpo_config_kwargs(
     *,
     output_dir: Path,
@@ -516,16 +523,21 @@ def _build_grpo_config_kwargs(
     grad_accum: int,
     num_generations: int,
     max_completion_length: int,
-    kl_beta: float,
+    kl_beta: float | None,
     max_steps: int,
     use_vllm: bool,
     eos_ids: list[int],
     report_to: str,
+    init_adapter: Path | None = None,
+    save_steps: int = 50,
 ) -> dict[str, Any]:
     """Build TRL GRPOConfig kwargs with proper generation_kwargs for HF vs vLLM backends."""
     eff_grad_accum = grad_accum
     if (batch_size * eff_grad_accum) % num_generations != 0:
         eff_grad_accum = max(1, (num_generations + batch_size - 1) // batch_size)
+
+    resolved_beta = _resolve_kl_beta(kl_beta, init_adapter=init_adapter)
+    resolved_save_steps = max(1, int(save_steps))
 
     grpo_kwargs: dict[str, Any] = {
         "output_dir": str(output_dir),
@@ -534,10 +546,10 @@ def _build_grpo_config_kwargs(
         "gradient_accumulation_steps": eff_grad_accum,
         "num_generations": num_generations,
         "max_completion_length": max_completion_length,
-        "beta": kl_beta,
+        "beta": resolved_beta,
         "max_steps": max_steps,
         "logging_steps": max(1, min(5, max_steps // 2)),
-        "save_steps": max(10, max_steps),
+        "save_steps": resolved_save_steps,
         "bf16": True,
         "gradient_checkpointing": True,
         "gradient_checkpointing_kwargs": {"use_reentrant": False},
@@ -1085,6 +1097,8 @@ def run_grpo(args: argparse.Namespace) -> dict[str, Any]:
         use_vllm=bool(args.use_vllm),
         eos_ids=eos_ids,
         report_to=args.report_to,
+        init_adapter=args.init_adapter,
+        save_steps=args.save_steps,
     )
 
     trainer = GRPOTrainer(
@@ -1103,6 +1117,8 @@ def run_grpo(args: argparse.Namespace) -> dict[str, Any]:
         "mode": "grpo",
         "max_steps": args.max_steps,
         "num_generations": args.num_generations,
+        "kl_beta": grpo_kwargs["beta"],
+        "save_steps": grpo_kwargs["save_steps"],
         "use_vllm": bool(args.use_vllm),
         "init_adapter": str(args.init_adapter) if args.init_adapter else None,
         "output_dir": str(args.output_dir),
@@ -1565,8 +1581,19 @@ def build_arg_parser() -> argparse.ArgumentParser:
         default="128,1024,2048",
         help="Comma-separated prefill lengths for LiteRT-LM export (default: 128,1024,2048).",
     )
-    parser.add_argument("--kl-beta", type=float, default=0.02)
+    parser.add_argument(
+        "--kl-beta",
+        type=float,
+        default=None,
+        help="GRPO KL penalty beta (default: 0.0 when --init-adapter is set, else 0.02).",
+    )
     parser.add_argument("--max-steps", type=int, default=20)
+    parser.add_argument(
+        "--save-steps",
+        type=int,
+        default=50,
+        help="Save GRPO checkpoints every N steps (default: 50).",
+    )
     parser.add_argument("--use-vllm", action="store_true")
     parser.add_argument(
         "--enable-thinking",

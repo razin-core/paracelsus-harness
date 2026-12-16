@@ -216,14 +216,24 @@ class TestDisjointSplitsAndEvalDevCli:
 
         sft_rows, sft_hashes = _read_hashes(manifest["sft_warmup"]["path"])
         grpo_rows, grpo_hashes = _read_hashes(manifest["grpo_train"]["path"])
+        focused_rows, focused_hashes = _read_hashes(manifest["grpo_train_focused"]["path"])
         dev_rows, dev_hashes = _read_hashes(manifest["dev_eval"]["path"])
+
+        assert manifest["dev_eval"]["answerable_count"] >= 35
+        assert manifest["dev_eval"]["unanswerable_count"] >= 10
+        assert 400 <= manifest["grpo_train_focused"]["total_count"] <= 520
 
         assert sft_rows.isdisjoint(grpo_rows)
         assert sft_hashes.isdisjoint(grpo_hashes)
+        assert sft_rows.isdisjoint(focused_rows)
+        assert sft_hashes.isdisjoint(focused_hashes)
+        assert focused_rows.issubset(grpo_rows)
         assert dev_rows.isdisjoint(sft_rows)
         assert dev_rows.isdisjoint(grpo_rows)
+        assert dev_rows.isdisjoint(focused_rows)
         assert dev_hashes.isdisjoint(sft_hashes)
         assert dev_hashes.isdisjoint(grpo_hashes)
+        assert dev_hashes.isdisjoint(focused_hashes)
 
     def test_eval_dev_mode_cli_parsing(self) -> None:
         parser = build_arg_parser()

@@ -347,6 +347,8 @@ class TestColabPipelineScriptCli:
         assert default_args.sft_max_length == 4096
         assert default_args.export_cache_length == 4096
         assert default_args.export_prefill_lengths == "128,1024,2048"
+        assert default_args.kl_beta is None
+        assert default_args.save_steps == 50
 
         thinking_args = parser.parse_args(["--enable-thinking", "--report-to", "tensorboard"])
         assert thinking_args.enable_thinking is True
@@ -370,13 +372,53 @@ class TestColabPipelineScriptCli:
             grad_accum=4,
             num_generations=4,
             max_completion_length=1024,
-            kl_beta=0.02,
+            kl_beta=None,
             max_steps=20,
             use_vllm=False,
             eos_ids=eos_ids,
             report_to="none",
+            init_adapter=None,
+            save_steps=50,
         )
         assert hf_kwargs["generation_kwargs"] == {"use_cache": True}
+        assert hf_kwargs["beta"] == pytest.approx(0.02)
+        assert hf_kwargs["save_steps"] == 50
+
+        # Starting from --init-adapter resolves kl_beta=None to 0.0 (DAPO / Dr. GRPO),
+        # while an explicit --kl-beta value is still preserved.
+        sft_init_kwargs = _build_grpo_config_kwargs(
+            output_dir=Path("/tmp/out"),
+            lr=5e-6,
+            batch_size=1,
+            grad_accum=4,
+            num_generations=4,
+            max_completion_length=1024,
+            kl_beta=None,
+            max_steps=20,
+            use_vllm=False,
+            eos_ids=eos_ids,
+            report_to="none",
+            init_adapter=Path("./sft_adapter"),
+            save_steps=25,
+        )
+        assert sft_init_kwargs["beta"] == pytest.approx(0.0)
+        assert sft_init_kwargs["save_steps"] == 25
+
+        explicit_beta_kwargs = _build_grpo_config_kwargs(
+            output_dir=Path("/tmp/out"),
+            lr=5e-6,
+            batch_size=1,
+            grad_accum=4,
+            num_generations=4,
+            max_completion_length=1024,
+            kl_beta=0.05,
+            max_steps=20,
+            use_vllm=False,
+            eos_ids=eos_ids,
+            report_to="none",
+            init_adapter=Path("./sft_adapter"),
+        )
+        assert explicit_beta_kwargs["beta"] == pytest.approx(0.05)
 
         class _FakeGenCfg:
             eos_token_id: list[int] | int | None = 1

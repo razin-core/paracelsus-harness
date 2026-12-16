@@ -753,10 +753,11 @@ def build_abstain_lora_dataset(
         rejection_stats=rejection_stats,
     )
 
-    # Export dev_eval_prompts.jsonl from the frozen 36-case dev split (for SFT-only eval).
-    dev_eval_records: list[dict[str, Any]] = []
+    # Export dev_eval_prompts.jsonl from the frozen dev split (35 answerable + 12-15 unanswerable).
+    dev_eval_answerable: list[dict[str, Any]] = []
+    dev_unans_candidates: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for item in sorted(dev_raw_items, key=lambda x: (x["calculator_id"], x["row_number"])):
-        dev_eval_records.append(
+        dev_eval_answerable.append(
             _make_record(
                 case_id=f"dev_{item['row_number']}",
                 row_number=item["row_number"],
@@ -774,16 +775,76 @@ def build_abstain_lora_dataset(
                 prompt_cache=prompt_cache,
             )
         )
+        if item["calculator_id"] in DROPPABLE_NUMERIC_FIELDS:
+            dev_unans_candidates[item["calculator_id"]].append(item)
 
     sft_records = sft_answerable + sft_unanswerable
     grpo_records = grpo_answerable + grpo_unanswerable
     rng.shuffle(sft_records)
     rng.shuffle(grpo_records)
 
+    sft_hashes = {str(r["note_sha256"]) for r in sft_records}
+    grpo_hashes = {str(r["note_sha256"]) for r in grpo_records}
+
+    # Generate 12-15 synthetic unanswerable dev_eval cases strictly from dev_raw_items.
+    dev_eval_unanswerable = _generate_unanswerable_records(
+        candidates_by_slug=dict(dev_unans_candidates),
+        target_count=15,
+        case_prefix="dev_unans",
+        prompt_cache=prompt_cache,
+        forbidden_note_hashes=holdout_note_hashes | sft_hashes | grpo_hashes,
+        rejection_stats=rejection_stats,
+    )
+    dev_eval_records = dev_eval_answerable + dev_eval_unanswerable
+
+    # Build focused GRPO mix (~460 cases) from grpo_records without modifying grpo_train.jsonl:
+    # 100% hard/subjective + cockcroft_gault_crcl + all unanswerable + 14/calc anchors.
+    focused_full_slugs = frozenset(
+        {
+            "heart_score",
+            "wells_pe",
+            "wells_dvt",
+            "cha2ds2_vasc",
+            "curb_65",
+            "cockcroft_gault_crcl",
+        }
+    )
+    focused_anchor_slugs = (
+        "anion_gap",
+        "bmi",
+        "bsa_mosteller",
+        "ckd_epi_2021_cr",
+        "corrected_calcium",
+        "meld_na_2016",
+    )
+    focused_records: list[dict[str, Any]] = []
+    anchor_buckets: dict[str, list[dict[str, Any]]] = {s: [] for s in focused_anchor_slugs}
+    for rec in grpo_records:
+        if rec["is_unanswerable"] or rec["calculator_id"] in focused_full_slugs:
+            focused_records.append(rec)
+        elif rec["calculator_id"] in anchor_buckets:
+            anchor_buckets[rec["calculator_id"]].append(rec)
+
+    focused_rng = random.Random(seed)
+    for slug in focused_anchor_slugs:
+        bucket = sorted(anchor_buckets[slug], key=lambda r: int(r["row_number"]))
+        focused_rng.shuffle(bucket)
+        focused_records.extend(bucket[:14])
+    focused_rng.shuffle(focused_records)
+
     # Hard zero-leakage assertions before writing.
     validate_zero_overlap(
         sft_records=sft_records,
         grpo_records=grpo_records,
+        holdout_note_ids=holdout_note_ids,
+        holdout_note_hashes=holdout_note_hashes,
+        dev_rows=dev_rows,
+        dev_note_ids=dev_note_ids,
+        dev_note_hashes=dev_note_hashes,
+    )
+    validate_zero_overlap(
+        sft_records=sft_records,
+        grpo_records=focused_records,
         holdout_note_ids=holdout_note_ids,
         holdout_note_hashes=holdout_note_hashes,
         dev_rows=dev_rows,
@@ -803,14 +864,13 @@ def build_abstain_lora_dataset(
     # Transparent diagnostic overlap counters.
     grpo_ans_rows = {int(r["row_number"]) for r in grpo_answerable}
     grpo_unans_rows = {int(r["row_number"]) for r in grpo_unanswerable}
-    sft_hashes = {str(r["note_sha256"]) for r in sft_records}
-    grpo_hashes = {str(r["note_sha256"]) for r in grpo_records}
     assert not (dev_eval_hashes & sft_hashes), "dev_eval overlaps SFT sha256!"
     assert not (dev_eval_hashes & grpo_hashes), "dev_eval overlaps GRPO sha256!"
 
     output_dir.mkdir(parents=True, exist_ok=True)
     sft_path = output_dir / "sft_warmup_prompts.jsonl"
     grpo_path = output_dir / "grpo_train.jsonl"
+    grpo_focused_path = output_dir / "grpo_train_focused.jsonl"
     dev_eval_path = output_dir / "dev_eval_prompts.jsonl"
     manifest_path = output_dir / "dataset_manifest.json"
 
@@ -820,6 +880,10 @@ def build_abstain_lora_dataset(
 
     with grpo_path.open("w", encoding="utf-8") as f:
         for rec in grpo_records:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+
+    with grpo_focused_path.open("w", encoding="utf-8") as f:
+        for rec in focused_records:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
 
     with dev_eval_path.open("w", encoding="utf-8") as f:
@@ -859,9 +923,35 @@ def build_abstain_lora_dataset(
         "dev_eval": {
             "path": str(dev_eval_path.relative_to(REPO_ROOT)),
             "count": len(dev_eval_records),
+            "answerable_count": len(dev_eval_answerable),
+            "unanswerable_count": len(dev_eval_unanswerable),
             "sha256": _sha256_file(dev_eval_path),
             "per_calculator": dict(
                 sorted(Counter(r["calculator_id"] for r in dev_eval_records).items())
+            ),
+            "unanswerable_per_calculator": dict(
+                sorted(Counter(r["calculator_id"] for r in dev_eval_unanswerable).items())
+            ),
+        },
+        "grpo_train_focused": {
+            "path": str(grpo_focused_path.relative_to(REPO_ROOT)),
+            "total_count": len(focused_records),
+            "answerable_count": sum(1 for r in focused_records if not r["is_unanswerable"]),
+            "unanswerable_count": sum(1 for r in focused_records if r["is_unanswerable"]),
+            "sha256": _sha256_file(grpo_focused_path),
+            "answerable_per_calculator": dict(
+                sorted(
+                    Counter(
+                        r["calculator_id"] for r in focused_records if not r["is_unanswerable"]
+                    ).items()
+                )
+            ),
+            "unanswerable_per_calculator": dict(
+                sorted(
+                    Counter(
+                        r["calculator_id"] for r in focused_records if r["is_unanswerable"]
+                    ).items()
+                )
             ),
         },
         "sft_warmup": {
