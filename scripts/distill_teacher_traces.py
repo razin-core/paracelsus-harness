@@ -135,6 +135,7 @@ def filter_and_build_sft_record(
     *,
     max_json_chars: int = 2000,
     min_reward: float = 0.99,
+    diag: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any] | None, str, bool]:
     """Canonicalize, cap length, verify via live G0.3.1 GRPO scorer, and build SFT JSONL row.
 
@@ -155,6 +156,16 @@ def filter_and_build_sft_record(
         row,
     )
     if not _is_clean_rft_candidate(res, is_unanswerable=is_unans, min_reward=min_reward):
+        if diag is not None:
+            diag.update(
+                outcome=res.outcome,
+                reward=float(res.reward),
+                violations=list(res.violations),
+                warnings=list(res.warnings),
+                components=dict(res.components),
+                json_chars=len(compact_json),
+                completion=compact_json,
+            )
         return None, f"rejected_{res.outcome.lower()}", was_repaired
 
     msgs = build_extraction_messages(
@@ -234,13 +245,32 @@ def run_distill(args: argparse.Namespace) -> dict[str, Any]:
                 status_counts[f"error_{type(exc).__name__}"] += 1
                 continue
 
+            diag: dict[str, Any] = {}
             rec, reason, was_repaired = filter_and_build_sft_record(
                 row,
                 engine_out,
                 max_json_chars=args.max_json_chars,
                 min_reward=args.min_reward,
+                diag=diag,
             )
             status_counts[reason] += 1
+            if rec is None and args.rejects_out is not None:
+                args.rejects_out.parent.mkdir(parents=True, exist_ok=True)
+                with args.rejects_out.open("a", encoding="utf-8") as rej_f:
+                    rej_f.write(
+                        json.dumps(
+                            {
+                                "case_id": row["case_id"],
+                                "calculator_id": row["calculator_id"],
+                                "is_unanswerable": bool(row.get("is_unanswerable", False)),
+                                "reason": reason,
+                                "turns": len(engine_out.turns),
+                                **diag,
+                            },
+                            ensure_ascii=False,
+                        )
+                        + "\n"
+                    )
             if reason == "too_long":
                 skipped_too_long += 1
             elif rec is not None:
@@ -313,6 +343,12 @@ def build_arg_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-samples", type=int, default=0)
     parser.add_argument("--timeout-sec", type=float, default=180.0)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument(
+        "--rejects-out",
+        type=Path,
+        default=None,
+        help="Append JSONL diagnostics (violations/warnings/outcome) for rejected traces.",
+    )
     return parser
 
 
