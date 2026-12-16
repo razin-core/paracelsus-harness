@@ -510,11 +510,67 @@ def _is_clean_rft_candidate(
     return False
 
 
-def _resolve_kl_beta(kl_beta: float | None, *, init_adapter: Path | None) -> float:
-    """Resolve GRPO KL beta: 0.0 when starting from SFT --init-adapter (DAPO/Dr. GRPO)."""
+def _resolve_kl_beta(
+    kl_beta: float | None,
+    *,
+    init_adapter: Path | None,
+    merge_sft_before_rl: bool = False,
+) -> float:
+    """Resolve GRPO KL beta and guard against anchoring to 0%-JSON base model.
+
+    - With --init-adapter and --grpo-merge-sft-before-rl: KL anchors to merged SFT (default 0.02).
+    - With --init-adapter and WITHOUT merge: kl_beta > 0 is disallowed (raises ValueError);
+      default resolves to 0.0 (DAPO / Dr. GRPO).
+    - Training from base without --init-adapter: default 0.02.
+    """
+    if merge_sft_before_rl and init_adapter is None:
+        raise ValueError("--grpo-merge-sft-before-rl requires --init-adapter.")
     if kl_beta is not None:
-        return float(kl_beta)
-    return 0.0 if init_adapter is not None else 0.02
+        val = float(kl_beta)
+        if init_adapter is not None and not merge_sft_before_rl and val > 0.0:
+            raise ValueError(
+                "Refusing --kl-beta > 0 with --init-adapter without --grpo-merge-sft-before-rl: "
+                "TRL disable_adapter() would anchor KL to the 0%-JSON base model instead of SFT. "
+                "Pass --grpo-merge-sft-before-rl (recommended) or set --kl-beta 0.0."
+            )
+        return val
+    if init_adapter is not None and not merge_sft_before_rl:
+        return 0.0
+    return 0.02
+
+
+def _apply_adapters_two_stage(
+    base_model: Any,
+    *,
+    merge_adapter: Path | None = None,
+    active_adapter: Path | None = None,
+    is_trainable: bool = False,
+    peft_model_cls: Any = None,
+) -> Any:
+    """Load optional stage-1 adapter via merge_and_unload(), then optional stage-2 adapter."""
+    if merge_adapter is None and active_adapter is None:
+        return base_model
+    if peft_model_cls is None:
+        from peft import PeftModel
+
+        peft_model_cls = PeftModel
+
+    model = base_model
+    if merge_adapter is not None:
+        if not (merge_adapter / "adapter_config.json").is_file():
+            raise FileNotFoundError(
+                f"Missing stage-1 LoRA adapter_config.json in --merge-adapter={merge_adapter}"
+            )
+        model = peft_model_cls.from_pretrained(model, str(merge_adapter)).merge_and_unload()
+    if active_adapter is not None:
+        if not (active_adapter / "adapter_config.json").is_file():
+            raise FileNotFoundError(
+                f"Missing stage-2 LoRA adapter_config.json in adapter dir {active_adapter}"
+            )
+        model = peft_model_cls.from_pretrained(
+            model, str(active_adapter), is_trainable=is_trainable
+        )
+    return model
 
 
 def _supports_config_field(cfg_cls: Any, field_name: str) -> bool:
@@ -574,7 +630,9 @@ def _build_grpo_config_kwargs(
     eos_ids: list[int],
     report_to: str,
     init_adapter: Path | None = None,
+    merge_sft_before_rl: bool = False,
     save_steps: int = 50,
+    temperature: float | None = None,
     generation_batch_size: int | None = None,
     grpo_config_cls: Any = None,
 ) -> dict[str, Any]:
@@ -583,7 +641,11 @@ def _build_grpo_config_kwargs(
     if (batch_size * eff_grad_accum) % num_generations != 0:
         eff_grad_accum = max(1, (num_generations + batch_size - 1) // batch_size)
 
-    resolved_beta = _resolve_kl_beta(kl_beta, init_adapter=init_adapter)
+    resolved_beta = _resolve_kl_beta(
+        kl_beta,
+        init_adapter=init_adapter,
+        merge_sft_before_rl=merge_sft_before_rl,
+    )
     resolved_save_steps = max(1, int(save_steps))
 
     grpo_kwargs: dict[str, Any] = {
@@ -604,6 +666,8 @@ def _build_grpo_config_kwargs(
         "report_to": report_to,
         "push_to_hub": False,
     }
+    if temperature is not None and _supports_config_field(grpo_config_cls, "temperature"):
+        grpo_kwargs["temperature"] = float(temperature)
     if use_vllm:
         grpo_kwargs["vllm_mode"] = "colocate"
         grpo_kwargs["vllm_gpu_memory_utilization"] = 0.30
@@ -1066,7 +1130,19 @@ def run_grpo(args: argparse.Namespace) -> dict[str, Any]:
 
     _warn_if_pre_ampere_gpu("grpo")
     _warn_if_thinking_drift(bool(args.enable_thinking))
+    merge_sft = bool(args.grpo_merge_sft_before_rl)
+    # Fail fast before loading weights if KL/merge contract is violated.
+    _resolve_kl_beta(
+        args.kl_beta,
+        init_adapter=args.init_adapter,
+        merge_sft_before_rl=merge_sft,
+    )
     use_4bit = _resolve_use_4bit(args.use_4bit)
+    if merge_sft and use_4bit:
+        raise ValueError(
+            "--grpo-merge-sft-before-rl requires bf16 base weights (--no-use-4bit on L4/A100); "
+            "direct merge_and_unload() on 4-bit quantized weights is disallowed."
+        )
     base_model, processor = _load_base_model_and_processor(
         args.model_id, use_4bit=use_4bit, local_files_only=args.local_files_only
     )
@@ -1075,27 +1151,22 @@ def run_grpo(args: argparse.Namespace) -> dict[str, Any]:
     if processor.tokenizer.pad_token_id is None:
         processor.tokenizer.pad_token_id = processor.tokenizer.eos_token_id
 
-    if use_4bit:
-        base_model = _gemma4_safe_prepare_model_for_kbit_training(base_model)
-    else:
-        base_model.enable_input_require_grads()
-
     # Keep model.config.use_cache = False for gradient checkpointing backward pass,
     # while enabling KV-cache + Gemma 4 <turn|> EOS stop token on generation_config for rollouts.
     eos_ids = _resolve_gemma4_eos_ids(processor.tokenizer)
-    if hasattr(base_model, "generation_config") and base_model.generation_config is not None:
-        base_model.generation_config.eos_token_id = eos_ids
-        base_model.generation_config.use_cache = True
 
     peft_config: Any = None
-    if args.init_adapter is not None:
-        base_model = PeftModel.from_pretrained(
-            base_model, str(args.init_adapter), is_trainable=True
+    if args.init_adapter is not None and merge_sft:
+        # Merge SFT LoRA into bf16 base so GRPOTrainer KL anchors to SFT (96%+ JSON) via
+        # disable_adapter(), then attach a fresh GRPO LoRA adapter via peft_config.
+        base_model = _apply_adapters_two_stage(
+            base_model,
+            merge_adapter=args.init_adapter,
+            active_adapter=None,
+            is_trainable=False,
+            peft_model_cls=PeftModel,
         )
-        if hasattr(base_model, "generation_config") and base_model.generation_config is not None:
-            base_model.generation_config.eos_token_id = eos_ids
-            base_model.generation_config.use_cache = True
-    else:
+        base_model.enable_input_require_grads()
         target_modules = _discover_lm_target_modules(base_model)
         peft_config = LoraConfig(
             task_type="CAUSAL_LM",
@@ -1105,6 +1176,36 @@ def run_grpo(args: argparse.Namespace) -> dict[str, Any]:
             bias="none",
             target_modules=target_modules or None,
         )
+    elif args.init_adapter is not None:
+        if use_4bit:
+            base_model = _gemma4_safe_prepare_model_for_kbit_training(base_model)
+        else:
+            base_model.enable_input_require_grads()
+        base_model = _apply_adapters_two_stage(
+            base_model,
+            merge_adapter=None,
+            active_adapter=args.init_adapter,
+            is_trainable=True,
+            peft_model_cls=PeftModel,
+        )
+    else:
+        if use_4bit:
+            base_model = _gemma4_safe_prepare_model_for_kbit_training(base_model)
+        else:
+            base_model.enable_input_require_grads()
+        target_modules = _discover_lm_target_modules(base_model)
+        peft_config = LoraConfig(
+            task_type="CAUSAL_LM",
+            r=args.lora_r,
+            lora_alpha=args.lora_alpha,
+            lora_dropout=0.05,
+            bias="none",
+            target_modules=target_modules or None,
+        )
+
+    if hasattr(base_model, "generation_config") and base_model.generation_config is not None:
+        base_model.generation_config.eos_token_id = eos_ids
+        base_model.generation_config.use_cache = True
 
     bos_tok = processor.tokenizer.bos_token or "<bos>"
     adds_bos = getattr(processor.tokenizer, "add_bos_token", True)
@@ -1177,7 +1278,9 @@ def run_grpo(args: argparse.Namespace) -> dict[str, Any]:
         eos_ids=eos_ids,
         report_to=args.report_to,
         init_adapter=args.init_adapter,
+        merge_sft_before_rl=merge_sft,
         save_steps=args.save_steps,
+        temperature=args.temperature,
         generation_batch_size=args.generation_batch_size,
         grpo_config_cls=GRPOConfig,
     )
@@ -1200,6 +1303,8 @@ def run_grpo(args: argparse.Namespace) -> dict[str, Any]:
         "max_steps": args.max_steps,
         "num_generations": args.num_generations,
         "kl_beta": grpo_kwargs["beta"],
+        "temperature": grpo_kwargs.get("temperature", args.temperature),
+        "grpo_merge_sft_before_rl": merge_sft,
         "save_steps": grpo_kwargs["save_steps"],
         "generation_batch_size": grpo_kwargs.get("generation_batch_size"),
         **prompt_filter_stats,
@@ -1298,7 +1403,14 @@ def run_export_litertlm(args: argparse.Namespace) -> dict[str, Any]:
             local_files_only=args.local_files_only,
         )
 
-    merged_model = PeftModel.from_pretrained(base_model, str(adapter_dir)).merge_and_unload()
+    merged_model = _apply_adapters_two_stage(
+        base_model,
+        merge_adapter=args.merge_adapter,
+        active_adapter=None,
+        is_trainable=False,
+        peft_model_cls=PeftModel,
+    )
+    merged_model = PeftModel.from_pretrained(merged_model, str(adapter_dir)).merge_and_unload()
     args.merged_dir.mkdir(parents=True, exist_ok=True)
     merged_model.save_pretrained(str(args.merged_dir))
     processor.save_pretrained(str(args.merged_dir))
@@ -1341,6 +1453,8 @@ def run_export_litertlm(args: argparse.Namespace) -> dict[str, Any]:
 
     summary = {
         "mode": "export_litertlm",
+        "merge_adapter": str(args.merge_adapter) if args.merge_adapter else None,
+        "adapter_dir": str(adapter_dir),
         "merged_hf_dir": str(args.merged_dir),
         "litertlm_path": str(litertlm_path),
         "litertlm_size_mb": round(litertlm_path.stat().st_size / 1e6, 2),
@@ -1360,8 +1474,13 @@ def run_eval_dev(args: argparse.Namespace) -> dict[str, Any]:
     model, processor = _load_base_model_and_processor(
         args.model_id, use_4bit=use_4bit, local_files_only=args.local_files_only
     )
-    if args.init_adapter is not None:
-        model = PeftModel.from_pretrained(model, str(args.init_adapter), is_trainable=False)
+    model = _apply_adapters_two_stage(
+        model,
+        merge_adapter=args.merge_adapter,
+        active_adapter=args.init_adapter,
+        is_trainable=False,
+        peft_model_cls=PeftModel,
+    )
 
     model.eval()
     model.config.use_cache = True
@@ -1487,6 +1606,7 @@ def run_eval_dev(args: argparse.Namespace) -> dict[str, Any]:
     summary: dict[str, Any] = {
         "mode": "eval_dev",
         "model_id": args.model_id,
+        "merge_adapter": str(args.merge_adapter) if args.merge_adapter else None,
         "init_adapter": str(args.init_adapter) if args.init_adapter else None,
         "samples_total": n,
         "valid_json_rate": round(valid_json_count / n, 4) if n else 0.0,
@@ -1629,7 +1749,24 @@ def build_arg_parser() -> argparse.ArgumentParser:
         type=Path,
         default=REPO_ROOT / "data/abstain_lora/dev_eval_prompts.jsonl",
     )
+    parser.add_argument(
+        "--merge-adapter",
+        type=Path,
+        default=None,
+        help=(
+            "Optional stage-1 SFT LoRA merged via merge_and_unload() "
+            "before --init-adapter/--adapter-dir."
+        ),
+    )
     parser.add_argument("--init-adapter", type=Path, default=None)
+    parser.add_argument(
+        "--grpo-merge-sft-before-rl",
+        action="store_true",
+        help=(
+            "In GRPO mode, merge --init-adapter (SFT) into bf16 base via merge_and_unload() "
+            "and attach a fresh GRPO LoRA so --kl-beta > 0 anchors KL to SFT rather than base."
+        ),
+    )
     parser.add_argument("--adapter-dir", type=Path, default=Path("./abstain_lora_grpo_adapter"))
     parser.add_argument("--output-dir", type=Path, default=Path("./abstain_lora_output"))
     parser.add_argument("--merged-dir", type=Path, default=Path("./abstain_lora_merged_hf"))

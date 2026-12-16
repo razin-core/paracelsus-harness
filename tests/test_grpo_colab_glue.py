@@ -333,11 +333,13 @@ class TestColabPipelineScriptCli:
         if str(REPO_ROOT) not in sys.path:
             sys.path.insert(0, str(REPO_ROOT))
         from scripts.train_abstain_lora_colab import (
+            _apply_adapters_two_stage,
             _build_grpo_config_kwargs,
             _configure_grpo_trainer_generation,
             _filter_grpo_rows_by_prompt_tokens,
             _is_clean_rft_candidate,
             _resolve_gemma4_eos_ids,
+            _resolve_kl_beta,
             build_arg_parser,
         )
 
@@ -352,6 +354,8 @@ class TestColabPipelineScriptCli:
         assert default_args.save_steps == 50
         assert default_args.grpo_max_prompt_tokens == 1792
         assert default_args.generation_batch_size is None
+        assert default_args.grpo_merge_sft_before_rl is False
+        assert default_args.merge_adapter is None
 
         thinking_args = parser.parse_args(["--enable-thinking", "--report-to", "tensorboard"])
         assert thinking_args.enable_thinking is True
@@ -407,21 +411,119 @@ class TestColabPipelineScriptCli:
         assert sft_init_kwargs["beta"] == pytest.approx(0.0)
         assert sft_init_kwargs["save_steps"] == 25
 
-        explicit_beta_kwargs = _build_grpo_config_kwargs(
+        # Starting from --init-adapter WITHOUT merge refuses kl_beta > 0 (protects against
+        # anchoring KL to 0%-JSON base model), whereas WITH --grpo-merge-sft-before-rl
+        # kl_beta defaults to 0.02 and accepts explicit positive values + temperature.
+        with pytest.raises(ValueError, match="grpo-merge-sft-before-rl"):
+            _build_grpo_config_kwargs(
+                output_dir=Path("/tmp/out"),
+                lr=5e-6,
+                batch_size=1,
+                grad_accum=4,
+                num_generations=4,
+                max_completion_length=1024,
+                kl_beta=0.05,
+                max_steps=20,
+                use_vllm=False,
+                eos_ids=eos_ids,
+                report_to="none",
+                init_adapter=Path("./sft_adapter"),
+                merge_sft_before_rl=False,
+            )
+
+        with pytest.raises(ValueError, match="requires --init-adapter"):
+            _resolve_kl_beta(0.02, init_adapter=None, merge_sft_before_rl=True)
+
+        merged_default_beta = _build_grpo_config_kwargs(
             output_dir=Path("/tmp/out"),
-            lr=5e-6,
+            lr=3e-6,
             batch_size=1,
-            grad_accum=4,
+            grad_accum=8,
             num_generations=4,
-            max_completion_length=1024,
-            kl_beta=0.05,
-            max_steps=20,
+            max_completion_length=768,
+            kl_beta=None,
+            max_steps=100,
             use_vllm=False,
             eos_ids=eos_ids,
             report_to="none",
-            init_adapter=Path("./sft_adapter"),
+            init_adapter=Path("./sft_adapter_v3"),
+            merge_sft_before_rl=True,
+            save_steps=25,
+            temperature=0.9,
         )
-        assert explicit_beta_kwargs["beta"] == pytest.approx(0.05)
+        assert merged_default_beta["beta"] == pytest.approx(0.02)
+        assert merged_default_beta["temperature"] == pytest.approx(0.9)
+        assert merged_default_beta["save_steps"] == 25
+
+        explicit_beta_kwargs = _build_grpo_config_kwargs(
+            output_dir=Path("/tmp/out"),
+            lr=3e-6,
+            batch_size=1,
+            grad_accum=8,
+            num_generations=4,
+            max_completion_length=768,
+            kl_beta=0.03,
+            max_steps=100,
+            use_vllm=False,
+            eos_ids=eos_ids,
+            report_to="none",
+            init_adapter=Path("./sft_adapter_v3"),
+            merge_sft_before_rl=True,
+        )
+        assert explicit_beta_kwargs["beta"] == pytest.approx(0.03)
+
+        # Test two-stage adapter loading: base -> merge(sft_v3) -> attach(grpo_v3).
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as td:
+            sft_dir = Path(td) / "sft_v3"
+            grpo_dir = Path(td) / "grpo_v3"
+            sft_dir.mkdir()
+            grpo_dir.mkdir()
+            (sft_dir / "adapter_config.json").write_text("{}", encoding="utf-8")
+            (grpo_dir / "adapter_config.json").write_text("{}", encoding="utf-8")
+
+            events: list[tuple[str, str, bool | None]] = []
+
+            class _FakePeftWrapper:
+                def __init__(self, tag: str) -> None:
+                    self.tag = tag
+
+                def merge_and_unload(self) -> str:
+                    events.append(("merge_and_unload", self.tag, None))
+                    return f"merged({self.tag})"
+
+            class _FakePeftModel:
+                @classmethod
+                def from_pretrained(
+                    cls, model: object, adapter_path: str, *, is_trainable: bool = False
+                ) -> _FakePeftWrapper:
+                    name = Path(adapter_path).name
+                    events.append(("from_pretrained", f"{model}+{name}", is_trainable))
+                    return _FakePeftWrapper(f"{model}+{name}")
+
+            final_model = _apply_adapters_two_stage(
+                "base",
+                merge_adapter=sft_dir,
+                active_adapter=grpo_dir,
+                is_trainable=False,
+                peft_model_cls=_FakePeftModel,
+            )
+            assert isinstance(final_model, _FakePeftWrapper)
+            assert final_model.tag == "merged(base+sft_v3)+grpo_v3"
+            assert events == [
+                ("from_pretrained", "base+sft_v3", False),
+                ("merge_and_unload", "base+sft_v3", None),
+                ("from_pretrained", "merged(base+sft_v3)+grpo_v3", False),
+            ]
+
+            with pytest.raises(FileNotFoundError, match="stage-1"):
+                _apply_adapters_two_stage(
+                    "base",
+                    merge_adapter=Path(td) / "missing_sft",
+                    active_adapter=grpo_dir,
+                    peft_model_cls=_FakePeftModel,
+                )
 
         # Test generation_batch_size inclusion when supported vs omission when unsupported.
         import dataclasses
