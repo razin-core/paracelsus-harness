@@ -236,6 +236,7 @@ DOMAIN_ANALYTE_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
     "creatinine": (
         re.compile(r"\bcreatinine\b"),
         re.compile(r"\bscr\b"),
+        re.compile(r"\bcre\b(?=\s*(?:[:=\d/(-]|was\b|is\b|of\b|$))"),
         re.compile(r"\bcr\b(?=\s*(?:[:=\d/(-]|$))"),
     ),
     "calcium": (

@@ -814,3 +814,62 @@ def test_unicode_non_breaking_hyphen_and_contrastive_but_and_temporally_unresolv
     assert res_temp.status == "PASS_WITH_FLAGS"
     assert res_temp.temporal_resolution == "temporally_unresolved"
     assert any(f.flag_code == "temporally_unresolved" for f in res_temp.clinical_flags)
+
+
+def test_creatinine_anchor_accepts_cre_abbrev_and_conjunctive_respectively() -> None:
+    spec_ckd = get_calculator_spec("ckd_epi_2021_cr")
+
+    # 1. "Cre was 1.66 mg/dL" following urea nitrogen (grpo_47 pattern)
+    note_cre = (
+        "A 47-year-old man presented with edema. "
+        "Total protein was 6.0 g/dL, albumin was 2.7 g/dL, urea nitrogen was 23 mg/dL, "
+        "and Cre was 1.66 mg/dL."
+    )
+    res_cre = run_grounding_guard(
+        spec_ckd,
+        note_cre,
+        {
+            "sex": {"status": "present", "raw_quote": "man", "value": "Male"},
+            "age": {
+                "status": "present",
+                "raw_quote": "47-year-old",
+                "value": 47.0,
+                "unit": "years",
+            },
+            "creatinine": {
+                "status": "present",
+                "raw_quote": "Cre was 1.66 mg/dL",
+                "value": 1.66,
+                "unit": "mg/dL",
+            },
+        },
+    )
+    assert res_cre.passed is True, res_cre.violations
+
+    # 2. Conjunctive "serum creatinine and BUN ... respectively" (grpo_110 pattern)
+    note_resp = (
+        "An 18-year-old man was admitted. "
+        "Serum creatinine and BUN levels were elevated at 7.51 mg/dL "
+        "(reference range: 0.40-1.20 mg/dL) "
+        "and 55.2 mg/dL (reference range: 8.0-20.0 mg/dL), respectively."
+    )
+    res_resp = run_grounding_guard(
+        spec_ckd,
+        note_resp,
+        {
+            "sex": {"status": "present", "raw_quote": "man", "value": "Male"},
+            "age": {
+                "status": "present",
+                "raw_quote": "18-year-old",
+                "value": 18.0,
+                "unit": "years",
+            },
+            "creatinine": {
+                "status": "present",
+                "raw_quote": "serum creatinine and BUN levels were elevated at 7.51 mg/dL",
+                "value": 7.51,
+                "unit": "mg/dL",
+            },
+        },
+    )
+    assert res_resp.passed is True, res_resp.violations

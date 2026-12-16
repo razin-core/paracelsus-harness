@@ -978,6 +978,67 @@ class TestDatasetBuilderIntegrity:
         assert stripped is None
         assert stats["collateral_true_bool_rejected"] == 1
 
+    def test_strip_analyte_sentences_rejects_false_positive_collateral_survival(self) -> None:
+        # 1. BMI: "3 x 4 cm lesion" must NOT mask collateral loss of height (170 cm).
+        bmi_note = (
+            "A 45-year-old man presented for routine follow-up of a chronic dermatologic issue. "
+            "On physical examination his height was 170 cm and his weight was 78 kg. "
+            "He had a 3 x 4 cm sized elevated skin lesion on his right shoulder and a 2 cm plaque. "
+            "Biopsy was scheduled and topical therapy was continued without complications."
+        )
+        bmi_spec = SPECS_BY_SLUG["bmi"]
+        assert (
+            _strip_analyte_sentences(
+                bmi_note,
+                bmi_spec,
+                "weight",
+                relevant_entities={"weight": [78.0, "kg"], "height": [170.0, "cm"]},
+            )
+            is None
+        )
+
+        # 2. Corrected calcium: non-numeric "calcium deposition" must NOT mask loss of lab calcium.
+        ca_note = (
+            "A 30-year-old female was transferred for painful abdominal wounds. "
+            "Admission laboratory studies showed serum calcium 8.2 mg/dL and albumin 2.8 g/dL. "
+            "Wound biopsy showed vascular occlusion and calcium deposition in adipose tissue. "
+            "Aggressive wound care and intravenous analgesia were initiated."
+        )
+        ca_spec = SPECS_BY_SLUG["corrected_calcium"]
+        assert (
+            _strip_analyte_sentences(
+                ca_note,
+                ca_spec,
+                "albumin",
+                relevant_entities={"Calcium": [8.2, "mg/dL"], "Albumin": [2.8, "g/dL"]},
+            )
+            is None
+        )
+
+        # 3. CURB-65: "PaO2/FiO2 90 mmHg" and "1,425 bp" must NOT mask loss of sbp/dbp.
+        curb_note = (
+            "A 55-year-old male was admitted to the ICU with severe pneumonia. "
+            "Initial vital signs were BP 180/100 mmHg and respiratory rate 28/min. "
+            "Laboratory workup showed BUN 35 mg/dL and PaO2/FiO2 90 mmHg on ventilation. "
+            "Sequencing of 1,425 bp isolate confirmed the pathogen and therapy was adjusted."
+        )
+        curb_spec = SPECS_BY_SLUG["curb_65"]
+        assert (
+            _strip_analyte_sentences(
+                curb_note,
+                curb_spec,
+                "respiratory_rate",
+                relevant_entities={
+                    "age": [55, "years"],
+                    "Blood Urea Nitrogen (BUN)": [35.0, "mg/dL"],
+                    "respiratory rate": [28.0, "breaths/min"],
+                    "Systolic Blood Pressure": [180.0, "mm hg"],
+                    "Diastolic Blood Pressure": [100.0, "mm hg"],
+                },
+            )
+            is None
+        )
+
     def test_registry_and_key_map_targets_valid(self) -> None:
         assert len(TIER1_12_SLUGS) == 12
         assert len(V021_EXCLUDED_SLUGS) == 8

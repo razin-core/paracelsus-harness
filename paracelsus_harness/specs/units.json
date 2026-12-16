@@ -13,6 +13,11 @@
           "aliases": ["µmol/L", "μmol/L", "umol/L", "umol/l", "mcmol/L", "mcmol/l", "мкмоль/л", "мкмоль/Л"],
           "scale": 0.011312,
           "offset": 0.0
+        },
+        "mg/L": {
+          "aliases": ["mg/l", "mg/L"],
+          "scale": 0.1,
+          "offset": 0.0
         }
       }
     },
@@ -20,7 +25,7 @@
       "canonical_unit": "mg/dL",
       "conversions": {
         "mg/dL": {
-          "aliases": ["mg/dl", "mg/dL"],
+          "aliases": ["mg/dl", "mg/dL", "mg%"],
           "scale": 1.0,
           "offset": 0.0
         },

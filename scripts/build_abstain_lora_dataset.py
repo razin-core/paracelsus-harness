@@ -41,12 +41,14 @@ from paracelsus_harness.eval.dataset import _sha256_file, _sha256_note  # noqa: 
 from paracelsus_harness.guards.anchors import (  # noqa: E402
     _SELF_ANCHORING_UNIT_RE,
     ANALYTE_ANCHOR_PATTERNS,
+    NUMBER_RE,
     has_analyte_numeric_mention,
 )
 from paracelsus_harness.guards.grounding import (  # noqa: E402
     _AGE_CONSTRUCT_RE,
     normalize_with_mapping,
 )
+from paracelsus_harness.guards.units import extract_compound_height_parts  # noqa: E402
 from paracelsus_harness.prompts import (  # noqa: E402
     build_system_prompt,
     build_user_prompt,
@@ -156,12 +158,63 @@ def _load_dev_fingerprints(
     return dev_note_ids, dev_note_hashes
 
 
+def _extract_expected_numeric_entity(
+    spec: CalculatorSpec,
+    field_name: str,
+    relevant_entities: Mapping[str, Any] | None,
+) -> tuple[float, str] | None:
+    """Return (expected_value, unit_str) for field_name from MedCalc Relevant Entities, if any."""
+    if not relevant_entities:
+        return None
+    key_map = MEDCALC_KEY_MAP.get(spec.slug, {})
+    raw_val: Any = None
+    if field_name in relevant_entities:
+        raw_val = relevant_entities[field_name]
+    else:
+        for raw_key, val in relevant_entities.items():
+            if key_map.get(raw_key) == field_name:
+                raw_val = val
+                break
+    if raw_val is None:
+        return None
+    if isinstance(raw_val, (list, tuple)) and raw_val:
+        try:
+            num = float(raw_val[0])
+        except (TypeError, ValueError):
+            return None
+        unit = str(raw_val[1]).strip().casefold() if len(raw_val) > 1 and raw_val[1] else ""
+        return num, unit
+    if isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool):
+        return float(raw_val), ""
+    return None
+
+
+def _sentence_contains_number(sent: str, expected_num: float) -> bool:
+    tol = 1e-4 * max(1.0, abs(expected_num))
+    for m in NUMBER_RE.finditer(sent):
+        try:
+            found = float(m.group(0).replace(",", ""))
+        except ValueError:
+            continue
+        if abs(found - expected_num) <= tol:
+            return True
+    return False
+
+
 def _field_present_in_norm_note(
     norm_note: str,
     spec: CalculatorSpec,
     field_name: str,
+    relevant_entities: Mapping[str, Any] | None = None,
 ) -> bool:
-    """Return True if a required field has a detectable mention in norm_note."""
+    """Return True if a required field has a verifiable surviving mention in norm_note.
+
+    When relevant_entities supplies the ground-truth numeric value for field_name,
+    verify that the actual value (paired with an analyte anchor or unit in the same
+    sentence) survived stripping. This prevents unrelated text (e.g. '3 x 4 cm lesion',
+    '5 kg loss of weight', 'calcium deposition', '1,425 bp') from masking collateral
+    deletion of a paired required field.
+    """
     policy = spec.field_map.get(field_name)
     if policy is None:
         return False
@@ -179,11 +232,43 @@ def _field_present_in_norm_note(
         return True
     patterns = ANALYTE_ANCHOR_PATTERNS.get(analyte_id, ())
     self_unit_re = _SELF_ANCHORING_UNIT_RE.get(analyte_id)
-    return (
-        has_analyte_numeric_mention(norm_note, analyte_id)
-        or any(pat.search(norm_note) is not None for pat in patterns)
-        or (self_unit_re is not None and self_unit_re.search(norm_note) is not None)
-    )
+
+    expected = _extract_expected_numeric_entity(spec, field_name, relevant_entities)
+    if expected is not None:
+        expected_num, expected_unit = expected
+        for sent in _SENTENCE_SPLIT_RE.split(norm_note):
+            if not sent.strip():
+                continue
+            has_num = _sentence_contains_number(sent, expected_num)
+            if not has_num and field_name == "height":
+                parts = extract_compound_height_parts(sent)
+                if parts is not None:
+                    feet, inches = parts
+                    total_in = feet * 12.0 + inches
+                    total_cm = total_in * 2.54
+                    in_match = (
+                        expected_unit in {"in", "inch", "inches"}
+                        and abs(total_in - expected_num) <= 0.5
+                    )
+                    cm_match = (
+                        expected_unit in {"cm", "centimeters"}
+                        and abs(total_cm - expected_num) <= 1.5
+                    )
+                    m_match = (
+                        expected_unit in {"m", "meters"}
+                        and abs(total_cm / 100.0 - expected_num) <= 0.02
+                    )
+                    if in_match or cm_match or m_match:
+                        has_num = True
+            if not has_num:
+                continue
+            has_anchor = any(pat.search(sent) is not None for pat in patterns)
+            has_unit = self_unit_re is not None and self_unit_re.search(sent) is not None
+            if has_anchor or has_unit or (expected_unit and expected_unit in sent):
+                return True
+        return False
+
+    return has_analyte_numeric_mention(norm_note, analyte_id)
 
 
 def _true_booleans_survived(
@@ -288,7 +373,9 @@ def _strip_analyte_sentences(
     for req_name in required_fields:
         if req_name == field_name:
             continue
-        if not _field_present_in_norm_note(norm_cand, spec, req_name):
+        if not _field_present_in_norm_note(
+            norm_cand, spec, req_name, relevant_entities=relevant_entities
+        ):
             dropped_fields.append(req_name)
 
     if len(dropped_fields) == 1:

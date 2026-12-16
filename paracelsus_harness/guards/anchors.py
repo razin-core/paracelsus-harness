@@ -71,11 +71,15 @@ SPECIFIC_ANCHOR_PAIRS: tuple[dict[str, str], ...] = (
     {"general": "total_cholesterol", "specific": "hdl_cholesterol"},
 )
 
-# Slash-paired compact lab shorthand (e.g. "BUN/Cr 28/1.8", "Na/K 138/4.2"):
-# when the nearest preceding anchor is the second member of a slash pair, both members match.
+# Slash-paired and conjunctive lab shorthand (e.g. "BUN/Cr 28/1.8", "Na/K 138/4.2",
+# "serum creatinine and BUN levels were elevated at 7.51 mg/dL and 55.2 mg/dL, respectively"):
+# when the nearest preceding anchor is a paired construct, both members match.
 _SLASH_PAIR_ANCHORS: tuple[tuple[re.Pattern[str], frozenset[str]], ...] = (
     (
-        re.compile(r"\bbun\s*/\s*(?:cr|creatinine)\b"),
+        re.compile(
+            r"\b(?:(?:blood\s+)?urea\s+nitrogen|bun)\s*(?:/|and)\s*(?:serum\s+)?(?:s?cr|cre|creatinine)\b"
+            r"|\b(?:serum\s+)?(?:s?cr|cre|creatinine)\s*(?:/|and)\s*(?:(?:blood\s+)?urea\s+nitrogen|bun)\b"
+        ),
         frozenset({"bun", "creatinine"}),
     ),
     (

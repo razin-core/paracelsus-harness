@@ -615,3 +615,50 @@ def test_run_all_guards_rejects_invalid_compound_height_inches() -> None:
         },
     )
     assert res.passed is False
+
+
+def test_creatinine_mg_per_l_and_calcium_mg_percent_units() -> None:
+    spec_ckd = get_calculator_spec("ckd_epi_2021_cr")
+    res_cr = run_all_guards(
+        spec_ckd,
+        "A 28-year-old woman. Her renal biology was normal (urea 0.22 g/L, creatinine 9 mg/L).",
+        {
+            "sex": {"status": "present", "raw_quote": "woman", "value": "Female"},
+            "age": {
+                "status": "present",
+                "raw_quote": "28-year-old",
+                "value": 28.0,
+                "unit": "years",
+            },
+            "creatinine": {
+                "status": "present",
+                "raw_quote": "creatinine 9 mg/L",
+                "value": 9.0,
+                "unit": "mg/L",
+            },
+        },
+    )
+    assert res_cr.passed is True, res_cr.violations
+    assert res_cr.normalized_params["creatinine"] == pytest.approx(0.9)
+
+    spec_ca = get_calculator_spec("corrected_calcium")
+    res_ca = run_all_guards(
+        spec_ca,
+        "Serum calcium 8.9 mg%, serum albumin 3.5 g/dL.",
+        {
+            "calcium": {
+                "status": "present",
+                "raw_quote": "calcium 8.9 mg%",
+                "value": 8.9,
+                "unit": "mg%",
+            },
+            "albumin": {
+                "status": "present",
+                "raw_quote": "albumin 3.5 g/dL",
+                "value": 3.5,
+                "unit": "g/dL",
+            },
+        },
+    )
+    assert res_ca.passed is True, res_ca.violations
+    assert res_ca.normalized_params["calcium"] == pytest.approx(8.9)
