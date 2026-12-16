@@ -11,6 +11,8 @@ are lazy-imported inside GPU mode functions so this script runs `--mode dry_run`
 from __future__ import annotations
 
 import argparse
+import dataclasses
+import inspect
 import json
 import os
 import sys
@@ -515,6 +517,49 @@ def _resolve_kl_beta(kl_beta: float | None, *, init_adapter: Path | None) -> flo
     return 0.0 if init_adapter is not None else 0.02
 
 
+def _supports_config_field(cfg_cls: Any, field_name: str) -> bool:
+    """Check whether a Trainer/GRPOConfig class accepts field_name (dataclass or signature)."""
+    if cfg_cls is None:
+        return True
+    if dataclasses.is_dataclass(cfg_cls):
+        return any(f.name == field_name for f in dataclasses.fields(cfg_cls))
+    try:
+        params = inspect.signature(cfg_cls.__init__).parameters
+        return field_name in params
+    except (TypeError, ValueError):
+        return False
+
+
+def _filter_grpo_rows_by_prompt_tokens(
+    formatted_rows: list[dict[str, Any]],
+    tokenizer: Any,
+    max_prompt_tokens: int,
+) -> tuple[list[dict[str, Any]], dict[str, int]]:
+    """Filter GRPO prompts exceeding max_prompt_tokens (0 disables filtering) to prevent L4 OOM."""
+    kept: list[dict[str, Any]] = []
+    dropped = 0
+    max_kept = 0
+    for row in formatted_rows:
+        prompt_text = str(row["prompt"])
+        if hasattr(tokenizer, "encode"):
+            tok_len = len(tokenizer.encode(prompt_text, add_special_tokens=False))
+        else:
+            tok_len = len(tokenizer(prompt_text, add_special_tokens=False)["input_ids"])
+        if max_prompt_tokens > 0 and tok_len > max_prompt_tokens:
+            dropped += 1
+            continue
+        kept.append(row)
+        if tok_len > max_kept:
+            max_kept = tok_len
+    stats = {
+        "grpo_prompts_before_filter": len(formatted_rows),
+        "grpo_prompts_dropped_long": dropped,
+        "grpo_prompts_kept": len(kept),
+        "max_prompt_tokens_kept": max_kept,
+    }
+    return kept, stats
+
+
 def _build_grpo_config_kwargs(
     *,
     output_dir: Path,
@@ -530,6 +575,8 @@ def _build_grpo_config_kwargs(
     report_to: str,
     init_adapter: Path | None = None,
     save_steps: int = 50,
+    generation_batch_size: int | None = None,
+    grpo_config_cls: Any = None,
 ) -> dict[str, Any]:
     """Build TRL GRPOConfig kwargs with proper generation_kwargs for HF vs vLLM backends."""
     eff_grad_accum = grad_accum
@@ -563,6 +610,8 @@ def _build_grpo_config_kwargs(
         grpo_kwargs["generation_kwargs"] = {"stop_token_ids": list(eos_ids)}
     else:
         grpo_kwargs["generation_kwargs"] = {"use_cache": True}
+        if _supports_config_field(grpo_config_cls, "generation_batch_size"):
+            grpo_kwargs["generation_batch_size"] = int(generation_batch_size or num_generations)
     return grpo_kwargs
 
 
@@ -986,12 +1035,30 @@ def run_sft(args: argparse.Namespace) -> dict[str, Any]:
 def run_grpo(args: argparse.Namespace) -> dict[str, Any]:
     """Run TRL GRPOTrainer initialized from --init-adapter or base MedGemma-2-E4B."""
     _apply_colab_runtime_guards()
+    import gc
+
     import datasets
     import peft
     import peft.utils.other as _peft_other
     import torch
     from peft import LoraConfig, PeftModel
+    from transformers import TrainerCallback
     from trl import GRPOConfig, GRPOTrainer
+
+    class _CudaEmptyCacheCallback(TrainerCallback):  # type: ignore[misc]
+        """Release fragmented CUDA allocator blocks between GRPO steps and saves."""
+
+        def on_step_end(self, *cb_args: Any, **cb_kwargs: Any) -> None:
+            del cb_args, cb_kwargs
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
+        def on_save(self, *cb_args: Any, **cb_kwargs: Any) -> None:
+            del cb_args, cb_kwargs
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
 
     peft.prepare_model_for_kbit_training = _peft_other.prepare_model_for_kbit_training = (
         _gemma4_safe_prepare_model_for_kbit_training
@@ -1077,7 +1144,19 @@ def run_grpo(args: argparse.Namespace) -> dict[str, Any]:
             }
         )
 
-    train_ds = datasets.Dataset.from_list(formatted_rows)
+    filtered_rows, prompt_filter_stats = _filter_grpo_rows_by_prompt_tokens(
+        formatted_rows,
+        processor.tokenizer,
+        args.grpo_max_prompt_tokens,
+    )
+    print(f"[INFO] [grpo] Prompt filter stats: {json.dumps(prompt_filter_stats)}", file=sys.stderr)
+    if not filtered_rows:
+        raise RuntimeError(
+            f"All {len(formatted_rows)} GRPO prompts exceeded "
+            f"--grpo-max-prompt-tokens={args.grpo_max_prompt_tokens}."
+        )
+
+    train_ds = datasets.Dataset.from_list(filtered_rows)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     trace_path = args.output_dir / "reward_trace.jsonl"
     reward_fn = make_trl_grpo_reward_func(
@@ -1099,6 +1178,8 @@ def run_grpo(args: argparse.Namespace) -> dict[str, Any]:
         report_to=args.report_to,
         init_adapter=args.init_adapter,
         save_steps=args.save_steps,
+        generation_batch_size=args.generation_batch_size,
+        grpo_config_cls=GRPOConfig,
     )
 
     trainer = GRPOTrainer(
@@ -1108,6 +1189,7 @@ def run_grpo(args: argparse.Namespace) -> dict[str, Any]:
         train_dataset=train_ds,
         peft_config=peft_config,
         processing_class=processor.tokenizer,
+        callbacks=[_CudaEmptyCacheCallback()],
     )
     _configure_grpo_trainer_generation(trainer, eos_ids, use_vllm=bool(args.use_vllm))
     trainer.train()
@@ -1119,6 +1201,8 @@ def run_grpo(args: argparse.Namespace) -> dict[str, Any]:
         "num_generations": args.num_generations,
         "kl_beta": grpo_kwargs["beta"],
         "save_steps": grpo_kwargs["save_steps"],
+        "generation_batch_size": grpo_kwargs.get("generation_batch_size"),
+        **prompt_filter_stats,
         "use_vllm": bool(args.use_vllm),
         "init_adapter": str(args.init_adapter) if args.init_adapter else None,
         "output_dir": str(args.output_dir),
@@ -1593,6 +1677,18 @@ def build_arg_parser() -> argparse.ArgumentParser:
         type=int,
         default=50,
         help="Save GRPO checkpoints every N steps (default: 50).",
+    )
+    parser.add_argument(
+        "--grpo-max-prompt-tokens",
+        type=int,
+        default=1792,
+        help="Drop GRPO prompts exceeding N tokens before training (0 disables filter).",
+    )
+    parser.add_argument(
+        "--generation-batch-size",
+        type=int,
+        default=None,
+        help="Explicit GRPO generation_batch_size (default: num_generations when supported).",
     )
     parser.add_argument("--use-vllm", action="store_true")
     parser.add_argument(

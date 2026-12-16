@@ -335,6 +335,7 @@ class TestColabPipelineScriptCli:
         from scripts.train_abstain_lora_colab import (
             _build_grpo_config_kwargs,
             _configure_grpo_trainer_generation,
+            _filter_grpo_rows_by_prompt_tokens,
             _is_clean_rft_candidate,
             _resolve_gemma4_eos_ids,
             build_arg_parser,
@@ -349,6 +350,8 @@ class TestColabPipelineScriptCli:
         assert default_args.export_prefill_lengths == "128,1024,2048"
         assert default_args.kl_beta is None
         assert default_args.save_steps == 50
+        assert default_args.grpo_max_prompt_tokens == 1792
+        assert default_args.generation_batch_size is None
 
         thinking_args = parser.parse_args(["--enable-thinking", "--report-to", "tensorboard"])
         assert thinking_args.enable_thinking is True
@@ -419,6 +422,69 @@ class TestColabPipelineScriptCli:
             init_adapter=Path("./sft_adapter"),
         )
         assert explicit_beta_kwargs["beta"] == pytest.approx(0.05)
+
+        # Test generation_batch_size inclusion when supported vs omission when unsupported.
+        import dataclasses
+
+        @dataclasses.dataclass
+        class _ConfigWithGenBatch:
+            generation_batch_size: int | None = None
+
+        @dataclasses.dataclass
+        class _ConfigWithoutGenBatch:
+            max_steps: int = 10
+
+        with_gb = _build_grpo_config_kwargs(
+            output_dir=Path("/tmp/out"),
+            lr=5e-6,
+            batch_size=1,
+            grad_accum=4,
+            num_generations=4,
+            max_completion_length=1024,
+            kl_beta=None,
+            max_steps=20,
+            use_vllm=False,
+            eos_ids=eos_ids,
+            report_to="none",
+            grpo_config_cls=_ConfigWithGenBatch,
+        )
+        assert with_gb["generation_batch_size"] == 4
+
+        without_gb = _build_grpo_config_kwargs(
+            output_dir=Path("/tmp/out"),
+            lr=5e-6,
+            batch_size=1,
+            grad_accum=4,
+            num_generations=4,
+            max_completion_length=1024,
+            kl_beta=None,
+            max_steps=20,
+            use_vllm=False,
+            eos_ids=eos_ids,
+            report_to="none",
+            grpo_config_cls=_ConfigWithoutGenBatch,
+        )
+        assert "generation_batch_size" not in without_gb
+
+        # Test _filter_grpo_rows_by_prompt_tokens
+        word_tok = _MockTokenizer(fixed_len=None)
+        sample_rows = [
+            {"case_id": "a", "prompt": "one two three"},
+            {"case_id": "b", "prompt": "one two three four five"},
+            {"case_id": "c", "prompt": "one two"},
+        ]
+        kept, stats = _filter_grpo_rows_by_prompt_tokens(sample_rows, word_tok, 3)
+        assert [r["case_id"] for r in kept] == ["a", "c"]
+        assert stats == {
+            "grpo_prompts_before_filter": 3,
+            "grpo_prompts_dropped_long": 1,
+            "grpo_prompts_kept": 2,
+            "max_prompt_tokens_kept": 3,
+        }
+        kept_all, stats_all = _filter_grpo_rows_by_prompt_tokens(sample_rows, word_tok, 0)
+        assert len(kept_all) == 3
+        assert stats_all["grpo_prompts_dropped_long"] == 0
+        assert stats_all["max_prompt_tokens_kept"] == 5
 
         class _FakeGenCfg:
             eos_token_id: list[int] | int | None = 1
