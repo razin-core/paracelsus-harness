@@ -49,13 +49,16 @@ def test_conformance_vector(vector: dict[str, Any]) -> None:
     actual_flags = {f.flag_code for f in guard_result.clinical_flags}
     effective_status = guard_result.status
     if guard_result.passed:
-        answer, calc_flags = compute_calculator(spec.slug, guard_result.normalized_params)
-        actual_flags |= {f.flag_code for f in calc_flags}
-        if actual_flags and effective_status == "PASS":
-            effective_status = "PASS_WITH_FLAGS"
-        expected_answer = vector["expected_answer"]
-        assert expected_answer is not None
-        assert float(answer) == pytest.approx(float(expected_answer), abs=1e-4)
+        if any(f not in guard_result.normalized_params for f in guard_result.unmentioned_fields):
+            assert vector["expected_answer"] is None
+        else:
+            answer, calc_flags = compute_calculator(spec.slug, guard_result.normalized_params)
+            actual_flags |= {f.flag_code for f in calc_flags}
+            if actual_flags and effective_status == "PASS":
+                effective_status = "PASS_WITH_FLAGS"
+            expected_answer = vector["expected_answer"]
+            assert expected_answer is not None
+            assert float(answer) == pytest.approx(float(expected_answer), abs=1e-4)
     else:
         assert vector["expected_answer"] is None
 

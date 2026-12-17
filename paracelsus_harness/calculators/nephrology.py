@@ -265,6 +265,8 @@ DOMAIN_ANALYTE_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r"\bbicarbonate\b"),
         re.compile(r"\bhco3-?(?=\s*(?:[:=\d/(-]|$))"),
         re.compile(r"\bbicarb\b"),
+        re.compile(r"\b(?:total\s+)?carbon\s+dioxide\b"),
+        re.compile(r"\btco2\b"),
         re.compile(r"\bco2\b"),
     ),
     "glucose": (

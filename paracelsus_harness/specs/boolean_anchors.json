@@ -1,6 +1,6 @@
 {
-  "version": "0.3.2",
-  "description": "Declarative clinical anchor terms for boolean criteria (warning-only S-02 / R-02 signal).",
+  "version": "0.3.3",
+  "description": "Declarative clinical anchor terms for boolean criteria (strict boundaries; explicit '*' stems).",
   "fields": {
     "chf": [
       "chf",
@@ -31,7 +31,7 @@
       "cva",
       "tia",
       "transient ischemic",
-      "thromboembol",
+      "thromboembol*",
       "cerebrovascular",
       "ischemic stroke",
       "embolism",
@@ -50,7 +50,7 @@
       "peripheral artery",
       "peripheral vascular",
       "aortic plaque",
-      "atherosclero",
+      "atherosclero*",
       "cabg",
       "pci",
       "stent"
@@ -73,17 +73,19 @@
       "dvt",
       "leg swelling",
       "calf swelling",
+      "limb swelling",
       "edema",
+      "oedema",
       "swollen",
       "deep vein",
       "tenderness",
       "erythema",
       "homans",
-      "lower extremit"
+      "venous cord"
     ],
     "pe_most_likely": [
       "pe",
-      "pulmonary embol",
+      "pulmonary embol*",
       "alternative",
       "most likely",
       "equally likely",
@@ -92,18 +94,19 @@
       "differential"
     ],
     "immobilization_3d": [
-      "immobil",
+      "immobil*",
       "bedridden",
       "bed rest",
       "bedbound",
       "non-ambulatory",
-      "ambulat",
+      "ambulat*",
       "confined to bed",
       "cast",
       "wheelchair"
     ],
     "surgery_4w": [
       "surgery",
+      "surgeries",
       "surgical",
       "operation",
       "operative",
@@ -111,20 +114,25 @@
       "postop",
       "procedure",
       "arthroplasty",
-      "resection"
+      "resection",
+      "cesarean",
+      "c-section",
+      "laparotom*"
     ],
     "prior_pe": [
       "pe",
-      "pulmonary embol",
+      "pulmonary embol*",
       "vte",
-      "venous thromboembol"
+      "venous thromboembol*",
+      "clot*"
     ],
     "prior_dvt": [
       "dvt",
-      "deep vein thromb",
-      "deep venous thromb",
+      "deep vein thromb*",
+      "deep venous thromb*",
       "vte",
-      "venous thromboembol"
+      "venous thromboembol*",
+      "clot*"
     ],
     "hemoptysis": [
       "hemoptysis",
@@ -134,7 +142,7 @@
       "bloody sputum"
     ],
     "malignancy": [
-      "malignan",
+      "malignan*",
       "cancer",
       "carcinoma",
       "tumor",
@@ -142,15 +150,19 @@
       "neoplasm",
       "chemotherapy",
       "radiation",
-      "oncolog",
-      "metastat",
+      "oncolog*",
+      "metastat*",
       "lymphoma",
       "leukemia",
-      "sarcoma"
+      "sarcoma",
+      "adenocarcinoma",
+      "scc",
+      "melanoma",
+      "myeloma"
     ],
     "active_cancer": [
       "cancer",
-      "malignan",
+      "malignan*",
       "carcinoma",
       "tumor",
       "tumour",
@@ -158,19 +170,24 @@
       "chemotherapy",
       "radiation",
       "palliative",
-      "oncolog",
-      "metastat",
+      "oncolog*",
+      "metastat*",
       "lymphoma",
-      "leukemia"
+      "leukemia",
+      "sarcoma",
+      "adenocarcinoma",
+      "scc",
+      "melanoma",
+      "myeloma"
     ],
     "paralysis_paresis_plaster": [
       "paralysis",
       "paresis",
-      "hemipleg",
-      "parapleg",
+      "hemipleg*",
+      "parapleg*",
       "plaster",
       "cast",
-      "immobiliz",
+      "immobil*",
       "weakness",
       "strength",
       "motor"
@@ -178,17 +195,16 @@
     "localized_tenderness": [
       "tenderness",
       "tender",
-      "pain",
       "palpation",
       "deep vein",
-      "calf"
+      "cord"
     ],
     "entire_leg_swollen": [
       "entire leg",
       "whole leg",
-      "leg swell",
+      "leg swell*",
       "leg swollen",
-      "lower extremity swell",
+      "lower extremity swell*",
       "thigh",
       "edema",
       "swelling"
@@ -198,20 +214,24 @@
       "circumference",
       "swelling",
       "swollen",
-      "cm",
       "asymmetry",
-      "larger"
+      "larger",
+      "discrepancy",
+      "difference of",
+      "enlarg*"
     ],
     "pitting_edema_symptomatic_leg": [
       "pitting",
       "edema",
       "oedema",
       "swelling",
-      "leg"
+      "indentation",
+      "depression"
     ],
     "collateral_superficial_veins": [
       "collateral",
       "superficial vein",
+      "superficial veins",
       "varicose",
       "venous",
       "veins"
@@ -220,31 +240,35 @@
       "bedridden",
       "bed rest",
       "bedbound",
-      "immobil",
-      "ambulat",
-      "confined to bed"
+      "immobil*",
+      "ambulat*",
+      "confined to bed",
+      "recumbency"
     ],
     "major_surgery_12w": [
       "surgery",
+      "surgeries",
       "surgical",
       "operation",
       "operative",
       "post-op",
       "postop",
       "anesthesia",
-      "procedure"
+      "procedure",
+      "laparotom*",
+      "colectomy",
+      "resection"
     ],
     "alternative_dx_as_likely": [
       "alternative",
       "dvt",
       "cellulitis",
       "baker",
-      "likely",
       "diagnosis",
       "differential"
     ],
     "atherosclerotic_disease": [
-      "atherosclero",
+      "atherosclero*",
       "cad",
       "coronary",
       "myocardial infarction",
@@ -273,13 +297,13 @@
       "ldl"
     ],
     "obesity": [
-      "obes",
+      "obes*",
       "bmi",
       "overweight",
       "morbid"
     ],
     "smoking": [
-      "smok",
+      "smok*",
       "tobacco",
       "cigarette",
       "pack-year",
@@ -313,7 +337,6 @@
       "cvvhd",
       "crrt",
       "cvvh",
-      "continuous",
       "dialysis",
       "hemofiltration"
     ],
@@ -345,13 +368,12 @@
       "ischemic"
     ],
     "prior_bleeding": [
-      "bleed",
+      "bleed*",
       "hemorrhage",
       "haemorrhage",
       "gi bleed",
       "melena",
       "hematemesis",
-      "anemia",
       "epistaxis"
     ],
     "labile_inr": [
@@ -374,32 +396,34 @@
       "naproxen",
       "ketorolac",
       "diclofenac",
-      "anticoagul"
+      "anticoagul*"
     ],
     "alcohol_use": [
       "alcohol",
       "etoh",
-      "drink",
+      "drink*",
       "beer",
       "wine",
       "liquor",
-      "ethanol",
-      "substance"
+      "ethanol"
     ],
     "confusion": [
-      "confus",
-      "disorient",
+      "confus*",
+      "disorient*",
       "altered mental",
+      "altered mentation",
+      "altered consciousness",
       "ams",
-      "delirium",
-      "letharg",
-      "obtund",
-      "somnol",
-      "encephalopath",
+      "deliri*",
+      "glasgow coma",
+      "letharg*",
+      "obtund*",
+      "somnol*",
+      "encephalopath*",
       "alert",
       "oriented",
       "a&o",
-      "aaox",
+      "aaox*",
       "gcs"
     ]
   }

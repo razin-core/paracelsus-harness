@@ -399,7 +399,7 @@ def test_four_state_status_and_strict_vs_zero_fill() -> None:
     assert res_conf.status == "REJECT_REPAIRABLE"
     assert any(v.code == "conflicting_evidence" for v in res_conf.violations)
 
-    # 2. strict_clinical abstains when strict_abstain_if_missing=True (pe_most_likely)
+    # 2. strict_clinical delegates missing clinical_judgment (pe_most_likely) to operator PARTIAL
     params_missing = dict(params_conflict)
     params_missing["clinical_dvt_signs"] = {
         "status": "not_mentioned",
@@ -409,13 +409,13 @@ def test_four_state_status_and_strict_vs_zero_fill() -> None:
     res_strict = run_grounding_guard(
         spec, note, params_missing, missing_criterion_policy="strict_clinical"
     )
-    assert res_strict.status == "ABSTAIN_MISSING"
+    assert res_strict.status == "PASS_WITH_FLAGS"
+    assert res_strict.passed is True
+    assert "pe_most_likely" in res_strict.unmentioned_fields
+    assert "pe_most_likely" not in res_strict.normalized_params
     assert any(
-        v.field_name == "pe_most_likely" and v.code == "incomplete_criteria_strict"
-        for v in res_strict.violations
-    )
-    assert any(
-        f.flag_code == "incomplete_score_unmentioned_criteria" for f in res_strict.clinical_flags
+        f.field_name == "pe_most_likely" and f.flag_code == "incomplete_score_unmentioned_criteria"
+        for f in res_strict.clinical_flags
     )
 
     # 3. benchmark_zero_fill passes with documented_assumption flags and unmentioned_fields
@@ -873,3 +873,168 @@ def test_creatinine_anchor_accepts_cre_abbrev_and_conjunctive_respectively() -> 
         },
     )
     assert res_resp.passed is True, res_resp.violations
+
+
+def test_gate1_closes_absent_forgery_and_status_value_mismatch() -> None:
+    from paracelsus_harness.guards.anchors import match_boolean_anchor
+
+    # Hole A: 6 real negative cases from task-288 -> REJECT
+    neg_cases = [
+        ("wells_pe", "clinical_dvt_signs", "Patient has no medical history.", "no medical history"),
+        (
+            "wells_pe",
+            "clinical_dvt_signs",
+            "Exam showed no inguinal lymphadenopathy.",
+            "no inguinal lymphadenopathy",
+        ),
+        (
+            "wells_pe",
+            "clinical_dvt_signs",
+            "The rest of the physical examinations were unremarkable.",
+            "The rest of the physical examinations were unremarkable.",
+        ),
+        (
+            "wells_dvt",
+            "active_cancer",
+            "He has no known thrombophilia.",
+            "no known thrombophilia",
+        ),
+        (
+            "wells_dvt",
+            "major_surgery_12w",
+            "She reports no recent long-distance travel.",
+            "no recent long-distance travel",
+        ),
+        (
+            "heart_score",
+            "hypertension",
+            "He denied personal cardiac or pulmonary disease history.",
+            "denied personal cardiac or pulmonary disease history",
+        ),
+    ]
+    for slug, fld, note, quote in neg_cases:
+        spec = get_calculator_spec(slug)
+        res = run_grounding_guard(
+            spec,
+            note,
+            {fld: {"status": "absent", "raw_quote": quote, "value": False}},
+            missing_criterion_policy="benchmark_zero_fill",
+        )
+        assert any(
+            v.field_name == fld and v.code == "absent_without_negation_evidence"
+            for v in res.violations
+        ), f"Expected absent reject for {slug}.{fld} <- {quote!r}, got {res.violations}"
+
+    # Hole B: status='present' with value=False (sft_2745) -> REJECT
+    spec_pe = get_calculator_spec("wells_pe")
+    res_b = run_grounding_guard(
+        spec_pe,
+        "He had no previous surgeries performed. HR 90 bpm.",
+        {
+            "heart_rate": {
+                "status": "present",
+                "raw_quote": "HR 90 bpm",
+                "value": 90.0,
+                "unit": "bpm",
+            },
+            "surgery_4w": {
+                "status": "present",
+                "raw_quote": "He had no previous surgeries performed.",
+                "value": False,
+            },
+        },
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert any(
+        v.field_name == "surgery_4w" and v.code == "value_not_in_quote" for v in res_b.violations
+    )
+
+    # status='not_mentioned' with value=False (sft_unans_2976) -> REJECT
+    res_nm = run_grounding_guard(
+        spec_pe,
+        "HR 90 bpm.",
+        {
+            "heart_rate": {
+                "status": "present",
+                "raw_quote": "HR 90 bpm",
+                "value": 90.0,
+                "unit": "bpm",
+            },
+            "hemoptysis": {"status": "not_mentioned", "raw_quote": None, "value": False},
+        },
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert any(
+        v.field_name == "hemoptysis" and v.code == "value_not_in_quote" for v in res_nm.violations
+    )
+
+    # Positive controls for absent
+    pos_cases = [
+        ("wells_dvt", "active_cancer", "She specifically denies malignancy.", "denies malignancy"),
+        (
+            "wells_dvt",
+            "prior_dvt",
+            "He has no previous venous thromboembolism.",
+            "no previous venous thromboembolism",
+        ),
+        (
+            "wells_dvt",
+            "prior_dvt",
+            "He has no prior history of clots in legs or lungs.",
+            "no prior history of clots in legs or lungs",
+        ),
+    ]
+    for slug, fld, note, quote in pos_cases:
+        spec = get_calculator_spec(slug)
+        res = run_grounding_guard(
+            spec,
+            note,
+            {fld: {"status": "absent", "raw_quote": quote, "value": False}},
+            missing_criterion_policy="benchmark_zero_fill",
+        )
+        assert not any(v.field_name == fld for v in res.violations), res.violations
+
+    # Boundary-safe match_boolean_anchor negative tests
+    assert not match_boolean_anchor("surgeries performed", ["pe"])
+    assert not match_boolean_anchor("mild pain for one minute", ["mi"])
+    assert not match_boolean_anchor("heart rate 110 bpm", ["bp"])
+    assert not match_boolean_anchor("hdl cholesterol 55", ["hd"])
+    assert not match_boolean_anchor("successful procedure", ["scc"])
+    dvt_terms = get_calculator_spec("wells_pe").field_map["clinical_dvt_signs"].anchor_terms
+    assert not match_boolean_anchor("lower limb pulses intact", dvt_terms)
+
+
+def test_negation_non_seminomatous_allowed_but_non_tender_rejected() -> None:
+    spec_dvt = get_calculator_spec("wells_dvt")
+    note_ok = "Newly diagnosed stage IIIB non-seminomatous germ-cell tumor of the right testis."
+    res_ok = run_grounding_guard(
+        spec_dvt,
+        note_ok,
+        {
+            "active_cancer": {
+                "status": "present",
+                "raw_quote": "non-seminomatous germ-cell tumor",
+                "value": True,
+            }
+        },
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert not any(v.field_name == "active_cancer" for v in res_ok.violations), res_ok.violations
+
+    note_neg = "Physical exam showed a soft, non-tender calf."
+    res_neg = run_grounding_guard(
+        spec_dvt,
+        note_neg,
+        {
+            "localized_tenderness": {
+                "status": "present",
+                "raw_quote": "non-tender calf",
+                "value": True,
+            }
+        },
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert any(
+        v.field_name == "localized_tenderness" and v.code == "negated_criterion_marked_true"
+        for v in res_neg.violations
+    )

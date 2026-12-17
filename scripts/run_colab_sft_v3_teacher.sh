@@ -36,16 +36,20 @@ for spec in "$@"; do
   BATCH_ARGS+=(--batch "${name}=/content/work/data/abstain_lora/$(basename "$file")")
 done
 
-tar -czf "$BUNDLE" -C "$REPO" paracelsus_harness runners scripts pyproject.toml \
-  --exclude='__pycache__' --exclude='*.pyc'
+tar -czf "$BUNDLE" --exclude='__pycache__' --exclude='*.pyc' -C "$REPO" \
+  paracelsus_harness runners scripts pyproject.toml
 
 CHOSEN=""
-for gpu in A100 L4; do
-  set +e; OUTP=$(colab new -s "$SESSION" --gpu "$gpu" 2>&1); RC=$?; set -e
-  echo "$OUTP"
-  if [ "$RC" -eq 0 ]; then CHOSEN="$gpu"; PROVISIONED=1; break; fi
-  if echo "$OUTP" | grep -qE "503|Service Unavailable|temporarily unavailable"; then continue; fi
-  exit "$RC"
+ROUNDS="${PROVISION_ROUNDS:-8}"; WAIT="${PROVISION_WAIT_SEC:-180}"
+for round in $(seq 1 "$ROUNDS"); do
+  for gpu in A100 L4; do
+    set +e; OUTP=$(colab new -s "$SESSION" --gpu "$gpu" 2>&1); RC=$?; set -e
+    echo "[round $round] $gpu rc=$RC"; echo "$OUTP" | tail -2
+    if [ "$RC" -eq 0 ]; then CHOSEN="$gpu"; PROVISIONED=1; break 2; fi
+    if echo "$OUTP" | grep -qE "503|Service Unavailable|temporarily unavailable"; then continue; fi
+    exit "$RC"
+  done
+  sleep "$WAIT"
 done
 [ -n "$CHOSEN" ] || { echo "ERROR: no A100/L4 available (503)"; exit 1; }
 echo "Provisioned $SESSION on $CHOSEN"
@@ -56,7 +60,7 @@ for f in "${FILES[@]}"; do
   colab ssh -s "$SESSION" -i "$SSH_KEY" -- "cat > /content/work/data/abstain_lora/$(basename "$f")" < "$f"
 done
 
-colab ssh -s "$SESSION" -i "$SSH_KEY" -- "bash -lc 'cd /content/work && pip -q install --upgrade pydantic httpx typer huggingface_hub hf_transfer && python3 -u runners/colab_teacher_distill.py ${BATCH_ARGS[*]}'" </dev/null
+colab ssh -s "$SESSION" -i "$SSH_KEY" -- "bash -lc 'cd /content/work && pip -q install --upgrade pydantic httpx typer huggingface_hub hf_transfer && python3 -u runners/colab_teacher_distill.py ${TEACHER_EXTRA_ARGS:-} ${BATCH_ARGS[*]}'" </dev/null
 
 for spec in "$@"; do
   name="${spec%%=*}"

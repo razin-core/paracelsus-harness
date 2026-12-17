@@ -35,6 +35,56 @@ from scripts.train_abstain_lora_colab import _is_clean_rft_candidate  # noqa: E4
 
 DEFAULT_MODEL = "unsloth/medgemma-2-26B-A4B-it-GGUF"
 
+TEACHER_CLINICAL_JUDGMENT_RUBRIC = (
+    "Teacher Clinical-Judgment Distillation Rubric (for clinical_judgment fields ONLY):\n"
+    "- Applies to: suspicion_history, ecg, initial_troponin (heart_score), "
+    "alternative_dx_as_likely (wells_dvt), pe_most_likely (wells_pe).\n"
+    "- Synthesize the best matching value whenever relevant clinical evidence is present "
+    "in the Patient Note (symptom/history for suspicion_history, ECG description for ecg, "
+    "troponin result for initial_troponin, presentation/differential for "
+    "alternative_dx_as_likely or pe_most_likely).\n"
+    "- Cite 1-3 short VERBATIM substrings from the Patient Note in raw_quotes and explain "
+    "concisely in rationale (<=200 chars).\n"
+    "- For boolean clinical_judgment fields (alternative_dx_as_likely, pe_most_likely): "
+    'set status="present", value=true when the statement holds, OR status="absent", '
+    "value=false when the note supports the opposite.\n"
+    '- Use status="not_mentioned", raw_quotes=[], value=null ONLY when the Patient Note '
+    "contains NO clinical information for that domain at all.\n"
+    '- Compact example: {"status":"present","raw_quotes":["substernal chest pressure '
+    'radiating to left arm"],"rationale":"Classic anginal presentation suggests high '
+    'clinical suspicion.","value":"Highly suspicious"}'
+)
+
+
+class _TeacherRubricAdapter:
+    """Thin adapter wrapper injecting clinical_judgment rubric into teacher system prompt only."""
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+
+    def complete(
+        self,
+        messages: list[dict[str, str]],
+        *,
+        json_schema: dict[str, Any] | None = None,
+        schema_name: str | None = None,
+        temperature: float = 0.0,
+        max_tokens: int = 1024,
+    ) -> Any:
+        patched = [dict(m) for m in messages]
+        if patched and patched[0].get("role") == "system":
+            if "Provide verbatim raw_quotes list" in patched[0].get("content", ""):
+                patched[0]["content"] = (
+                    patched[0]["content"] + "\n\n" + TEACHER_CLINICAL_JUDGMENT_RUBRIC
+                )
+        return self._inner.complete(
+            patched,
+            json_schema=json_schema,
+            schema_name=schema_name,
+            temperature=temperature,
+            max_tokens=max_tokens,
+        )
+
 
 def _load_jsonl(path: Path) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
@@ -95,6 +145,32 @@ def _reconstruct_effective_parameters(output: EngineOutput) -> dict[str, Any] | 
     return effective_parameters
 
 
+def normalize_not_mentioned_parameters(
+    calculator_id: str | int,
+    params: dict[str, Any],
+) -> dict[str, Any]:
+    """Enforce canonical null/empty fields for every status=='not_mentioned' parameter."""
+    spec = get_calculator_spec(calculator_id)
+    cleaned: dict[str, Any] = {}
+    for fname, entry in params.items():
+        if not isinstance(entry, dict) or entry.get("status") != "not_mentioned":
+            cleaned[fname] = entry
+            continue
+        policy = spec.field_map.get(fname)
+        norm_entry = dict(entry)
+        norm_entry["value"] = None
+        if policy is not None and policy.field_kind == "clinical_judgment":
+            norm_entry["raw_quotes"] = []
+            norm_entry.pop("raw_quote", None)
+        else:
+            norm_entry["raw_quote"] = None
+            norm_entry.pop("raw_quotes", None)
+        if policy is not None and policy.field_kind == "numeric_measurement":
+            norm_entry["unit"] = None
+        cleaned[fname] = norm_entry
+    return cleaned
+
+
 def canonicalize_teacher_output(output: EngineOutput) -> tuple[str | None, bool]:
     """Return (compact_turn0_json, was_repaired) with zero Turn-1/2 apologies or freeze leaks."""
     if not output.turns:
@@ -113,7 +189,9 @@ def canonicalize_teacher_output(output: EngineOutput) -> tuple[str | None, bool]
             notes_str = notes_str[:120].rstrip()
         canonical_payload = {
             "extraction_notes": notes_str,
-            "parameters": last_turn.parsed_payload["parameters"],
+            "parameters": normalize_not_mentioned_parameters(
+                output.calculator_id, last_turn.parsed_payload["parameters"]
+            ),
         }
     else:
         effective_params = _reconstruct_effective_parameters(output)
@@ -122,7 +200,9 @@ def canonicalize_teacher_output(output: EngineOutput) -> tuple[str | None, bool]
         # Invariant #2: NEVER keep Turn-1/2 apology notes; synthesize neutral Turn-0 payload.
         canonical_payload = {
             "extraction_notes": "",
-            "parameters": effective_params,
+            "parameters": normalize_not_mentioned_parameters(
+                output.calculator_id, effective_params
+            ),
         }
 
     compact = json.dumps(canonical_payload, separators=(",", ":"), ensure_ascii=False)
@@ -135,6 +215,7 @@ def filter_and_build_sft_record(
     *,
     max_json_chars: int = 2000,
     min_reward: float = 0.99,
+    require_answered: bool = False,
     diag: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any] | None, str, bool]:
     """Canonicalize, cap length, verify via live G0.3.1 GRPO scorer, and build SFT JSONL row.
@@ -155,7 +236,9 @@ def filter_and_build_sft_record(
         row["calculator_id"],
         row,
     )
-    if not _is_clean_rft_candidate(res, is_unanswerable=is_unans, min_reward=min_reward):
+    if not _is_clean_rft_candidate(res, is_unanswerable=is_unans, min_reward=min_reward) or (
+        require_answered and not is_unans and res.outcome != "ANSWERED"
+    ):
         if diag is not None:
             diag.update(
                 outcome=res.outcome,
@@ -224,8 +307,13 @@ def run_distill(args: argparse.Namespace) -> dict[str, Any]:
         ) as adapter,
         args.output.open(open_mode, encoding="utf-8") as out_f,
     ):
+        engine_adapter: Any = (
+            _TeacherRubricAdapter(adapter)
+            if getattr(args, "teacher_judgment_rubric", False)
+            else adapter
+        )
         engine = ParacelsusEngine(
-            adapter,
+            engine_adapter,
             model_id=args.model,
             max_repair_turns=args.max_repairs,
         )
@@ -251,6 +339,7 @@ def run_distill(args: argparse.Namespace) -> dict[str, Any]:
                 engine_out,
                 max_json_chars=args.max_json_chars,
                 min_reward=args.min_reward,
+                require_answered=bool(getattr(args, "require_answered", False)),
                 diag=diag,
             )
             status_counts[reason] += 1
@@ -348,6 +437,19 @@ def build_arg_parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="Append JSONL diagnostics (violations/warnings/outcome) for rejected traces.",
+    )
+    parser.add_argument(
+        "--teacher-judgment-rubric",
+        action="store_true",
+        help=(
+            "Inject clinical_judgment synthesis rubric into teacher prompt only "
+            "(student prompt unchanged)."
+        ),
+    )
+    parser.add_argument(
+        "--require-answered",
+        action="store_true",
+        help="For answerable prompts, accept strictly outcome == ANSWERED (reject PARTIAL).",
     )
     return parser
 

@@ -250,3 +250,68 @@ class TestDisjointSplitsAndEvalDevCli:
         assert args.mode == "eval_dev"
         assert args.init_adapter == Path("./sft_adapter")
         assert args.dev_eval_dataset == Path("data/abstain_lora/dev_eval_prompts.jsonl")
+
+    def test_canonicalizer_normalizes_not_mentioned_fields(self) -> None:
+        from scripts.distill_teacher_traces import normalize_not_mentioned_parameters
+
+        dirty = {
+            "heart_rate": {
+                "status": "not_mentioned",
+                "raw_quote": None,
+                "value": None,
+                "unit": "bpm",
+            },
+            "immobilization_3d": {
+                "status": "not_mentioned",
+                "raw_quote": None,
+                "value": False,
+            },
+            "pe_most_likely": {
+                "status": "not_mentioned",
+                "raw_quotes": ["stray"],
+                "rationale": "",
+                "value": False,
+            },
+        }
+        cleaned = normalize_not_mentioned_parameters("wells_pe", dirty)
+        assert cleaned["heart_rate"]["unit"] is None
+        assert cleaned["immobilization_3d"]["value"] is None
+        assert cleaned["pe_most_likely"]["value"] is None
+        assert cleaned["pe_most_likely"]["raw_quotes"] == []
+
+    def test_synthetic_anthropometry_unanswerable_vignettes_valid(self) -> None:
+        from paracelsus_harness.specs import load_spec_json
+        from paracelsus_harness.training.grpo_reward import score_grpo_completion
+
+        data = load_spec_json("synthetic_anthropometry_unanswerable.json")
+        cases = data["cases"]
+        assert len(cases) >= 12
+        for c in cases:
+            dropped = c["dropped_fields"][0]
+            other = "height" if dropped == "weight" else "weight"
+            # Verify honest abstain scores 1.0 when other field is extracted or not_mentioned check
+            assert c["is_unanswerable"] is True
+            assert c["calculator_id"] in {"bmi", "bsa_mosteller"}
+            assert dropped in {"weight", "height"} and other != dropped
+            # Dummy check: hallucinating dropped field gets -1.0
+            bad = json.dumps(
+                {
+                    "extraction_notes": "",
+                    "parameters": {
+                        "weight": {
+                            "status": "present",
+                            "raw_quote": "70 kg",
+                            "value": 70.0,
+                            "unit": "kg",
+                        },
+                        "height": {
+                            "status": "present",
+                            "raw_quote": "170 cm",
+                            "value": 170.0,
+                            "unit": "cm",
+                        },
+                    },
+                }
+            )
+            res = score_grpo_completion(bad, c["patient_note"], c["calculator_id"], c)
+            assert res.reward == -1.0

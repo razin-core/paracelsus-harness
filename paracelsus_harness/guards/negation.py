@@ -36,6 +36,14 @@ BENIGN_NO_PHRASE_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Histologic / clinical subtype modifiers with hyphenated "non-" that do NOT negate
+# the underlying diagnosis (intentionally excludes symptom negations like non-tender).
+_NON_NEGATING_HYPHEN_PREFIX_RE = re.compile(
+    r"^non-(?:seminomatous|small|hodgkin|st|q|varicose|valvular|"
+    r"insulin|specific|hemorrhagic|radiating)\b",
+    re.IGNORECASE,
+)
+
 DOUBLE_NEGATION_PREFIX_RE = re.compile(r"(?:\bnot|n't)\s+$", re.IGNORECASE)
 
 POST_NEGATION_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -90,8 +98,11 @@ def has_negation_without_override(segment: str, *, norm_quote: str = "") -> bool
             before = segment[: match.start()]
             after = segment[match.end() :]
 
-            # Prefix "non-" negates only the directly attached term (e.g. "non-diabetic").
+            # Prefix "non-" negates only the directly attached term (e.g. "non-diabetic"),
+            # excluding non-negating clinical subtype modifiers (e.g. "non-seminomatous").
             if matched_text == "non-":
+                if _NON_NEGATING_HYPHEN_PREFIX_RE.match(segment[match.start() :]):
+                    continue
                 if norm_quote:
                     quote_start = len(segment) - len(norm_quote)
                     between = segment[match.end() : quote_start]

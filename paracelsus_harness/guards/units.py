@@ -90,6 +90,7 @@ def normalize_unit_token(unit: str | None) -> str:
     text = text.casefold()
     text = text.replace("mcmol", "umol").replace("mcg", "ug")
     text = normalize_si_negative_exponents(text)
+    text = re.sub(r"\s*/\s*", "/", text)
     text = re.sub(r"\s+", " ", text).strip()
     return text
 

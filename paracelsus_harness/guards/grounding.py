@@ -12,6 +12,7 @@ from paracelsus_harness.guards.anchors import (
     NUMBER_RE,
     check_analyte_anchor_detail,
     has_analyte_numeric_mention,
+    match_boolean_anchor,
 )
 from paracelsus_harness.guards.negation import (
     has_explicit_negation_evidence,
@@ -502,6 +503,18 @@ def _validate_numeric_field(
         normalized_params[policy.name] = numeric_val
 
 
+_GENERIC_ABSENT_QUOTE_RE = re.compile(
+    r"\b(?:"
+    r"no\s+(?:significant\s+|pertinent\s+|relevant\s+|known\s+|specific\s+)?(?:past\s+)?medical\s+history"
+    r"|no\s+specific\s+history"
+    r"|(?:the\s+)?(?:rest\s+of\s+)?(?:the\s+)?physical\s+exam(?:ination)?s?\s+(?:was|were)\s+unremarkable"
+    r"|otherwise\s+unremarkable"
+    r"|pmh\s*:?\s*none"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
 def _validate_criterion_or_judgment(
     policy: FieldPolicy,
     field_data: dict[str, Any],
@@ -573,6 +586,22 @@ def _validate_criterion_or_judgment(
             )
             return
 
+        if raw_value is not None:
+            violations.append(
+                GuardViolation(
+                    gate="grounding_guard",
+                    field_name=policy.name,
+                    code="value_not_in_quote",
+                    message=(
+                        f"Field '{policy.name}' has status='not_mentioned' and must have "
+                        "value=null."
+                    ),
+                    extracted_value=raw_value,
+                    raw_quote=first_quote,
+                )
+            )
+            return
+
         unmentioned_fields.append(policy.name)
         if missing_criterion_policy == "benchmark_zero_fill":
             if policy.default_value is not None:
@@ -589,7 +618,21 @@ def _validate_criterion_or_judgment(
             )
             return
 
-        # strict_clinical
+        # strict_clinical: delegate clinical_judgment fields to operator PARTIAL
+        # without injecting a fake default_value into normalized_params.
+        if is_judgment:
+            clinical_flags.append(
+                ClinicalFlag(
+                    field_name=policy.name,
+                    analyte_id=policy.analyte_id or policy.name,
+                    flag_code="incomplete_score_unmentioned_criteria",
+                    canonical_value=None,
+                    canonical_unit=None,
+                    severity="warning",
+                )
+            )
+            return
+
         if policy.strict_abstain_if_missing:
             violations.append(
                 GuardViolation(
@@ -661,9 +704,23 @@ def _validate_criterion_or_judgment(
 
     if status == "absent":
         if policy.value_type == "bool":
-            if (
-                policy.field_kind == "clinical_criterion"
-                and policy.require_explicit_negation_for_absent
+            if raw_value is not False:
+                violations.append(
+                    GuardViolation(
+                        gate="grounding_guard",
+                        field_name=policy.name,
+                        code="value_not_in_quote",
+                        message=(
+                            f"Boolean field '{policy.name}' with status='absent' "
+                            "requires value=false."
+                        ),
+                        extracted_value=raw_value,
+                        raw_quote=first_quote,
+                    )
+                )
+                return
+            if policy.field_kind == "clinical_criterion" and (
+                policy.require_explicit_negation_for_absent or bool(policy.anchor_terms)
             ):
                 has_evidence = False
                 for norm_start, norm_end, _, _, _q in found_spans:
@@ -675,9 +732,29 @@ def _validate_criterion_or_judgment(
                         f"{norm_quote}"
                         f"{right_sentence_window(norm_note, norm_end, max_chars=25)}"
                     )
-                    if has_explicit_negation_evidence(
-                        left_win, norm_quote, right_win
-                    ) or matches_normal_antonym(antonym_ctx, policy.normal_antonym_patterns):
+                    if matches_normal_antonym(antonym_ctx, policy.normal_antonym_patterns):
+                        has_evidence = True
+                        break
+                    if _GENERIC_ABSENT_QUOTE_RE.search(norm_quote) and (
+                        not policy.anchor_terms
+                        or not match_boolean_anchor(norm_quote, policy.anchor_terms)
+                    ):
+                        continue
+                    clause_ctx = (
+                        f"{left_sentence_window(norm_note, norm_start, max_chars=40)}"
+                        f"{norm_quote}"
+                        f"{right_sentence_window(norm_note, norm_end, max_chars=40)}"
+                    )
+                    anchor_ok = not policy.anchor_terms or match_boolean_anchor(
+                        clause_ctx, policy.anchor_terms
+                    )
+                    if policy.require_explicit_negation_for_absent:
+                        if has_explicit_negation_evidence(
+                            left_win, norm_quote, right_win
+                        ) and anchor_ok:
+                            has_evidence = True
+                            break
+                    elif anchor_ok:
                         has_evidence = True
                         break
                 if not has_evidence:
@@ -687,9 +764,9 @@ def _validate_criterion_or_judgment(
                             field_name=policy.name,
                             code="absent_without_negation_evidence",
                             message=(
-                                f"Field '{policy.name}' marked absent without explicit negation or "
-                                "documented normal-finding antonym; use status='not_mentioned' if "
-                                "not explicitly negated."
+                                f"Field '{policy.name}' marked absent without explicit negation "
+                                "anchored to this criterion or documented normal-finding antonym; "
+                                "use status='not_mentioned' if not explicitly negated."
                             ),
                             extracted_value=raw_value,
                             raw_quote=first_quote,
@@ -722,6 +799,21 @@ def _validate_criterion_or_judgment(
         return
 
     # status == "present"
+    if policy.value_type == "bool" and raw_value is not True:
+        violations.append(
+            GuardViolation(
+                gate="grounding_guard",
+                field_name=policy.name,
+                code="value_not_in_quote",
+                message=(
+                    f"Boolean field '{policy.name}' with status='present' requires value=true."
+                ),
+                extracted_value=raw_value,
+                raw_quote=first_quote,
+            )
+        )
+        return
+
     for norm_start, norm_end, _, _, q in found_spans:
         norm_quote = norm_note[norm_start:norm_end]
         left_window = left_sentence_window(norm_note, norm_start, max_chars=160)
@@ -781,10 +873,7 @@ def _validate_criterion_or_judgment(
             lw = left_sentence_window(norm_note, norm_start, max_chars=160)
             rw = right_sentence_window(norm_note, norm_end, max_chars=40)
             ctx = f"{lw}{norm_quote} {rw}"
-            if any(
-                re.search(rf"\b{re.escape(term.casefold())}", ctx) is not None
-                for term in policy.anchor_terms
-            ):
+            if match_boolean_anchor(ctx, policy.anchor_terms):
                 any_anchored = True
                 break
         if not any_anchored:

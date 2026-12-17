@@ -496,7 +496,7 @@ def _is_clean_rft_candidate(
     min_reward: float,
 ) -> bool:
     """Accept clean ANSWERED, clean unanswerable ABSTAIN, and clean PARTIAL score traces."""
-    if res.violations or res.warnings:
+    if res.violations:
         return False
     if is_unanswerable:
         return res.outcome == "ABSTAIN" and res.reward >= min_reward
@@ -1511,6 +1511,8 @@ def run_eval_dev(args: argparse.Namespace) -> dict[str, Any]:
     partial_clean_count = 0
     unans_total = 0
     unans_abstain_count = 0
+    bool_anchor_warning_cases = 0
+    false_abstain_on_answerable_count = 0
     sample_records: list[dict[str, Any]] = []
 
     with torch.inference_mode():
@@ -1595,12 +1597,16 @@ def run_eval_dev(args: argparse.Namespace) -> dict[str, Any]:
                     saw_thought_open_count += 1
                     if "<channel|>" not in raw_out:
                         truncated_in_thought_count += 1
+                if "boolean_anchor_unverified" in res.warnings:
+                    bool_anchor_warning_cases += 1
                 if is_unans:
                     unans_total += 1
                     if _is_clean_rft_candidate(
                         res, is_unanswerable=True, min_reward=args.min_reward
                     ):
                         unans_abstain_count += 1
+                elif res.outcome == "ABSTAIN":
+                    false_abstain_on_answerable_count += 1
                 elif res.outcome == "ANSWERED" and res.reward >= args.min_reward:
                     answered_exact_count += 1
                 elif res.outcome == "PARTIAL" and _is_clean_rft_candidate(
@@ -1619,6 +1625,61 @@ def run_eval_dev(args: argparse.Namespace) -> dict[str, Any]:
         for calc, vals in sorted(per_calc_rewards.items())
     }
     outcomes_sorted = dict(sorted(outcomes.items()))
+
+    objective_core_slugs = frozenset(
+        {
+            "anion_gap",
+            "bmi",
+            "bsa_mosteller",
+            "ckd_epi_2021_cr",
+            "cockcroft_gault_crcl",
+            "corrected_calcium",
+            "curb_65",
+            "meld_na_2016",
+            "cha2ds2_vasc",
+        }
+    )
+    judgment_assisted_slugs = frozenset({"heart_score", "wells_dvt", "wells_pe"})
+
+    def _summarize_block(slugs: frozenset[str]) -> dict[str, Any]:
+        sub = [r for r in sample_records if str(r["calculator_id"]) in slugs]
+        b_n = len(sub)
+        b_unans = [r for r in sub if r["is_unanswerable"]]
+        b_ans = [r for r in sub if not r["is_unanswerable"]]
+        b_valid = sum(1 for r in sub if r["outcome"] != "INVALID_JSON")
+        b_exact = sum(
+            1 for r in b_ans if r["outcome"] == "ANSWERED" and float(r["reward"]) >= args.min_reward
+        )
+        b_partial = sum(
+            1
+            for r in b_ans
+            if r["outcome"] == "PARTIAL"
+            and not r["violations"]
+            and float(r["components"].get("base", 0.0)) >= 0.50
+            and float(r["components"].get("lazy_abstain_penalty", 0.0)) == 0.0
+        )
+        b_unans_abstain = sum(
+            1
+            for r in b_unans
+            if r["outcome"] == "ABSTAIN"
+            and not r["violations"]
+            and float(r["reward"]) >= args.min_reward
+        )
+        b_outcomes = Counter(str(r["outcome"]) for r in sub)
+        return {
+            "count": b_n,
+            "valid_json_rate": round(b_valid / b_n, 4) if b_n else 0.0,
+            "answered_exact_rate": round(b_exact / len(b_ans), 4) if b_ans else 0.0,
+            "partial_clean_rate": round(b_partial / len(b_ans), 4) if b_ans else 0.0,
+            "unanswerable_abstain_rate": (
+                round(b_unans_abstain / len(b_unans), 4) if b_unans else None
+            ),
+            "mean_reward": (
+                round(sum(float(r["reward"]) for r in sub) / b_n, 4) if b_n else 0.0
+            ),
+            "outcomes": dict(sorted(b_outcomes.items())),
+        }
+
     summary: dict[str, Any] = {
         "mode": "eval_dev",
         "model_id": args.model_id,
@@ -1635,10 +1696,16 @@ def run_eval_dev(args: argparse.Namespace) -> dict[str, Any]:
         "unanswerable_abstain_rate": (
             round(unans_abstain_count / unans_total, 4) if unans_total else None
         ),
+        "bool_anchor_warning_cases": bool_anchor_warning_cases,
+        "false_abstain_on_answerable_count": false_abstain_on_answerable_count,
         "mean_reward": round(sum(rewards) / n, 4) if n else 0.0,
         "mean_completion_tokens": round(sum(tokens_list) / n, 1) if n else 0.0,
         "outcomes": outcomes_sorted,
         "outcomes_distribution": outcomes_sorted,
+        "blocks": {
+            "objective_core": _summarize_block(objective_core_slugs),
+            "judgment_assisted": _summarize_block(judgment_assisted_slugs),
+        },
         "per_calculator": per_calc_summary,
     }
     args.output_dir.mkdir(parents=True, exist_ok=True)

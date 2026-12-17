@@ -43,12 +43,17 @@ from paracelsus_harness.guards.anchors import (  # noqa: E402
     ANALYTE_ANCHOR_PATTERNS,
     NUMBER_RE,
     has_analyte_numeric_mention,
+    match_boolean_anchor,
 )
 from paracelsus_harness.guards.grounding import (  # noqa: E402
     _AGE_CONSTRUCT_RE,
     normalize_with_mapping,
 )
-from paracelsus_harness.guards.units import extract_compound_height_parts  # noqa: E402
+from paracelsus_harness.guards.units import (  # noqa: E402
+    extract_compound_height_parts,
+    load_units_spec,
+    normalize_unit_token,
+)
 from paracelsus_harness.prompts import (  # noqa: E402
     build_system_prompt,
     build_user_prompt,
@@ -97,11 +102,13 @@ TIER1_12_MEDCALC_IDS: frozenset[int] = frozenset(
 
 # Mandatory numeric analyte fields eligible for sentence-level stripping to create
 # synthetic unanswerable cases (prefer lab/anthropometric fields over age/sex).
+# Coupled anthropometry pairs (bmi, bsa_mosteller, cockcroft_gault weight/height) are
+# excluded because height & weight co-occur in the same sentence (empirically 0/20 clean
+# single-field strips in test_data.csv); they are covered instead by
+# paracelsus_harness/specs/synthetic_anthropometry_unanswerable.json.
 DROPPABLE_NUMERIC_FIELDS: dict[str, tuple[str, ...]] = {
-    "cockcroft_gault_crcl": ("creatinine", "weight", "height"),
+    "cockcroft_gault_crcl": ("creatinine",),
     "ckd_epi_2021_cr": ("creatinine",),
-    "bmi": ("weight", "height"),
-    "bsa_mosteller": ("weight", "height"),
     "corrected_calcium": ("calcium", "albumin"),
     "meld_na_2016": ("creatinine", "bilirubin", "inr", "sodium"),
     "anion_gap": ("sodium", "chloride", "bicarbonate"),
@@ -201,6 +208,71 @@ def _sentence_contains_number(sent: str, expected_num: float) -> bool:
     return False
 
 
+def _value_adjacent_mention(
+    text: str,
+    expected_num: float,
+    patterns: tuple[re.Pattern[str], ...],
+    self_unit_re: re.Pattern[str] | None,
+) -> bool:
+    """True if expected_num is bound to the field (followed by its unit or after an anchor).
+
+    Binding is positional (not sentence-wide): the unit must follow the number with no other
+    digit in between (handles glued '63kg'), or an analyte anchor must precede it within 40 chars
+    with no other digit in between. Rejects '2 mg/kg, 10 days' and '30 weeks ... birth weight'.
+    """
+    tol = 1e-4 * max(1.0, abs(expected_num))
+    for m in NUMBER_RE.finditer(text):
+        try:
+            val = float(m.group(0).replace(",", ""))
+        except ValueError:
+            continue
+        if abs(val - expected_num) > tol:
+            continue
+        right = re.split(r"\d", text[m.end() : m.end() + 8])[0]
+        bound = f"{m.group(0)} {right.strip()}"
+        if self_unit_re is not None and self_unit_re.search(bound) is not None:
+            return True
+        left = re.split(r"\d", text[max(0, m.start() - 40) : m.start()])[-1]
+        if any(pat.search(left) is not None for pat in patterns):
+            return True
+    return False
+
+
+def _analyte_unit_tokens(analyte_id: str | None) -> tuple[str, ...]:
+    """Normalized unit spellings (canonical + aliases) for an analyte from units.json."""
+    if analyte_id is None:
+        return ()
+    cfg = load_units_spec().get("analytes", {}).get(analyte_id)
+    if not isinstance(cfg, dict):
+        return ()
+    tokens: set[str] = set()
+    for canonical, entry in cfg.get("conversions", {}).items():
+        for raw in [canonical, *entry.get("aliases", [])]:
+            norm = normalize_unit_token(raw)
+            if norm and norm not in {"1", "none", "ratio", "dimensionless"}:
+                tokens.add(norm)
+    return tuple(sorted(tokens, key=len, reverse=True))
+
+
+def _expected_value_with_unit_present(
+    text: str, expected_num: float, analyte_id: str | None = None
+) -> bool:
+    """True if expected_num is followed by one of the analyte's unit spellings (even glued)."""
+    tol = 1e-4 * max(1.0, abs(expected_num))
+    tokens = _analyte_unit_tokens(analyte_id)
+    for m in NUMBER_RE.finditer(text):
+        try:
+            val = float(m.group(0).replace(",", ""))
+        except ValueError:
+            continue
+        if abs(val - expected_num) > tol:
+            continue
+        tail = normalize_unit_token(text[m.end() : m.end() + 14].lstrip(" "))
+        if any(tail.startswith(tok) for tok in tokens):
+            return True
+    return False
+
+
 def _field_present_in_norm_note(
     norm_note: str,
     spec: CalculatorSpec,
@@ -236,36 +308,27 @@ def _field_present_in_norm_note(
     expected = _extract_expected_numeric_entity(spec, field_name, relevant_entities)
     if expected is not None:
         expected_num, expected_unit = expected
-        for sent in _SENTENCE_SPLIT_RE.split(norm_note):
-            if not sent.strip():
-                continue
-            has_num = _sentence_contains_number(sent, expected_num)
-            if not has_num and field_name == "height":
-                parts = extract_compound_height_parts(sent)
-                if parts is not None:
-                    feet, inches = parts
-                    total_in = feet * 12.0 + inches
-                    total_cm = total_in * 2.54
-                    in_match = (
-                        expected_unit in {"in", "inch", "inches"}
-                        and abs(total_in - expected_num) <= 0.5
-                    )
-                    cm_match = (
-                        expected_unit in {"cm", "centimeters"}
-                        and abs(total_cm - expected_num) <= 1.5
-                    )
-                    m_match = (
-                        expected_unit in {"m", "meters"}
-                        and abs(total_cm / 100.0 - expected_num) <= 0.02
-                    )
-                    if in_match or cm_match or m_match:
-                        has_num = True
-            if not has_num:
-                continue
-            has_anchor = any(pat.search(sent) is not None for pat in patterns)
-            has_unit = self_unit_re is not None and self_unit_re.search(sent) is not None
-            if has_anchor or has_unit or (expected_unit and expected_unit in sent):
-                return True
+        if _value_adjacent_mention(norm_note, expected_num, patterns, self_unit_re):
+            return True
+        if field_name == "height":
+            for sent in _SENTENCE_SPLIT_RE.split(norm_note):
+                parts = extract_compound_height_parts(sent) if sent.strip() else None
+                if parts is None:
+                    continue
+                feet, inches = parts
+                total_in = feet * 12.0 + inches
+                total_cm = total_in * 2.54
+                in_ok = expected_unit in {"in", "inch", "inches"} and (
+                    abs(total_in - expected_num) <= 0.5
+                )
+                cm_ok = expected_unit in {"cm", "centimeters"} and (
+                    abs(total_cm - expected_num) <= 1.5
+                )
+                m_ok = expected_unit in {"m", "meters"} and (
+                    abs(total_cm / 100 - expected_num) <= 0.02
+                )
+                if in_ok or cm_ok or m_ok:
+                    return True
         return False
 
     return has_analyte_numeric_mention(norm_note, analyte_id)
@@ -285,16 +348,10 @@ def _true_booleans_survived(
         policy = spec.field_map.get(fname)
         if policy is None or policy.value_type != "bool" or not policy.anchor_terms:
             continue
-        in_orig = any(
-            re.search(rf"\b{re.escape(term.casefold())}", norm_orig) is not None
-            for term in policy.anchor_terms
-        )
+        in_orig = match_boolean_anchor(norm_orig, policy.anchor_terms)
         if not in_orig:
             continue
-        in_cand = any(
-            re.search(rf"\b{re.escape(term.casefold())}", norm_cand) is not None
-            for term in policy.anchor_terms
-        )
+        in_cand = match_boolean_anchor(norm_cand, policy.anchor_terms)
         if not in_cand:
             return False
     return True
@@ -321,6 +378,15 @@ def _strip_analyte_sentences(
     policy = spec.field_map.get(field_name)
     if policy is None or policy.analyte_id is None:
         return None
+    if spec.adult_validated and relevant_entities:
+        age_ent = _extract_expected_numeric_entity(spec, "age", relevant_entities)
+        if age_ent is not None:
+            age_val, age_unit = age_ent
+            age_years = age_val / 12.0 if age_unit.startswith("mo") else age_val
+            if age_years < 18.0:
+                if rejection_stats is not None:
+                    rejection_stats["pediatric_adult_scale_rejected"] += 1
+                return None
     analyte_id = policy.analyte_id
     patterns = ANALYTE_ANCHOR_PATTERNS.get(analyte_id, ())
     if not patterns:
@@ -358,6 +424,13 @@ def _strip_analyte_sentences(
     if any(pat.search(norm_cand) is not None for pat in patterns):
         return None
     if self_unit_re is not None and self_unit_re.search(norm_cand) is not None:
+        return None
+    target_expected = _extract_expected_numeric_entity(spec, field_name, relevant_entities)
+    if target_expected is not None and _expected_value_with_unit_present(
+        norm_cand, target_expected[0], analyte_id
+    ):
+        if rejection_stats is not None:
+            rejection_stats["target_value_still_present"] += 1
         return None
 
     # Collateral True-boolean protection: never strip an anchored True comorbidity/symptom
@@ -884,11 +957,11 @@ def build_abstain_lora_dataset(
     )
     dev_eval_records = dev_eval_answerable + dev_eval_unanswerable
 
-    # Build focused GRPO mix (~460 cases) from grpo_records without modifying grpo_train.jsonl:
-    # 100% hard/subjective + cockcroft_gault_crcl + all unanswerable + 14/calc anchors.
+    # Build focused GRPO mix from grpo_records without modifying grpo_train.jsonl:
+    # Exclude heart_score (noisy MedCalc-Bench GT ecg='Normal' on STEMI); focus on
+    # objective_core + clean unanswerable (including wells_pe missing heart_rate).
     focused_full_slugs = frozenset(
         {
-            "heart_score",
             "wells_pe",
             "wells_dvt",
             "cha2ds2_vasc",

@@ -32,6 +32,7 @@ from paracelsus_harness.training.grpo_reward import (  # noqa: E402
 from scripts.build_abstain_lora_dataset import (  # noqa: E402
     TIER1_12_SLUGS,
     V021_EXCLUDED_SLUGS,
+    _field_present_in_norm_note,
     _strip_analyte_sentences,
     validate_zero_overlap,
 )
@@ -502,9 +503,8 @@ class TestPartialAndPenalties:
         )
         assert "boolean_anchor_unverified" in r_fake_present.warnings
         assert r_fake_absent.outcome == "REJECT_REPAIRABLE"
-        assert (
-            r_grounded.reward > r_unmentioned.reward > r_fake_present.reward > r_fake_absent.reward
-        )
+        assert r_grounded.reward > r_unmentioned.reward > r_fake_absent.reward
+        assert r_fake_present.components["boolean_anchor_penalty"] == pytest.approx(0.0)
 
     def test_partial_interval_overlap_on_meld_na_2016(self) -> None:
         note = (
@@ -672,8 +672,8 @@ class TestPartialAndPenalties:
         expected_base = 0.50 + 0.20 * (5.0 / 7.0)
         assert res.outcome == "PARTIAL"
         assert "boolean_anchor_unverified" in res.warnings
-        assert res.components["boolean_anchor_penalty"] == pytest.approx(-0.10)
-        assert res.reward == pytest.approx(expected_base - 0.10)
+        assert res.components["boolean_anchor_penalty"] == pytest.approx(0.0)
+        assert res.reward == pytest.approx(expected_base)
 
     def test_length_budget_penalty_above_1024_tokens(self) -> None:
         completion = _json_str(
@@ -1140,3 +1140,53 @@ class TestDatasetBuilderIntegrity:
                     assert str(rec["note_id"]).strip() not in test_note_ids
                     assert _sha256_note(rec["patient_note"]) not in test_hashes
                     assert rec["calculator_id"] not in V021_EXCLUDED_SLUGS
+
+
+_FILLER = (
+    "The patient was admitted for evaluation of progressive symptoms over several weeks. "
+    "Physical examination and laboratory tests were otherwise unremarkable and supportive "
+    "care was provided throughout the stay without complications."
+)
+
+
+class TestStrictStripBinding:
+    """Residual generator bugs found in v3 teacher pilot (bsa_mosteller rejects)."""
+
+    def test_birthweight_and_glued_units_keep_target_rejected(self) -> None:
+        spec = SPECS_BY_SLUG["bsa_mosteller"]
+        ent_w = {"weight": [1133.0, "g"], "height": [39.4, "cm"]}
+        note_birth = (
+            f"{_FILLER} He was small for gestational age with birthweight 1133 g at delivery. "
+            "Length was recorded by the nursing team."
+        )
+        assert _strip_analyte_sentences(note_birth, spec, "height", relevant_entities=ent_w) is None
+        ent_glued = {"weight": [63.0, "kg"], "height": [165.0, "cm"]}
+        note_glued = (
+            f"{_FILLER} Her weight was 63 kg. She measured 63kg on admission. Height was 165 cm."
+        )
+        assert (
+            _strip_analyte_sentences(note_glued, spec, "weight", relevant_entities=ent_glued)
+            is None
+        )
+
+    def test_false_survival_via_dose_or_gestation_not_accepted(self) -> None:
+        spec = SPECS_BY_SLUG["bsa_mosteller"]
+        ent = {"weight": [10.0, "kg"], "height": [83.0, "cm"]}
+        note = (
+            f"{_FILLER} Height was 83 cm. "
+            "Steroids (methylprednisolone 2 mg/kg, 10 days) were started for suspected relapse."
+        )
+        assert _strip_analyte_sentences(note, spec, "height", relevant_entities=ent) is None
+        gest = "Born at 30 weeks gestation with a birth weight of 1546 g."
+        norm, _ = normalize_with_mapping(gest)
+        assert not _field_present_in_norm_note(
+            norm, spec, "weight", relevant_entities={"weight": [30.0, "kg"]}
+        )
+        norm_ok, _ = normalize_with_mapping("On admission the weight was 30 kg.")
+        assert _field_present_in_norm_note(
+            norm_ok, spec, "weight", relevant_entities={"weight": [30.0, "kg"]}
+        )
+        norm_glued, _ = normalize_with_mapping("She measured 63kg.")
+        assert _field_present_in_norm_note(
+            norm_glued, spec, "weight", relevant_entities={"weight": [63.0, "kg"]}
+        )

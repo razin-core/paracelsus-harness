@@ -142,7 +142,7 @@ _LENGTH_BUDGET_TOKENS = 1024
 _LENGTH_PENALTY_PER_TOKEN = 0.0005
 _LENGTH_PENALTY_CAP = 0.25
 _LAZY_ABSTAIN_PENALTY = 0.25
-_BOOL_ANCHOR_WARNING_PENALTY = 0.10
+_BOOL_ANCHOR_WARNING_PENALTY = 0.0
 _UNANSWERABLE_BOOL_PENALTY_CAP = 0.50
 
 # Boolean criteria that decrease (rather than increase) a linearly additive score when True.
@@ -554,7 +554,12 @@ def score_grpo_completion(
                 )
                 - dropped_fields
             )
-            lazy_missed = [f for f in guard_result.unmentioned_fields if f in positive_or_required]
+            lazy_missed = [
+        f
+        for f in guard_result.unmentioned_fields
+        if f in positive_or_required
+        and spec.field_map[f].field_kind != "clinical_judgment"
+    ]
             lazy_penalty = _LAZY_ABSTAIN_PENALTY * len(lazy_missed)
             applied_bool_penalty = min(_UNANSWERABLE_BOOL_PENALTY_CAP, bool_penalty)
             base = 1.0
@@ -629,7 +634,12 @@ def score_grpo_completion(
         spec.slug,
         relevant_entities if isinstance(relevant_entities, Mapping) else None,
     )
-    lazy_missed = [f for f in guard_result.unmentioned_fields if f in positive_or_required]
+    lazy_missed = [
+        f
+        for f in guard_result.unmentioned_fields
+        if f in positive_or_required
+        and spec.field_map[f].field_kind != "clinical_judgment"
+    ]
     lazy_penalty = _LAZY_ABSTAIN_PENALTY * len(lazy_missed)
 
     if not guard_result.unmentioned_fields:

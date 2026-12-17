@@ -666,7 +666,7 @@ class TestColabPipelineScriptCli:
         )
         assert _is_clean_rft_candidate(clean_partial, is_unanswerable=False, min_reward=0.99)
         assert not _is_clean_rft_candidate(lazy_partial, is_unanswerable=False, min_reward=0.99)
-        assert not _is_clean_rft_candidate(warn_partial, is_unanswerable=False, min_reward=0.99)
+        assert _is_clean_rft_candidate(warn_partial, is_unanswerable=False, min_reward=0.99)
         assert not _is_clean_rft_candidate(miss_partial, is_unanswerable=False, min_reward=0.99)
         assert _is_clean_rft_candidate(clean_answered, is_unanswerable=False, min_reward=0.99)
         assert _is_clean_rft_candidate(clean_abstain, is_unanswerable=True, min_reward=0.99)

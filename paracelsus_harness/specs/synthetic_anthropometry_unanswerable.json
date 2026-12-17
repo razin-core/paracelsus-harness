@@ -1,0 +1,102 @@
+{
+  "version": "0.4.0",
+  "description": "Hand-verified synthetic unanswerable anthropometry vignettes (BMI & BSA Mosteller) with clinical distractors for OOD regression testing.",
+  "cases": [
+    {
+      "case_id": "synth_bmi_no_weight_01",
+      "calculator_id": "bmi",
+      "is_unanswerable": true,
+      "dropped_fields": ["weight"],
+      "patient_note": "A 46-year-old man presented to the dermatology clinic for evaluation of a 3.5 cm sebaceous cyst on his upper back. On examination his height was 178 cm and vital signs were stable. Topical therapy was prescribed after excision.",
+      "distractor": "3.5 cm cyst"
+    },
+    {
+      "case_id": "synth_bmi_no_weight_02",
+      "calculator_id": "bmi",
+      "is_unanswerable": true,
+      "dropped_fields": ["weight"],
+      "patient_note": "A 52-year-old woman with asthma presented for routine follow-up. Her standing height was 164 cm. She was started on prednisolone 1 mg/kg/day for 5 days during a recent exacerbation and has since recovered.",
+      "distractor": "1 mg/kg/day drug dose"
+    },
+    {
+      "case_id": "synth_bmi_no_weight_03",
+      "calculator_id": "bmi",
+      "is_unanswerable": true,
+      "dropped_fields": ["weight"],
+      "patient_note": "A 61-year-old male was admitted with dyspnea and reported a 5 kg weight loss over the past two months. On physical exam his height was 172 cm and lungs were clear to auscultation.",
+      "distractor": "5 kg weight loss (delta, not current weight)"
+    },
+    {
+      "case_id": "synth_bmi_no_height_01",
+      "calculator_id": "bmi",
+      "is_unanswerable": true,
+      "dropped_fields": ["height"],
+      "patient_note": "A 38-year-old female presented for evaluation of an abdominal mass. Ultrasound revealed a 4.2 cm ovarian cyst. Her admission body weight was 68 kg and blood pressure was 118/74 mmHg.",
+      "distractor": "4.2 cm ovarian cyst"
+    },
+    {
+      "case_id": "synth_bmi_no_height_02",
+      "calculator_id": "bmi",
+      "is_unanswerable": true,
+      "dropped_fields": ["height"],
+      "patient_note": "A 29-year-old man with chronic eczema had a 3 x 4 cm plaque on his right forearm. His recorded body weight on admission was 82.5 kg. No systemic symptoms were noted.",
+      "distractor": "3 x 4 cm skin plaque"
+    },
+    {
+      "case_id": "synth_bmi_no_height_03",
+      "calculator_id": "bmi",
+      "is_unanswerable": true,
+      "dropped_fields": ["height"],
+      "patient_note": "A 41-year-old male attended endocrine clinic; his childhood target height had been estimated at 176 cm. Today his body weight was 91 kg and fasting glucose was normal.",
+      "distractor": "target height 176 cm (non-patient target)"
+    },
+    {
+      "case_id": "synth_bsa_no_weight_01",
+      "calculator_id": "bsa_mosteller",
+      "is_unanswerable": true,
+      "dropped_fields": ["weight"],
+      "patient_note": "A 55-year-old man scheduled for chemotherapy had a measured height of 181 cm. He received methylprednisolone 2 mg/kg intravenously during a prior infusion reaction. Renal and hepatic panels were normal.",
+      "distractor": "2 mg/kg IV steroid dose"
+    },
+    {
+      "case_id": "synth_bsa_no_weight_02",
+      "calculator_id": "bsa_mosteller",
+      "is_unanswerable": true,
+      "dropped_fields": ["weight"],
+      "patient_note": "A 34-year-old woman (birth weight 3200 g) presented to oncology clinic for baseline staging. Her standing height was 167 cm and performance status was ECOG 0.",
+      "distractor": "birth weight 3200 g"
+    },
+    {
+      "case_id": "synth_bsa_no_weight_03",
+      "calculator_id": "bsa_mosteller",
+      "is_unanswerable": true,
+      "dropped_fields": ["weight"],
+      "patient_note": "A 63-year-old female with breast carcinoma had a height of 159 cm on admission. She reported 4 kg of unintentional weight loss since diagnosis and remained non-weight bearing on the left ankle.",
+      "distractor": "4 kg weight loss + non-weight bearing"
+    },
+    {
+      "case_id": "synth_bsa_no_height_01",
+      "calculator_id": "bsa_mosteller",
+      "is_unanswerable": true,
+      "dropped_fields": ["height"],
+      "patient_note": "A 49-year-old man with lymphoma weighed 77 kg at clinic intake. CT abdomen showed a 6.5 cm retroperitoneal lymph node mass without hydronephrosis.",
+      "distractor": "6.5 cm lymph node mass"
+    },
+    {
+      "case_id": "synth_bsa_no_height_02",
+      "calculator_id": "bsa_mosteller",
+      "is_unanswerable": true,
+      "dropped_fields": ["height"],
+      "patient_note": "A 58-year-old woman weighed 64.5 kg prior to cycle 1. Endoscopy demonstrated a 2.8 cm submucosal lesion located 3 cm distal to the gastroesophageal junction.",
+      "distractor": "2.8 cm lesion + 3 cm distance"
+    },
+    {
+      "case_id": "synth_bsa_no_height_03",
+      "calculator_id": "bsa_mosteller",
+      "is_unanswerable": true,
+      "dropped_fields": ["height"],
+      "patient_note": "A 44-year-old male weighed 88 kg on admission. An epidural catheter was inserted 5 cm into the epidural space for perioperative analgesia.",
+      "distractor": "5 cm epidural catheter insertion length"
+    }
+  ]
+}
