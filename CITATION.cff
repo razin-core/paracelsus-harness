@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+title: "Paracelsus Harness: Deterministic Clinical Parameter Extraction and Verification Harness for Open-Weight Medical LLMs"
+message: "If you use this software in your research, please cite it using these metadata."
+type: software
+authors:
+  - given-names: Yevhenii
+    family-names: Kolesnyk
+    orcid: "https://orcid.org/0009-0009-8998-2648"
+    affiliation: "National Pirogov Memorial Medical University, Vinnytsia"
+repository-code: "https://github.com/razin-core/paracelsus-harness"
+license: Apache-2.0
+version: "0.3.3.post1"
+date-released: "2026-12-17"
+keywords:
+  - clinical-ai
+  - medical-llm
+  - deterministic-verification
+  - medcalc-bench
+  - litert-lm
