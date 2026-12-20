@@ -187,6 +187,7 @@ run_arm() {
       exit 1
     fi
     cd \"$REMOTE_WORKDIR\"
+    export PYTHONPATH=\"$REMOTE_WORKDIR\"
     python3 -u scripts/run_stage3_eval.py --base-url http://127.0.0.1:18080 --suite sanity5 --model \"$arm_name\" --model-label \"$arm_name\" --output-dir \"$remote_arm_dir\" --gguf-path \"$gguf_path\" --gguf-quant \"$GGUF_QUANT\" $adapter_arg $sanity_ref_arg --dev-eval-dataset /content/dev_eval_prompts.jsonl
     for suite in synthetic_unans external_ood holdout; do
       python3 -u scripts/run_stage3_eval.py --base-url http://127.0.0.1:18080 --suite \"\$suite\" --resume --model \"$arm_name\" --model-label \"$arm_name\" --output-dir \"$remote_arm_dir\" --gguf-path \"$gguf_path\" --gguf-quant \"$GGUF_QUANT\" $adapter_arg --test-csv /content/test_data.csv --split-manifest /content/split_manifest.json

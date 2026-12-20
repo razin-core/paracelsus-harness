@@ -201,12 +201,13 @@ PY
       sleep 2
     done
     cd \"$REMOTE_WORKDIR\"
+    export PYTHONPATH=\"$REMOTE_WORKDIR\"
     python3 -u scripts/run_stage3_eval.py --base-url http://127.0.0.1:18080 --suite sanity5 --model e2b_sft_v3 --model-label e2b_sft_v3 --output-dir /content/stage3_e2b --gguf-path /content/e2b_sft_v3_${GGUF_QUANT}.gguf --gguf-quant $GGUF_QUANT --adapter-path /content/e2b_sft_v3_adapter --dev-eval-dataset /content/dev_eval_prompts.jsonl
   '" </dev/null
 
   for suite in synthetic_unans external_ood holdout; do
-    "$COLAB_BIN" ssh -s "$SESSION_NAME" -i "$SSH_KEY" -- \
-      "cd '$REMOTE_WORKDIR' && python3 -u scripts/run_stage3_eval.py --base-url http://127.0.0.1:18080 --suite '$suite' --resume --model e2b_sft_v3 --model-label e2b_sft_v3 --output-dir /content/stage3_e2b --gguf-path /content/e2b_sft_v3_${GGUF_QUANT}.gguf --gguf-quant $GGUF_QUANT --adapter-path /content/e2b_sft_v3_adapter --test-csv /content/test_data.csv --split-manifest /content/split_manifest.json" \
+    colab_ssh \
+      "cd '$REMOTE_WORKDIR' && PYTHONPATH='$REMOTE_WORKDIR' python3 -u scripts/run_stage3_eval.py --base-url http://127.0.0.1:18080 --suite '$suite' --resume --model e2b_sft_v3 --model-label e2b_sft_v3 --output-dir /content/stage3_e2b --gguf-path /content/e2b_sft_v3_${GGUF_QUANT}.gguf --gguf-quant $GGUF_QUANT --adapter-path /content/e2b_sft_v3_adapter --test-csv /content/test_data.csv --split-manifest /content/split_manifest.json" \
       </dev/null 2>&1 | tee -a "$LOCAL_OUT_DIR/${suite}.log"
     "$COLAB_BIN" ssh -s "$SESSION_NAME" -i "$SSH_KEY" -- \
       "tar -czf - -C /content/stage3_e2b '${suite}.jsonl' run_manifest.json sanity5.jsonl" \
