@@ -315,15 +315,17 @@ def _load_external_ood_cases() -> list[dict[str, Any]]:
 
 
 def _load_holdout_suite_cases(test_csv: Path, split_manifest: Path) -> list[dict[str, Any]]:
-    cases = load_holdout_cases(test_csv, split_manifest, include_note=True)
+    cases = load_holdout_cases(
+        test_csv=test_csv, manifest_path=split_manifest, include_note=True
+    )
     return [
         {
             "case_id": f"holdout_{c.row_number}",
-            "calculator_id": c.calculator_slug,
+            "calculator_id": c.calculator_id,
             "patient_note": c.patient_note or "",
             "question": c.question,
             "expected_status": "answerable",
-            "ground_truth": c.ground_truth_answer,
+            "ground_truth": c.ground_truth,
             "lower_limit": c.lower_limit,
             "upper_limit": c.upper_limit,
             "dropped_fields": [],

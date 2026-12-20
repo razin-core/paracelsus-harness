@@ -213,3 +213,24 @@ def test_run_stage3_eval_extract_turn_record_with_replay_engine(tmp_path: Path) 
     assert recs[0]["tolerance_match"] is True
     assert recs[0]["valid_json_turn0"] is True
     assert out_path.is_file()
+
+
+def test_stage3_suite_loaders_smoke() -> None:
+    from scripts.run_stage3_eval import (
+        _load_external_ood_cases,
+        _load_holdout_suite_cases,
+        _load_sanity5_cases,
+        _load_synthetic_unans_cases,
+    )
+
+    assert len(_load_synthetic_unans_cases()) == 12
+    assert len(_load_external_ood_cases()) == 36
+    dev_path = REPO_ROOT / "data/abstain_lora/dev_eval_prompts.jsonl"
+    if dev_path.is_file():
+        assert len(_load_sanity5_cases(dev_path)) == 5
+    test_csv = REPO_ROOT / "data/medcalc_bench_verified/test_data.csv"
+    manifest = REPO_ROOT / "data/medcalc_bench_verified/split_manifest.json"
+    if test_csv.is_file() and manifest.is_file():
+        holdout = _load_holdout_suite_cases(test_csv, manifest)
+        assert len(holdout) == 240
+        assert all(c["case_id"].startswith("holdout_") and c["patient_note"] for c in holdout)
