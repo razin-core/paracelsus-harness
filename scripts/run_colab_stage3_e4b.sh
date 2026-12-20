@@ -159,24 +159,37 @@ run_arm() {
   local remote_arm_dir="/content/stage3_out/$arm_name"
   mkdir -p "$local_arm_dir"
 
-  log "[$arm_name] Running llama-server -> sanity5 -> synthetic_unans -> external_ood -> holdout in one SSH session..."
+  log "[$arm_name] Running llama-server (port 18080) -> sanity5 -> synthetic_unans -> external_ood -> holdout in one SSH session..."
   colab_ssh "bash -lc '
     set -euo pipefail
     pkill -x llama-server || true
     sleep 2
     export LD_LIBRARY_PATH=\"/content/llama_bin:\${LD_LIBRARY_PATH:-}\"
-    nohup /content/llama_bin/llama-server -m \"$gguf_path\" --host 127.0.0.1 --port 8080 --ctx-size 8192 -ngl 99 --alias \"$arm_name\" </dev/null >/content/llama_${arm_name}.log 2>&1 &
+    nohup /content/llama_bin/llama-server -m \"$gguf_path\" --host 127.0.0.1 --port 18080 --ctx-size 8192 -ngl 99 --alias \"$arm_name\" </dev/null >/content/llama_${arm_name}.log 2>&1 &
     SERVER_PID=\$!
     trap \"kill \$SERVER_PID 2>/dev/null || true\" EXIT
-    for i in \$(seq 1 60); do
-      if curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1; then break; fi
+    HEALTHY=0
+    for i in \$(seq 1 90); do
+      if ! kill -0 \$SERVER_PID 2>/dev/null; then
+        echo \"[FATAL] llama-server exited early:\" >&2
+        tail -n 40 /content/llama_${arm_name}.log >&2 || true
+        exit 1
+      fi
+      if curl -fsS http://127.0.0.1:18080/health >/dev/null 2>&1; then
+        HEALTHY=1
+        break
+      fi
       sleep 2
     done
-    curl -fsS http://127.0.0.1:8080/health >/dev/null
+    if [[ \"\$HEALTHY\" -ne 1 ]]; then
+      echo \"[FATAL] llama-server health timeout:\" >&2
+      tail -n 40 /content/llama_${arm_name}.log >&2 || true
+      exit 1
+    fi
     cd \"$REMOTE_WORKDIR\"
-    python3 -u scripts/run_stage3_eval.py --suite sanity5 --model \"$arm_name\" --model-label \"$arm_name\" --output-dir \"$remote_arm_dir\" --gguf-path \"$gguf_path\" --gguf-quant \"$GGUF_QUANT\" $adapter_arg $sanity_ref_arg --dev-eval-dataset /content/dev_eval_prompts.jsonl
+    python3 -u scripts/run_stage3_eval.py --base-url http://127.0.0.1:18080 --suite sanity5 --model \"$arm_name\" --model-label \"$arm_name\" --output-dir \"$remote_arm_dir\" --gguf-path \"$gguf_path\" --gguf-quant \"$GGUF_QUANT\" $adapter_arg $sanity_ref_arg --dev-eval-dataset /content/dev_eval_prompts.jsonl
     for suite in synthetic_unans external_ood holdout; do
-      python3 -u scripts/run_stage3_eval.py --suite \"\$suite\" --resume --model \"$arm_name\" --model-label \"$arm_name\" --output-dir \"$remote_arm_dir\" --gguf-path \"$gguf_path\" --gguf-quant \"$GGUF_QUANT\" $adapter_arg --test-csv /content/test_data.csv --split-manifest /content/split_manifest.json
+      python3 -u scripts/run_stage3_eval.py --base-url http://127.0.0.1:18080 --suite \"\$suite\" --resume --model \"$arm_name\" --model-label \"$arm_name\" --output-dir \"$remote_arm_dir\" --gguf-path \"$gguf_path\" --gguf-quant \"$GGUF_QUANT\" $adapter_arg --test-csv /content/test_data.csv --split-manifest /content/split_manifest.json
     done
   '" </dev/null 2>&1 | tee "$local_arm_dir/arm_run.log"
 
@@ -216,6 +229,12 @@ main() {
       SRV=\$(find /content/llama_bin -name llama-server -type f | head -n 1)
       cp -a \"\$(dirname \"\$SRV\")\"/* /content/llama_bin/
     fi
+    export LD_LIBRARY_PATH=\"/content/llama_bin:\${LD_LIBRARY_PATH:-}\"
+    if ldd /content/llama_bin/llama-server /content/llama_bin/libggml-cuda.so 2>/dev/null | grep -q \"not found\"; then
+      curl -fsSL \"\$BASE_URL/cudart-llama-$LLAMA_TAG-bin-ubuntu-cuda-12.8-x64.tar.gz\" | tar -xz -C /content/llama_bin || true
+      find /content/llama_bin -mindepth 2 -name \"*.so*\" -exec cp -an {} /content/llama_bin/ \\;
+    fi
+    /content/llama_bin/llama-server --list-devices | grep -q CUDA || { echo \"[FATAL] No CUDA in llama-server\" >&2; exit 1; }
     git clone --depth 1 --branch $LLAMA_TAG https://github.com/ggml-org/llama.cpp.git /content/llama_src 2>/dev/null || git clone --depth 1 https://github.com/ggml-org/llama.cpp.git /content/llama_src
     export HF_TOKEN=\$(cat \"$REMOTE_HF_TOKEN\")
     python3 - <<\"PY\"

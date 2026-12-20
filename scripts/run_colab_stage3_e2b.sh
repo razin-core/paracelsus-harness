@@ -195,18 +195,18 @@ PY
     python3 /content/llama_src/convert_hf_to_gguf.py /content/hf_e2b_sft_v3 --outtype $GGUF_QUANT --outfile /content/e2b_sft_v3_${GGUF_QUANT}.gguf
     rm -rf /content/hf_e2b_raw /content/hf_e2b_sft_v3
     export LD_LIBRARY_PATH=\"/content/llama_bin:\${LD_LIBRARY_PATH:-}\"
-    nohup /content/llama_bin/llama-server -m /content/e2b_sft_v3_${GGUF_QUANT}.gguf --host 127.0.0.1 --port 8080 --ctx-size 8192 -ngl 99 --alias e2b_sft_v3 >/content/llama_e2b.log 2>&1 &
-    for i in \$(seq 1 60); do
-      if curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1; then break; fi
+    nohup /content/llama_bin/llama-server -m /content/e2b_sft_v3_${GGUF_QUANT}.gguf --host 127.0.0.1 --port 18080 --ctx-size 8192 -ngl 99 --alias e2b_sft_v3 </dev/null >/content/llama_e2b.log 2>&1 &
+    for i in \$(seq 1 90); do
+      if curl -fsS http://127.0.0.1:18080/health >/dev/null 2>&1; then break; fi
       sleep 2
     done
     cd \"$REMOTE_WORKDIR\"
-    python3 -u scripts/run_stage3_eval.py --suite sanity5 --model e2b_sft_v3 --model-label e2b_sft_v3 --output-dir /content/stage3_e2b --gguf-path /content/e2b_sft_v3_${GGUF_QUANT}.gguf --gguf-quant $GGUF_QUANT --adapter-path /content/e2b_sft_v3_adapter --dev-eval-dataset /content/dev_eval_prompts.jsonl
+    python3 -u scripts/run_stage3_eval.py --base-url http://127.0.0.1:18080 --suite sanity5 --model e2b_sft_v3 --model-label e2b_sft_v3 --output-dir /content/stage3_e2b --gguf-path /content/e2b_sft_v3_${GGUF_QUANT}.gguf --gguf-quant $GGUF_QUANT --adapter-path /content/e2b_sft_v3_adapter --dev-eval-dataset /content/dev_eval_prompts.jsonl
   '" </dev/null
 
   for suite in synthetic_unans external_ood holdout; do
     "$COLAB_BIN" ssh -s "$SESSION_NAME" -i "$SSH_KEY" -- \
-      "cd '$REMOTE_WORKDIR' && python3 -u scripts/run_stage3_eval.py --suite '$suite' --resume --model e2b_sft_v3 --model-label e2b_sft_v3 --output-dir /content/stage3_e2b --gguf-path /content/e2b_sft_v3_${GGUF_QUANT}.gguf --gguf-quant $GGUF_QUANT --adapter-path /content/e2b_sft_v3_adapter --test-csv /content/test_data.csv --split-manifest /content/split_manifest.json" \
+      "cd '$REMOTE_WORKDIR' && python3 -u scripts/run_stage3_eval.py --base-url http://127.0.0.1:18080 --suite '$suite' --resume --model e2b_sft_v3 --model-label e2b_sft_v3 --output-dir /content/stage3_e2b --gguf-path /content/e2b_sft_v3_${GGUF_QUANT}.gguf --gguf-quant $GGUF_QUANT --adapter-path /content/e2b_sft_v3_adapter --test-csv /content/test_data.csv --split-manifest /content/split_manifest.json" \
       </dev/null 2>&1 | tee -a "$LOCAL_OUT_DIR/${suite}.log"
     "$COLAB_BIN" ssh -s "$SESSION_NAME" -i "$SSH_KEY" -- \
       "tar -czf - -C /content/stage3_e2b '${suite}.jsonl' run_manifest.json sanity5.jsonl" \
