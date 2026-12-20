@@ -50,7 +50,7 @@ cleanup_on_exit() {
     if "$COLAB_BIN" status -s "$SESSION_NAME" >/dev/null 2>&1; then
       state="alive_stopped"
       log "Wiping $REMOTE_HF_TOKEN and stopping Colab VM $SESSION_NAME..."
-      "$COLAB_BIN" ssh -s "$SESSION_NAME" -i "$SSH_KEY" -- "pkill -f llama-server || true; rm -f '$REMOTE_HF_TOKEN'" </dev/null >/dev/null 2>&1 || true
+      "$COLAB_BIN" ssh -s "$SESSION_NAME" -i "$SSH_KEY" -- "pkill -x llama-server || true; rm -f '$REMOTE_HF_TOKEN'" </dev/null >/dev/null 2>&1 || true
       "$COLAB_BIN" stop -s "$SESSION_NAME" >/dev/null 2>&1 || true
     else
       state="dead_or_preempted"

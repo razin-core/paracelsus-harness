@@ -61,7 +61,7 @@ cleanup_on_exit() {
     if "$COLAB_BIN" status -s "$SESSION_NAME" >/dev/null 2>&1; then
       state="alive_stopped"
       log "Wiping $REMOTE_HF_TOKEN and stopping Colab VM $SESSION_NAME..."
-      "$COLAB_BIN" ssh -s "$SESSION_NAME" -i "$SSH_KEY" -- "pkill -f llama-server || true; rm -f '$REMOTE_HF_TOKEN'" </dev/null >/dev/null 2>&1 || true
+      "$COLAB_BIN" ssh -s "$SESSION_NAME" -i "$SSH_KEY" -- "pkill -x llama-server || true; rm -f '$REMOTE_HF_TOKEN'" </dev/null >/dev/null 2>&1 || true
       "$COLAB_BIN" stop -s "$SESSION_NAME" >/dev/null 2>&1 || true
     else
       state="dead_or_preempted"
@@ -113,7 +113,7 @@ run_arm() {
   log "[$arm_name] Starting llama-server ($gguf_path) and running sanity5 + 3 suites..."
   colab_ssh "bash -lc '
     set -euo pipefail
-    pkill -f llama-server || true
+    pkill -x llama-server || true
     sleep 2
     export LD_LIBRARY_PATH=\"/content/llama_bin:\${LD_LIBRARY_PATH:-}\"
     nohup /content/llama_bin/llama-server -m \"$gguf_path\" --host 127.0.0.1 --port 8080 --ctx-size 8192 -ngl 99 --alias \"$arm_name\" </dev/null >/content/llama_${arm_name}.log 2>&1 &
@@ -137,7 +137,7 @@ run_arm() {
       </dev/null | tar -xzf - -C "$local_arm_dir"
     log "[$arm_name] Pulled ${suite}.jsonl to $local_arm_dir."
   done
-  colab_ssh "pkill -f llama-server || true" </dev/null || true
+  colab_ssh "pkill -x llama-server || true" </dev/null || true
 }
 
 main() {
