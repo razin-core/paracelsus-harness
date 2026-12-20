@@ -96,17 +96,23 @@ def _extract_turn_record(
     turns = out.turns
     num_turns = max(1, len(turns))
     t0 = turns[0] if turns else None
-    t0_viol = [f"{v.field_name}:{v.code}" for v in t0.violations] if t0 else []
-    t0_valid_json = bool(t0 is not None and t0.parsed_json is not None)
+    t0_viol = (
+        [f"{v.field_name}:{v.code}" for v in t0.guard_result.violations] if t0 else []
+    )
+    t0_valid_json = bool(t0 is not None and t0.valid_json)
     t_final = turns[-1] if turns else None
-    final_viol = [f"{v.field_name}:{v.code}" for v in t_final.violations] if t_final else []
-    final_valid_json = bool(t_final is not None and t_final.parsed_json is not None)
+    final_viol = (
+        [f"{v.field_name}:{v.code}" for v in t_final.guard_result.violations]
+        if t_final
+        else []
+    )
+    final_valid_json = bool(t_final is not None and t_final.valid_json)
 
     if t0 is None or not t0_valid_json:
         t0_verdict = "INVALID_JSON"
     elif t0_viol:
         t0_verdict = "REJECT_REPAIRABLE"
-    elif t0.guard_status == "PASS_PARTIAL":
+    elif t0.guard_result.status == "PASS_PARTIAL":
         t0_verdict = "PARTIAL"
     else:
         t0_verdict = "ANSWERED"
@@ -139,7 +145,7 @@ def _extract_turn_record(
         expected_status == "answerable" and final_verdict == "ABSTAIN"
     )
 
-    final_raw = t_final.raw_response if t_final else ""
+    final_raw = t_final.raw_response_text if t_final else ""
     gt_payload: dict[str, Any] = {
         "is_unanswerable": expected_status == "unanswerable",
         "dropped_fields": dropped_fields,
@@ -181,9 +187,9 @@ def _extract_turn_record(
         "raw_turns": [
             {
                 "turn": t.turn_index,
-                "raw_response": t.raw_response,
-                "guard_status": t.guard_status,
-                "violations": [f"{v.field_name}:{v.code}" for v in t.violations],
+                "raw_response": t.raw_response_text,
+                "guard_status": t.guard_result.status,
+                "violations": [f"{v.field_name}:{v.code}" for v in t.guard_result.violations],
             }
             for t in turns
         ],

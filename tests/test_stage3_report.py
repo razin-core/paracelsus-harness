@@ -152,3 +152,64 @@ def test_stage3_bash_runners_syntax_valid() -> None:
             check=False,
         )
         assert proc.returncode == 0, f"{name}: {proc.stderr}"
+
+
+def test_run_stage3_eval_extract_turn_record_with_replay_engine(tmp_path: Path) -> None:
+    from paracelsus_harness.adapters.replay import ReplayAdapter
+    from paracelsus_harness.engine import ParacelsusEngine
+    from scripts.run_stage3_eval import _run_suite_cases
+
+    resp = json.dumps(
+        {
+            "extraction_notes": "ok",
+            "parameters": {
+                "sodium": {
+                    "status": "present",
+                    "raw_quote": "sodium 140 mEq/L",
+                    "value": 140,
+                    "unit": "mEq/L",
+                },
+                "chloride": {
+                    "status": "present",
+                    "raw_quote": "chloride 100 mEq/L",
+                    "value": 100,
+                    "unit": "mEq/L",
+                },
+                "bicarbonate": {
+                    "status": "present",
+                    "raw_quote": "bicarbonate 24 mEq/L",
+                    "value": 24,
+                    "unit": "mEq/L",
+                },
+            },
+        }
+    )
+    engine = ParacelsusEngine(
+        ReplayAdapter(responses=[resp]), model_id="replay", max_repair_turns=2
+    )
+    out_path = tmp_path / "suite.jsonl"
+    recs = _run_suite_cases(
+        engine=engine,
+        cases=[
+            {
+                "case_id": "test_ag_1",
+                "calculator_id": "anion_gap",
+                "patient_note": "Labs: sodium 140 mEq/L, chloride 100 mEq/L, bicarbonate 24 mEq/L.",
+                "question": "Calculate anion gap.",
+                "expected_status": "answerable",
+                "ground_truth": 16.0,
+                "lower_limit": 15.5,
+                "upper_limit": 16.5,
+                "dropped_fields": [],
+                "missing_criterion_policy": "strict_clinical",
+            }
+        ],
+        suite="holdout",
+        out_path=out_path,
+        resume=False,
+    )
+    assert len(recs) == 1
+    assert recs[0]["final_verdict"] == "ANSWERED"
+    assert recs[0]["tolerance_match"] is True
+    assert recs[0]["valid_json_turn0"] is True
+    assert out_path.is_file()

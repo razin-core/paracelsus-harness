@@ -34,11 +34,13 @@ FINAL_EXIT_CODE=0
 log() { printf '[%s] [stage3-e4b] %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$*" >&2; }
 
 colab_ssh() {
-  local attempt err_file rc
+  local attempt err_file rc force_flag=()
   for attempt in 1 2 3 4 5 6; do
+    force_flag=()
+    if [[ "$attempt" -ge 2 ]]; then force_flag=("--force"); fi
     err_file="$(mktemp)"
     set +e
-    "$COLAB_BIN" ssh --force -s "$SESSION_NAME" -i "$SSH_KEY" -- "$@" 2>"$err_file"
+    "$COLAB_BIN" ssh "${force_flag[@]}" -s "$SESSION_NAME" -i "$SSH_KEY" -- "$@" 2>"$err_file"
     rc=$?
     set -e
     if [[ "$rc" -eq 0 ]]; then
@@ -46,8 +48,8 @@ colab_ssh() {
       rm -f "$err_file"
       return 0
     fi
-    if grep -Eqi '(HTTP[^0-9]*429|Already-active SSH session)' "$err_file"; then
-      log "WARN: Colab SSH HTTP 429 (attempt $attempt/6); sleeping 15s before retry..."
+    if grep -Eqi '(HTTP[^0-9]*429|Already-active SSH session|Connection was lost|Connection closed)' "$err_file"; then
+      log "WARN: Colab SSH transient error (attempt $attempt/6); sleeping 15s before retry..."
       rm -f "$err_file"
       sleep 15
       continue
@@ -56,26 +58,28 @@ colab_ssh() {
     rm -f "$err_file"
     return "$rc"
   done
-  log "FATAL: Colab SSH failed after 6 HTTP 429 retries."
+  log "FATAL: Colab SSH failed after 6 retries."
   return 255
 }
 
 colab_ssh_upload_file() {
   local local_file="$1"
   local remote_cmd="$2"
-  local attempt err_file rc
+  local attempt err_file rc force_flag=()
   for attempt in 1 2 3 4 5 6; do
+    force_flag=()
+    if [[ "$attempt" -ge 2 ]]; then force_flag=("--force"); fi
     err_file="$(mktemp)"
     set +e
-    "$COLAB_BIN" ssh --force -s "$SESSION_NAME" -i "$SSH_KEY" -- "$remote_cmd" <"$local_file" 2>"$err_file"
+    "$COLAB_BIN" ssh "${force_flag[@]}" -s "$SESSION_NAME" -i "$SSH_KEY" -- "$remote_cmd" <"$local_file" 2>"$err_file"
     rc=$?
     set -e
     if [[ "$rc" -eq 0 ]]; then
       rm -f "$err_file"
       return 0
     fi
-    if grep -Eqi '(HTTP[^0-9]*429|Already-active SSH session)' "$err_file"; then
-      log "WARN: Colab SSH upload HTTP 429 (attempt $attempt/6); sleeping 15s..."
+    if grep -Eqi '(HTTP[^0-9]*429|Already-active SSH session|Connection was lost|Connection closed)' "$err_file"; then
+      log "WARN: Colab SSH upload transient error (attempt $attempt/6); sleeping 15s..."
       rm -f "$err_file"
       sleep 15
       continue
