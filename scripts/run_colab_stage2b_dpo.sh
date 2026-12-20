@@ -156,9 +156,9 @@ main() {
     "cd '$REMOTE_WORKDIR' && python3 scripts/train_abstain_lora_colab.py --print-install-cmd | bash" \
     </dev/null
 
-  log "Phase 2: Running on-policy rollout_audit (K=4, temp=0.6, bf16)..."
+  log "Phase 2: Running on-policy rollout_audit (K=4, temp=0.6, batch=1x4, bf16)..."
   "$COLAB_BIN" ssh -s "$SESSION_NAME" -i "$SSH_KEY" -- \
-    "cd '$REMOTE_WORKDIR' && export HF_TOKEN=\$(cat '$REMOTE_HF_TOKEN') && python3 -u scripts/train_abstain_lora_colab.py \
+    "cd '$REMOTE_WORKDIR' && export HF_TOKEN=\$(cat '$REMOTE_HF_TOKEN') PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True && python3 -u scripts/train_abstain_lora_colab.py \
       --mode rollout_audit \
       --init-adapter '$REMOTE_SFT_DIR' \
       --grpo-dataset /content/grpo_train_focused.jsonl \
@@ -166,7 +166,7 @@ main() {
       --dev-eval-dataset /content/dev_eval_prompts.jsonl \
       --holdout-csv /content/test_data.csv \
       --output-dir '$REMOTE_AUDIT_DIR' \
-      --batch-size 4 \
+      --batch-size 1 \
       --num-samples 4 \
       --temperature 0.6 \
       --top-p 0.95 \

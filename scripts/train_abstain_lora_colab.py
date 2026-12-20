@@ -1953,6 +1953,9 @@ def run_rollout_audit(args: argparse.Namespace) -> dict[str, Any]:
                         "bumping temperature to 0.7.",
                         file=sys.stderr,
                     )
+            del inputs, outputs, gen_ids
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
 
     f_cids, f_nids, f_hashes = _load_forbidden_fingerprints(
         sft_ref_dataset=args.sft_ref_dataset,
