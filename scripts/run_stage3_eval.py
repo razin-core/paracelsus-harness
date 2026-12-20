@@ -419,6 +419,10 @@ def main(argv: list[str] | None = None) -> int:
             valid_n = sum(1 for r in recs if r["valid_json_turn0"])
             print(f"[sanity5] valid_json={valid_n}/{len(recs)}", flush=True)
             if valid_n < len(recs):
+                for r in recs:
+                    if not r["valid_json_turn0"]:
+                        raw0 = r["raw_turns"][0]["raw_response"] if r["raw_turns"] else ""
+                        print(f"[sanity5-fail] {r['case_id']}: raw={raw0[:200]!r}", flush=True)
                 print("[FATAL] GGUF/serving sanity check failed (<5/5 valid JSON)!", flush=True)
                 return 2
             if args.sanity5_ref_samples is not None and args.sanity5_ref_samples.is_file():

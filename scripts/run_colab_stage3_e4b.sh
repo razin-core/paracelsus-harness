@@ -169,7 +169,7 @@ run_arm() {
     pkill -x llama-server || true
     sleep 2
     export LD_LIBRARY_PATH=\"/content/llama_bin:\${LD_LIBRARY_PATH:-}\"
-    nohup /content/llama_bin/llama-server -m \"$gguf_path\" --host 127.0.0.1 --port 18080 --ctx-size 8192 -ngl 99 --alias \"$arm_name\" </dev/null >/content/llama_${arm_name}.log 2>&1 &
+    nohup /content/llama_bin/llama-server -m \"$gguf_path\" --host 127.0.0.1 --port 18080 --ctx-size 8192 -ngl 99 -fa on -ctk q8_0 -ctv q8_0 --parallel 1 --reasoning-budget 0 --alias \"$arm_name\" </dev/null >/content/llama_${arm_name}.log 2>&1 &
     SERVER_PID=\$!
     trap \"kill \$SERVER_PID 2>/dev/null || true\" EXIT
     HEALTHY=0

@@ -195,7 +195,7 @@ PY
     python3 /content/llama_src/convert_hf_to_gguf.py /content/hf_e2b_sft_v3 --outtype $GGUF_QUANT --outfile /content/e2b_sft_v3_${GGUF_QUANT}.gguf
     rm -rf /content/hf_e2b_raw /content/hf_e2b_sft_v3
     export LD_LIBRARY_PATH=\"/content/llama_bin:\${LD_LIBRARY_PATH:-}\"
-    nohup /content/llama_bin/llama-server -m /content/e2b_sft_v3_${GGUF_QUANT}.gguf --host 127.0.0.1 --port 18080 --ctx-size 8192 -ngl 99 --alias e2b_sft_v3 </dev/null >/content/llama_e2b.log 2>&1 &
+    nohup /content/llama_bin/llama-server -m /content/e2b_sft_v3_${GGUF_QUANT}.gguf --host 127.0.0.1 --port 18080 --ctx-size 8192 -ngl 99 -fa on -ctk q8_0 -ctv q8_0 --parallel 1 --reasoning-budget 0 --alias e2b_sft_v3 </dev/null >/content/llama_e2b.log 2>&1 &
     for i in \$(seq 1 90); do
       if curl -fsS http://127.0.0.1:18080/health >/dev/null 2>&1; then break; fi
       sleep 2
