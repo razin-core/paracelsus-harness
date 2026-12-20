@@ -1740,6 +1740,430 @@ def run_eval_dev(args: argparse.Namespace) -> dict[str, Any]:
     return summary
 
 
+def _inspect_trl_dpo_capabilities(
+    dpo_config_cls: Any, dpo_trainer_cls: Any
+) -> dict[str, bool]:
+    """Check whether installed TRL supports dual named LoRA ref adapters and rpo_alpha."""
+    cfg_params = set(inspect.signature(dpo_config_cls.__init__).parameters.keys())
+    trn_params = set(inspect.signature(dpo_trainer_cls.__init__).parameters.keys())
+    all_params = cfg_params | trn_params
+    return {
+        "supports_ref_adapter_name": (
+            "model_adapter_name" in all_params and "ref_adapter_name" in all_params
+        ),
+        "ref_adapter_in_config": (
+            "model_adapter_name" in cfg_params and "ref_adapter_name" in cfg_params
+        ),
+        "supports_rpo_alpha": "rpo_alpha" in cfg_params,
+        "supports_max_prompt_length": "max_prompt_length" in cfg_params,
+    }
+
+
+def _load_forbidden_fingerprints(
+    *,
+    sft_ref_dataset: Path | None,
+    dev_eval_dataset: Path | None,
+    holdout_csv: Path | None,
+) -> tuple[set[str], set[str], set[str]]:
+    import csv
+    import hashlib
+
+    cids: set[str] = set()
+    nids: set[str] = set()
+    hashes: set[str] = set()
+
+    def _sha(text: str) -> str:
+        return hashlib.sha256(" ".join(text.split()).encode("utf-8")).hexdigest()
+
+    for p in (sft_ref_dataset, dev_eval_dataset):
+        if p is not None and p.is_file():
+            for row in _load_jsonl(p):
+                if row.get("case_id"):
+                    cids.add(str(row["case_id"]).strip())
+                if row.get("note_id"):
+                    nids.add(str(row["note_id"]).strip())
+                if row.get("note_sha256"):
+                    hashes.add(str(row["note_sha256"]).strip())
+                elif row.get("patient_note"):
+                    hashes.add(_sha(str(row["patient_note"])))
+
+    if holdout_csv is not None and holdout_csv.is_file():
+        with holdout_csv.open(encoding="utf-8") as fh:
+            for row in csv.DictReader(fh):
+                nid = str(row.get("Note ID", "")).strip()
+                if nid:
+                    nids.add(nid)
+                note = str(row.get("Patient Note", ""))
+                if note:
+                    hashes.add(_sha(note))
+    return cids, nids, hashes
+
+
+def run_rollout_audit(args: argparse.Namespace) -> dict[str, Any]:
+    """Run Stage 2B on-policy rollout audit (K samples/prompt) + DPO pair build + Decision Gate."""
+    if args.init_adapter is None:
+        raise ValueError("--mode rollout_audit requires --init-adapter (e.g. sft_adapter_v3).")
+    _apply_colab_runtime_guards()
+    import torch
+    from peft import PeftModel
+
+    from paracelsus_harness.training.dpo_pairs import (
+        build_dpo_pairs,
+        evaluate_decision_gate,
+        summarize_rollout_audit,
+    )
+
+    _warn_if_thinking_drift(bool(args.enable_thinking))
+    use_4bit = _resolve_use_4bit(args.use_4bit)
+    if use_4bit:
+        raise ValueError("--mode rollout_audit requires bf16 (--no-use-4bit).")
+
+    torch.manual_seed(int(args.seed))
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(int(args.seed))
+
+    model, processor = _load_base_model_and_processor(
+        args.model_id, use_4bit=False, local_files_only=args.local_files_only
+    )
+    model = _apply_adapters_two_stage(
+        model,
+        merge_adapter=args.merge_adapter,
+        active_adapter=args.init_adapter,
+        is_trainable=False,
+        peft_model_cls=PeftModel,
+    )
+    model.eval()
+    model.config.use_cache = True
+    processor.tokenizer.padding_side = "left"
+    if processor.tokenizer.pad_token_id is None:
+        processor.tokenizer.pad_token_id = processor.tokenizer.eos_token_id
+    pad_tok = processor.tokenizer.pad_token or "<pad>"
+    eos_ids = _resolve_gemma4_eos_ids(processor.tokenizer)
+    if hasattr(model, "generation_config") and model.generation_config is not None:
+        model.generation_config.eos_token_id = eos_ids
+        model.generation_config.use_cache = True
+
+    rows = _load_jsonl(args.grpo_dataset)
+    if args.max_samples > 0:
+        rows = rows[: args.max_samples]
+
+    k = max(1, int(args.num_samples))
+    temp = float(args.temperature)
+    top_p = float(args.top_p)
+    batch_size = max(1, int(args.batch_size))
+    rollouts: list[dict[str, Any]] = []
+    temp_bumped = False
+    identical_first_30 = 0
+    checked_first_30 = 0
+
+    with torch.inference_mode():
+        for start in range(0, len(rows), batch_size):
+            batch_rows = rows[start : start + batch_size]
+            prompt_msgs_batch = [
+                build_extraction_messages(
+                    row["patient_note"],
+                    row["calculator_id"],
+                    question=row.get("question"),
+                )
+                for row in batch_rows
+            ]
+            rendered = [
+                _render_gemma4_chat(
+                    processor,
+                    msgs,
+                    add_generation_prompt=True,
+                    enable_thinking=bool(args.enable_thinking),
+                )
+                for msgs in prompt_msgs_batch
+            ]
+            inputs = processor.tokenizer(
+                rendered,
+                return_tensors="pt",
+                padding=True,
+                truncation=True,
+                max_length=4096,
+                add_special_tokens=False,
+            ).to(model.device)
+            input_len = inputs["input_ids"].shape[1]
+
+            outputs = model.generate(
+                **inputs,
+                max_new_tokens=args.max_completion_length,
+                do_sample=True,
+                temperature=temp,
+                top_p=top_p,
+                num_return_sequences=k,
+                eos_token_id=eos_ids,
+                pad_token_id=processor.tokenizer.pad_token_id,
+                use_cache=True,
+            )
+            gen_ids = outputs[:, input_len:]
+            decoded = [
+                s.replace(pad_tok, "").strip()
+                for s in processor.tokenizer.batch_decode(gen_ids, skip_special_tokens=False)
+            ]
+
+            for b_idx, row in enumerate(batch_rows):
+                per_prompt_comps: list[str] = []
+                for s_idx in range(k):
+                    flat_idx = b_idx * k + s_idx
+                    raw_out = decoded[flat_idx]
+                    _, content = split_gemma4_thought_and_content(raw_out)
+                    n_tok = int(
+                        (gen_ids[flat_idx] != processor.tokenizer.pad_token_id).sum().item()
+                    )
+                    res = score_grpo_completion(
+                        content,
+                        row["patient_note"],
+                        row["calculator_id"],
+                        row,
+                        completion_tokens=n_tok,
+                    )
+                    per_prompt_comps.append(content.strip())
+                    rollouts.append(
+                        {
+                            "case_id": row["case_id"],
+                            "note_id": row.get("note_id", ""),
+                            "note_sha256": row.get("note_sha256", ""),
+                            "calculator_id": row["calculator_id"],
+                            "is_unanswerable": bool(row.get("is_unanswerable", False)),
+                            "dropped_fields": list(row.get("dropped_fields", [])),
+                            "sample_idx": s_idx,
+                            "temperature": temp,
+                            "outcome": res.outcome,
+                            "reward": float(res.reward),
+                            "violations": list(res.violations),
+                            "warnings": list(res.warnings),
+                            "components": dict(res.components),
+                            "completion_tokens": n_tok,
+                            "prompt_messages": prompt_msgs_batch[b_idx],
+                            "completion": content,
+                        }
+                    )
+                if checked_first_30 < 30:
+                    checked_first_30 += 1
+                    if len(set(per_prompt_comps)) == 1:
+                        identical_first_30 += 1
+            if not temp_bumped and checked_first_30 >= 30 and k > 1:
+                if (identical_first_30 / checked_first_30) > 0.95 and temp < 0.7:
+                    temp = 0.7
+                    temp_bumped = True
+                    print(
+                        "[INFO] [rollout_audit] >95% identical samples in first 30 prompts; "
+                        "bumping temperature to 0.7.",
+                        file=sys.stderr,
+                    )
+
+    f_cids, f_nids, f_hashes = _load_forbidden_fingerprints(
+        sft_ref_dataset=args.sft_ref_dataset,
+        dev_eval_dataset=args.dev_eval_dataset,
+        holdout_csv=args.holdout_csv,
+    )
+    audit_summary = summarize_rollout_audit(rollouts)
+    audit_summary["temperature_initial"] = float(args.temperature)
+    audit_summary["temperature_final"] = temp
+    audit_summary["temperature_bumped"] = temp_bumped
+    audit_summary["k_samples"] = k
+
+    pairs, pair_stats = build_dpo_pairs(
+        rollouts,
+        forbidden_case_ids=f_cids,
+        forbidden_note_ids=f_nids,
+        forbidden_note_hashes=f_hashes,
+        max_pairs_per_case=2,
+        max_bucket1_ratio=0.60,
+        max_bucket2_ratio=0.75,
+        seed=int(args.seed),
+    )
+    decision = evaluate_decision_gate(audit_summary, pair_stats)
+
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    (args.output_dir / "rollouts_sft_v3.jsonl").write_text(
+        "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rollouts),
+        encoding="utf-8",
+    )
+    (args.output_dir / "audit_summary.json").write_text(
+        json.dumps(audit_summary, indent=2) + "\n", encoding="utf-8"
+    )
+    (args.output_dir / "dpo_pairs_v3.jsonl").write_text(
+        "".join(json.dumps(p, ensure_ascii=False) + "\n" for p in pairs),
+        encoding="utf-8",
+    )
+    (args.output_dir / "dpo_pairs_stats.json").write_text(
+        json.dumps(pair_stats, indent=2) + "\n", encoding="utf-8"
+    )
+    (args.output_dir / "decision_gate.json").write_text(
+        json.dumps(decision, indent=2) + "\n", encoding="utf-8"
+    )
+    combined_out = {
+        "mode": "rollout_audit",
+        "audit_summary": audit_summary,
+        "pair_stats": pair_stats,
+        "decision_gate": decision,
+    }
+    print(json.dumps(combined_out, indent=2))
+    return combined_out
+
+
+def run_dpo(args: argparse.Namespace) -> dict[str, Any]:
+    """Run 1-epoch on-policy offline DPO anchored strictly to sft_v3 reference logprobs."""
+    if args.init_adapter is None:
+        raise ValueError("--mode dpo requires --init-adapter (e.g. sft_adapter_v3).")
+    if args.use_4bit is True:
+        raise ValueError("--mode dpo requires bf16 (--no-use-4bit); 4-bit NF4 is disallowed.")
+    _apply_colab_runtime_guards()
+    import datasets
+    import torch
+    from peft import LoraConfig, PeftModel
+    from trl import DPOConfig, DPOTrainer
+
+    _warn_if_thinking_drift(bool(args.enable_thinking))
+    use_4bit = _resolve_use_4bit(args.use_4bit)
+    if use_4bit:
+        raise ValueError("--mode dpo requires bf16 (--no-use-4bit).")
+
+    caps = _inspect_trl_dpo_capabilities(DPOConfig, DPOTrainer)
+    base_model, processor = _load_base_model_and_processor(
+        args.model_id, use_4bit=False, local_files_only=args.local_files_only
+    )
+    base_model.enable_input_require_grads()
+
+    raw_pairs = _load_jsonl(args.dpo_dataset)
+    if not raw_pairs:
+        raise RuntimeError(f"Empty DPO dataset: {args.dpo_dataset}")
+
+    formatted_rows: list[dict[str, str]] = []
+    for p in raw_pairs:
+        prompt_str = _render_gemma4_chat(
+            processor,
+            p["prompt_messages"],
+            add_generation_prompt=True,
+            enable_thinking=bool(args.enable_thinking),
+        )
+        chosen_str = f"{str(p['chosen_text']).strip()}<turn|>"
+        rejected_str = f"{str(p['rejected_text']).strip()}<turn|>"
+        formatted_rows.append(
+            {"prompt": prompt_str, "chosen": chosen_str, "rejected": rejected_str}
+        )
+    train_ds = datasets.Dataset.from_list(formatted_rows)
+
+    lr = float(args.lr)
+    cfg_kwargs: dict[str, Any] = {
+        "output_dir": str(args.output_dir),
+        "num_train_epochs": float(args.epochs),
+        "per_device_train_batch_size": int(args.batch_size),
+        "gradient_accumulation_steps": int(args.grad_accum),
+        "learning_rate": lr,
+        "lr_scheduler_type": "cosine",
+        "warmup_ratio": 0.1,
+        "beta": float(args.dpo_beta),
+        "bf16": True,
+        "max_grad_norm": 0.3,
+        "logging_steps": 5,
+        "save_strategy": "no",
+        "max_length": 4096,
+        "gradient_checkpointing": True,
+        "gradient_checkpointing_kwargs": {"use_reentrant": False},
+        "remove_unused_columns": False,
+        "report_to": args.report_to,
+        "push_to_hub": False,
+    }
+    if caps["supports_max_prompt_length"]:
+        cfg_kwargs["max_prompt_length"] = 3072
+    if caps["supports_rpo_alpha"]:
+        cfg_kwargs["rpo_alpha"] = float(args.dpo_rpo_alpha)
+    else:
+        cfg_kwargs["loss_type"] = "sigmoid"
+        if lr > 5e-6:
+            cfg_kwargs["learning_rate"] = 5e-6
+            lr = 5e-6
+
+    trainer_extra: dict[str, Any] = {}
+    if caps["supports_ref_adapter_name"]:
+        strategy = "dual_named_adapter"
+        requires_merge_sft = False
+        model = PeftModel.from_pretrained(
+            base_model, str(args.init_adapter), is_trainable=True, adapter_name="dpo"
+        )
+        model.load_adapter(str(args.init_adapter), adapter_name="sft_ref", is_trainable=False)
+        model.set_adapter("dpo")
+        if caps["ref_adapter_in_config"]:
+            cfg_kwargs["model_adapter_name"] = "dpo"
+            cfg_kwargs["ref_adapter_name"] = "sft_ref"
+        else:
+            trainer_extra["model_adapter_name"] = "dpo"
+            trainer_extra["ref_adapter_name"] = "sft_ref"
+        peft_cfg = None
+    else:
+        strategy = "merged_sft_plus_dpo_lora"
+        requires_merge_sft = True
+        model = PeftModel.from_pretrained(base_model, str(args.init_adapter)).merge_and_unload()
+        target_modules = _discover_lm_target_modules(model)
+        peft_cfg = LoraConfig(
+            task_type="CAUSAL_LM",
+            r=args.lora_r,
+            lora_alpha=args.lora_alpha,
+            lora_dropout=0.05,
+            bias="none",
+            target_modules=target_modules or None,
+        )
+
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    dpo_args = DPOConfig(**cfg_kwargs)
+    trainer_kwargs: dict[str, Any] = {
+        "model": model,
+        "ref_model": None,
+        "args": dpo_args,
+        "train_dataset": train_ds,
+        "processing_class": processor.tokenizer,
+        **trainer_extra,
+    }
+    if peft_cfg is not None:
+        trainer_kwargs["peft_config"] = peft_cfg
+
+    trainer = DPOTrainer(**trainer_kwargs)
+    trainer.train()
+
+    if strategy == "dual_named_adapter":
+        model.save_pretrained(str(args.output_dir), selected_adapters=["dpo"])
+        nested_dpo = args.output_dir / "dpo"
+        if nested_dpo.is_dir():
+            for child in nested_dpo.iterdir():
+                child.replace(args.output_dir / child.name)
+            nested_dpo.rmdir()
+    else:
+        trainer.save_model(output_dir=str(args.output_dir))
+
+    origin = {
+        "strategy": strategy,
+        "requires_merge_sft": requires_merge_sft,
+        "base_model_id": args.model_id,
+        "init_sft_adapter": str(args.init_adapter),
+        "trl_capabilities": caps,
+        "dpo_pairs_count": len(formatted_rows),
+        "beta": float(args.dpo_beta),
+        "rpo_alpha": float(args.dpo_rpo_alpha) if caps["supports_rpo_alpha"] else None,
+        "learning_rate": lr,
+        "epochs": float(args.epochs),
+    }
+    (args.output_dir / "adapter_origin.json").write_text(
+        json.dumps(origin, indent=2) + "\n", encoding="utf-8"
+    )
+    summary = {
+        "mode": "dpo",
+        **origin,
+        "log_history": trainer.state.log_history,
+        "cuda_peak_gb": round(torch.cuda.max_memory_allocated() / 1e9, 2)
+        if torch.cuda.is_available()
+        else 0.0,
+    }
+    (args.output_dir / "dpo_train_summary.json").write_text(
+        json.dumps(summary, indent=2) + "\n", encoding="utf-8"
+    )
+    print(json.dumps(summary, indent=2))
+    return summary
+
+
 def run_dry_run(args: argparse.Namespace) -> dict[str, Any]:
     """Offline 0-GPU end-to-end smoke check over 8 samples from grpo_train.jsonl."""
     rows = _load_jsonl(args.grpo_dataset)
@@ -1826,7 +2250,16 @@ def build_arg_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--mode",
-        choices=("dry_run", "rft_collect", "sft", "eval_dev", "grpo", "export_litertlm"),
+        choices=(
+            "dry_run",
+            "rft_collect",
+            "sft",
+            "eval_dev",
+            "grpo",
+            "rollout_audit",
+            "dpo",
+            "export_litertlm",
+        ),
         default="dry_run",
     )
     parser.add_argument("--model-id", default=DEFAULT_MODEL_ID)
@@ -1857,6 +2290,25 @@ def build_arg_parser() -> argparse.ArgumentParser:
         type=Path,
         default=REPO_ROOT / "data/abstain_lora/dev_eval_prompts.jsonl",
     )
+    parser.add_argument(
+        "--dpo-dataset",
+        type=Path,
+        default=REPO_ROOT / "runs/abstain_lora_distill_v3/stage2b_rollout_audit/dpo_pairs_v3.jsonl",
+    )
+    parser.add_argument(
+        "--sft-ref-dataset",
+        type=Path,
+        default=REPO_ROOT / "runs/abstain_lora_distill_v3/sft_distill_v3.jsonl",
+    )
+    parser.add_argument(
+        "--holdout-csv",
+        type=Path,
+        default=REPO_ROOT / "data/medcalc_bench_verified/test_data.csv",
+    )
+    parser.add_argument("--dpo-beta", type=float, default=0.1)
+    parser.add_argument("--dpo-rpo-alpha", type=float, default=0.1)
+    parser.add_argument("--top-p", type=float, default=0.95)
+    parser.add_argument("--seed", type=int, default=42)
     parser.add_argument(
         "--merge-adapter",
         type=Path,
@@ -1970,6 +2422,10 @@ def main(argv: list[str] | None = None) -> int:
         run_eval_dev(args)
     elif args.mode == "grpo":
         run_grpo(args)
+    elif args.mode == "rollout_audit":
+        run_rollout_audit(args)
+    elif args.mode == "dpo":
+        run_dpo(args)
     elif args.mode == "export_litertlm":
         run_export_litertlm(args)
     return 0

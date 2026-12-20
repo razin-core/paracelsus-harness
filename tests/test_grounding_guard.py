@@ -1137,3 +1137,37 @@ def test_numeric_not_mentioned_rejects_dirty_unit_value_or_quote() -> None:
         v.field_name == "bicarbonate" and v.code == "quote_not_found"
         for v in res_quote.violations
     )
+
+
+def test_meld_na_cvvhd_absent_accepts_rrt_and_hemodialysis_anchors() -> None:
+    spec_meld = get_calculator_spec("meld_na_2016")
+    for note, quote in (
+        (
+            "Patient has never undergone chronic or intermittent renal replacement therapy.",
+            "never undergone chronic or intermittent renal replacement therapy",
+        ),
+        (
+            "The patient has never undergone hemodialysis.",
+            "The patient has never undergone hemodialysis",
+        ),
+        (
+            "No history of RRT in the past week.",
+            "No history of RRT",
+        ),
+    ):
+        res = run_grounding_guard(
+            spec_meld,
+            note,
+            {
+                "cvvhd_24h_past_week": {
+                    "status": "absent",
+                    "raw_quote": quote,
+                    "value": False,
+                }
+            },
+            missing_criterion_policy="benchmark_zero_fill",
+        )
+        assert not any(
+            v.field_name == "cvvhd_24h_past_week" for v in res.violations
+        ), (quote, res.violations)
+        assert res.normalized_params["cvvhd_24h_past_week"] is False

@@ -338,7 +338,10 @@
       "crrt",
       "cvvh",
       "dialysis",
-      "hemofiltration"
+      "hemofiltration",
+      "renal replacement therapy",
+      "hemodialysis",
+      "rrt"
     ],
     "renal_disease": [
       "renal",

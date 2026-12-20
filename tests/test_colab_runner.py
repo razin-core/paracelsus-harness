@@ -316,3 +316,39 @@ exit 0
         assert "Missing local SFT v3 adapter" in proc.stderr
         logged = colab_log.read_text(encoding="utf-8") if colab_log.exists() else ""
         assert "new " not in logged
+
+    def test_stage2b_dpo_runner_syntax_and_preflight_blocks_before_colab_new(
+        self, tmp_path: Path
+    ) -> None:
+        stage2b_script = REPO_ROOT / "scripts/run_colab_stage2b_dpo.sh"
+        proc_syntax = subprocess.run(
+            ["bash", "-n", str(stage2b_script)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert proc_syntax.returncode == 0, proc_syntax.stderr
+
+        colab_log = tmp_path / "stage2b_colab.log"
+        mock_colab = _make_executable(
+            tmp_path / "mock_colab_s2b",
+            f"""#!/usr/bin/env bash
+echo "$@" >> "{colab_log}"
+exit 0
+""",
+        )
+        missing_adapter = tmp_path / "missing_sft_v3"
+        missing_adapter.mkdir()
+        proc = _run_bash(
+            f'bash "{stage2b_script}"',
+            env={
+                "COLAB_BIN": str(mock_colab),
+                "NOTIFY_SCRIPT": "/nonexistent/notify",
+                "LOCAL_AUDIT_DIR": str(tmp_path / "audit_out"),
+                "LOCAL_SFT_ADAPTER_DIR": str(missing_adapter),
+            },
+        )
+        assert proc.returncode != 0
+        assert "Missing local SFT v3 adapter" in proc.stderr
+        logged = colab_log.read_text(encoding="utf-8") if colab_log.exists() else ""
+        assert "new " not in logged

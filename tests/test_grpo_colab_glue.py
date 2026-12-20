@@ -848,3 +848,43 @@ class TestColabPipelineScriptCli:
         )
         with pytest.raises(ValueError, match="4-bit"):
             run_eval_dev(args)
+
+    def test_dpo_and_rollout_audit_cli_and_trl_capability_probe(self) -> None:
+        if str(REPO_ROOT) not in sys.path:
+            sys.path.insert(0, str(REPO_ROOT))
+        from scripts.train_abstain_lora_colab import (
+            _inspect_trl_dpo_capabilities,
+            build_arg_parser,
+            run_dpo,
+        )
+
+        parser = build_arg_parser()
+        args = parser.parse_args(
+            ["--mode", "dpo", "--init-adapter", "./sft_adapter_v3", "--use-4bit"]
+        )
+        with pytest.raises(ValueError, match="bf16"):
+            run_dpo(args)
+
+        class _ModernDPOConfig:
+            def __init__(
+                self,
+                model_adapter_name: str | None = None,
+                ref_adapter_name: str | None = None,
+                rpo_alpha: float | None = None,
+            ) -> None:
+                pass
+
+        class _LegacyDPOConfig:
+            def __init__(self, beta: float = 0.1) -> None:
+                pass
+
+        class _DummyTrainer:
+            def __init__(self, model: object = None) -> None:
+                pass
+
+        modern = _inspect_trl_dpo_capabilities(_ModernDPOConfig, _DummyTrainer)
+        assert modern["supports_ref_adapter_name"] is True
+        assert modern["supports_rpo_alpha"] is True
+        legacy = _inspect_trl_dpo_capabilities(_LegacyDPOConfig, _DummyTrainer)
+        assert legacy["supports_ref_adapter_name"] is False
+        assert legacy["supports_rpo_alpha"] is False
