@@ -33,6 +33,11 @@ FINAL_EXIT_CODE=0
 
 log() { printf '[%s] [stage3-e4b] %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$*" >&2; }
 
+colab_ssh() {
+  sleep 2
+  "$COLAB_BIN" ssh --force -s "$SESSION_NAME" -i "$SSH_KEY" -- "$@"
+}
+
 preflight_local_checks() {
   if [[ ! -f "$LOCAL_SFT_ADAPTER_DIR/adapter_config.json" ]]; then
     log "FATAL: Missing local SFT v3 adapter at $LOCAL_SFT_ADAPTER_DIR/adapter_config.json"
@@ -106,12 +111,12 @@ run_arm() {
   mkdir -p "$local_arm_dir"
 
   log "[$arm_name] Starting llama-server ($gguf_path) and running sanity5 + 3 suites..."
-  "$COLAB_BIN" ssh -s "$SESSION_NAME" -i "$SSH_KEY" -- "bash -lc '
+  colab_ssh "bash -lc '
     set -euo pipefail
     pkill -f llama-server || true
     sleep 2
     export LD_LIBRARY_PATH=\"/content/llama_bin:\${LD_LIBRARY_PATH:-}\"
-    nohup /content/llama_bin/llama-server -m \"$gguf_path\" --host 127.0.0.1 --port 8080 --ctx-size 8192 -ngl 99 --alias \"$arm_name\" >/content/llama_${arm_name}.log 2>&1 &
+    nohup /content/llama_bin/llama-server -m \"$gguf_path\" --host 127.0.0.1 --port 8080 --ctx-size 8192 -ngl 99 --alias \"$arm_name\" </dev/null >/content/llama_${arm_name}.log 2>&1 &
     for i in \$(seq 1 60); do
       if curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1; then break; fi
       sleep 2
@@ -123,16 +128,16 @@ run_arm() {
 
   for suite in synthetic_unans external_ood holdout; do
     log "[$arm_name] Running suite=$suite (GBNF + K=2 repair)..."
-    "$COLAB_BIN" ssh -s "$SESSION_NAME" -i "$SSH_KEY" -- \
+    colab_ssh \
       "cd '$REMOTE_WORKDIR' && python3 -u scripts/run_stage3_eval.py --suite '$suite' --resume --model '$arm_name' --model-label '$arm_name' --output-dir '$remote_arm_dir' --gguf-path '$gguf_path' --gguf-quant '$GGUF_QUANT' $adapter_arg --test-csv /content/test_data.csv --split-manifest /content/split_manifest.json" \
       </dev/null 2>&1 | tee -a "$local_arm_dir/${suite}.log"
 
-    "$COLAB_BIN" ssh -s "$SESSION_NAME" -i "$SSH_KEY" -- \
+    colab_ssh \
       "tar -czf - -C '$remote_arm_dir' '${suite}.jsonl' run_manifest.json sanity5.jsonl" \
       </dev/null | tar -xzf - -C "$local_arm_dir"
     log "[$arm_name] Pulled ${suite}.jsonl to $local_arm_dir."
   done
-  "$COLAB_BIN" ssh -s "$SESSION_NAME" -i "$SSH_KEY" -- "pkill -f llama-server || true" </dev/null || true
+  colab_ssh "pkill -f llama-server || true" </dev/null || true
 }
 
 main() {
@@ -142,16 +147,15 @@ main() {
   if ! provision_session; then FINAL_EXIT_CODE=1; return 1; fi
 
   log "Bootstrapping repo, llama-server $LLAMA_TAG, and streaming artifacts..."
-  "$COLAB_BIN" ssh -s "$SESSION_NAME" -i "$SSH_KEY" -- \
-    "rm -rf '$REMOTE_WORKDIR' && git clone --depth 1 -b '$REPO_BRANCH' '$REPO_URL' '$REMOTE_WORKDIR'" </dev/null
-  "$COLAB_BIN" ssh -s "$SESSION_NAME" -i "$SSH_KEY" -- "umask 077 && cat > '$REMOTE_HF_TOKEN'" <"$HF_TOKEN_FILE"
-  tar -czf - -C "$LOCAL_SFT_ADAPTER_DIR" . | "$COLAB_BIN" ssh -s "$SESSION_NAME" -i "$SSH_KEY" -- "mkdir -p /content/sft_adapter_v3 && tar -xzf - -C /content/sft_adapter_v3"
-  "$COLAB_BIN" ssh -s "$SESSION_NAME" -i "$SSH_KEY" -- "cat > /content/dev_eval_prompts.jsonl" <"$LOCAL_DEV_DATASET"
-  "$COLAB_BIN" ssh -s "$SESSION_NAME" -i "$SSH_KEY" -- "cat > /content/sft_v3_dev_samples.jsonl" <"$LOCAL_SFT_V3_DEV_SAMPLES"
-  "$COLAB_BIN" ssh -s "$SESSION_NAME" -i "$SSH_KEY" -- "cat > /content/test_data.csv" <"$LOCAL_TEST_CSV"
-  "$COLAB_BIN" ssh -s "$SESSION_NAME" -i "$SSH_KEY" -- "cat > /content/split_manifest.json" <"$LOCAL_SPLIT_MANIFEST"
+  colab_ssh "rm -rf '$REMOTE_WORKDIR' && git clone --depth 1 -b '$REPO_BRANCH' '$REPO_URL' '$REMOTE_WORKDIR'" </dev/null
+  colab_ssh "umask 077 && cat > '$REMOTE_HF_TOKEN'" <"$HF_TOKEN_FILE"
+  tar -czf - -C "$LOCAL_SFT_ADAPTER_DIR" . | colab_ssh "mkdir -p /content/sft_adapter_v3 && tar -xzf - -C /content/sft_adapter_v3"
+  colab_ssh "cat > /content/dev_eval_prompts.jsonl" <"$LOCAL_DEV_DATASET"
+  colab_ssh "cat > /content/sft_v3_dev_samples.jsonl" <"$LOCAL_SFT_V3_DEV_SAMPLES"
+  colab_ssh "cat > /content/test_data.csv" <"$LOCAL_TEST_CSV"
+  colab_ssh "cat > /content/split_manifest.json" <"$LOCAL_SPLIT_MANIFEST"
 
-  "$COLAB_BIN" ssh -s "$SESSION_NAME" -i "$SSH_KEY" -- "bash -lc '
+  colab_ssh "bash -lc '
     set -euo pipefail
     pip install -q -U \"transformers>=5.15.0,<5.24.0\" \"peft>=0.19.0\" \"accelerate>=1.4.0\" \"gguf\" \"sentencepiece\" \"httpx\" \"pydantic\" \"typer\"
     mkdir -p /content/llama_bin
