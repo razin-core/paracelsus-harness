@@ -1171,3 +1171,31 @@ def test_meld_na_cvvhd_absent_accepts_rrt_and_hemodialysis_anchors() -> None:
             v.field_name == "cvvhd_24h_past_week" for v in res.violations
         ), (quote, res.violations)
         assert res.normalized_params["cvvhd_24h_past_week"] is False
+
+
+def test_units_accept_standard_gm_dl_and_mm_l_aliases() -> None:
+    from paracelsus_harness.guards.pipeline import run_all_guards
+
+    spec_ca = get_calculator_spec("corrected_calcium")
+    note = "Serum calcium 2.5 mM/L and serum albumin of 3.4 gm/dL on admission."
+    res = run_all_guards(
+        spec_ca,
+        note,
+        {
+            "calcium": {
+                "status": "present",
+                "raw_quote": "calcium 2.5 mM/L",
+                "value": 2.5,
+                "unit": "mM/L",
+            },
+            "albumin": {
+                "status": "present",
+                "raw_quote": "albumin of 3.4 gm/dL",
+                "value": 3.4,
+                "unit": "gm/dL",
+            },
+        },
+    )
+    assert res.passed is True, res.violations
+    assert abs(float(res.normalized_params["calcium"]) - 2.5 * 4.008) < 1e-3
+    assert abs(float(res.normalized_params["albumin"]) - 3.4) < 1e-6
