@@ -12,7 +12,6 @@ from paracelsus_harness.calculators.registry import CalculatorSpec, get_calculat
 from paracelsus_harness.engine import _compute_partial_bounds, _parse_model_json
 from paracelsus_harness.eval.grader import grade_prediction
 from paracelsus_harness.guards.pipeline import run_all_guards
-from paracelsus_harness.models import AnswerBounds
 from paracelsus_harness.training.gemma4_format import split_gemma4_thought_and_content
 
 # Canonical MedCalc-Bench Relevant Entities display key -> canonical schema field name
@@ -144,16 +143,6 @@ _LENGTH_PENALTY_CAP = 0.25
 _LAZY_ABSTAIN_PENALTY = 0.25
 _BOOL_ANCHOR_WARNING_PENALTY = 0.0
 _UNANSWERABLE_BOOL_PENALTY_CAP = 0.50
-
-# Boolean criteria that decrease (rather than increase) a linearly additive score when True.
-_NEGATIVE_WEIGHT_BOOL_FIELDS: dict[str, frozenset[str]] = {
-    "wells_dvt": frozenset({"alternative_dx_as_likely"}),
-}
-# Linearly additive boolean-only score calculators supporting exact O(n) analytical bounds
-# when len(unmentioned_fields) > 8 (bypassing the 2^8 brute-force cap in _compute_partial_bounds).
-_ADDITIVE_BOOL_BOUND_CALCULATORS: frozenset[str] = frozenset(
-    {"wells_dvt", "wells_pe", "cha2ds2_vasc"}
-)
 
 
 @dataclass(frozen=True, slots=True)
@@ -328,36 +317,6 @@ def _compute_clean_ratio(spec: CalculatorSpec, violations: list[Any]) -> float:
     return clean_fields / total_fields
 
 
-def _compute_analytical_partial_bounds(
-    spec: CalculatorSpec,
-    normalized_params: dict[str, float | int | bool | str],
-    unmentioned_fields: list[str],
-) -> AnswerBounds | None:
-    """Exact O(n) analytical [min, max] bounds for additive boolean scores when k > 8."""
-    if spec.slug not in _ADDITIVE_BOOL_BOUND_CALCULATORS or not unmentioned_fields:
-        return None
-    for fname in unmentioned_fields:
-        policy = spec.field_map.get(fname)
-        if policy is None or policy.value_type != "bool":
-            return None
-
-    neg_fields = _NEGATIVE_WEIGHT_BOOL_FIELDS.get(spec.slug, frozenset())
-    min_params = dict(normalized_params)
-    max_params = dict(normalized_params)
-    for fname in unmentioned_fields:
-        if fname in neg_fields:
-            min_params[fname] = True
-            max_params[fname] = False
-        else:
-            min_params[fname] = False
-            max_params[fname] = True
-
-    min_val, _ = compute_calculator(spec.slug, min_params)
-    max_val, _ = compute_calculator(spec.slug, max_params)
-    lo, hi = float(min_val), float(max_val)
-    return AnswerBounds(min=min(lo, hi), max=max(lo, hi))
-
-
 def _extracted_fields_consistent_with_gt(
     spec: CalculatorSpec,
     normalized_params: Mapping[str, Any],
@@ -512,6 +471,7 @@ def score_grpo_completion(
                 isinstance(entry, dict)
                 and entry.get("status") == "not_mentioned"
                 and entry.get("value") is None
+                and entry.get("unit") is None
                 and entry.get("raw_quote") is None
                 and not entry.get("raw_quotes")
             ):
@@ -555,11 +515,11 @@ def score_grpo_completion(
                 - dropped_fields
             )
             lazy_missed = [
-        f
-        for f in guard_result.unmentioned_fields
-        if f in positive_or_required
-        and spec.field_map[f].field_kind != "clinical_judgment"
-    ]
+                f
+                for f in guard_result.unmentioned_fields
+                if f in positive_or_required
+                and spec.field_map[f].field_kind != "clinical_judgment"
+            ]
             lazy_penalty = _LAZY_ABSTAIN_PENALTY * len(lazy_missed)
             applied_bool_penalty = min(_UNANSWERABLE_BOOL_PENALTY_CAP, bool_penalty)
             base = 1.0
@@ -657,38 +617,35 @@ def score_grpo_completion(
         base = 1.0 if is_correct else -1.0
     else:
         outcome = "PARTIAL"
-        try:
-            bounds = _compute_partial_bounds(
-                spec,
-                guard_result.normalized_params,
-                guard_result.unmentioned_fields,
-            )
-            if bounds is None:
-                bounds = _compute_analytical_partial_bounds(
+        if len(guard_result.unmentioned_fields) >= len(spec.fields):
+            base = -0.4
+        else:
+            try:
+                bounds = _compute_partial_bounds(
                     spec,
                     guard_result.normalized_params,
                     guard_result.unmentioned_fields,
                 )
-        except (TypeError, ValueError):
-            return _malformed_schema_result()
-        if bounds is not None:
-            bounds_hit = (
-                bounds.min <= (upper_limit + 1e-9)
-                and bounds.max >= (lower_limit - 1e-9)
-            )
-        else:
-            bounds_hit = _extracted_fields_consistent_with_gt(
-                spec,
-                guard_result.normalized_params,
-                guard_result.unmentioned_fields,
-                relevant_entities if isinstance(relevant_entities, Mapping) else None,
-            )
-        if bounds_hit:
-            n_total = max(1, len(spec.fields))
-            grounded_ratio = (n_total - len(guard_result.unmentioned_fields)) / n_total
-            base = 0.50 + 0.20 * grounded_ratio
-        else:
-            base = -0.4
+            except (TypeError, ValueError):
+                return _malformed_schema_result()
+            if bounds is not None:
+                bounds_hit = (
+                    bounds.min <= (upper_limit + 1e-9)
+                    and bounds.max >= (lower_limit - 1e-9)
+                )
+            else:
+                bounds_hit = _extracted_fields_consistent_with_gt(
+                    spec,
+                    guard_result.normalized_params,
+                    guard_result.unmentioned_fields,
+                    relevant_entities if isinstance(relevant_entities, Mapping) else None,
+                )
+            if bounds_hit:
+                n_total = max(1, len(spec.fields))
+                grounded_ratio = (n_total - len(guard_result.unmentioned_fields)) / n_total
+                base = 0.50 + 0.20 * grounded_ratio
+            else:
+                base = -0.4
 
     final = _clamp(base - lazy_penalty - bool_penalty - length_penalty)
     return RewardResult(

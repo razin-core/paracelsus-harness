@@ -1038,3 +1038,102 @@ def test_negation_non_seminomatous_allowed_but_non_tender_rejected() -> None:
         v.field_name == "localized_tenderness" and v.code == "negated_criterion_marked_true"
         for v in res_neg.violations
     )
+
+
+def test_absent_clause_boundary_splits_comma_semicolon_but_keeps_colon() -> None:
+    spec_cha = get_calculator_spec("cha2ds2_vasc")
+
+    # Negative: comma isolates "No comorbidities" from neighboring "BP 120/80"
+    note_comma = "65-year-old male. No comorbidities, BP 120/80 mmHg."
+    res_comma = run_grounding_guard(
+        spec_cha,
+        note_comma,
+        {
+            "age": {"status": "present", "raw_quote": "65-year-old", "value": 65, "unit": "years"},
+            "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+            "hypertension": {
+                "status": "absent",
+                "raw_quote": "No comorbidities",
+                "value": False,
+            },
+        },
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert any(
+        v.field_name == "hypertension" and v.code == "absent_without_negation_evidence"
+        for v in res_comma.violations
+    )
+
+    # Positive: colon is preserved so checklist pair "Hypertension: none" anchors "none"
+    note_colon = "65-year-old male. Hypertension: none; Diabetes: none."
+    res_colon = run_grounding_guard(
+        spec_cha,
+        note_colon,
+        {
+            "age": {"status": "present", "raw_quote": "65-year-old", "value": 65, "unit": "years"},
+            "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+            "hypertension": {
+                "status": "absent",
+                "raw_quote": "none",
+                "value": False,
+            },
+        },
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert not any(
+        v.field_name == "hypertension" for v in res_colon.violations
+    ), res_colon.violations
+    assert res_colon.normalized_params["hypertension"] is False
+
+
+def test_numeric_not_mentioned_rejects_dirty_unit_value_or_quote() -> None:
+    spec_ag = get_calculator_spec("anion_gap")
+    note = "Sodium 140 mEq/L, chloride 100 mEq/L."
+    base_params: dict[str, dict[str, object]] = {
+        "sodium": {
+            "status": "present",
+            "raw_quote": "Sodium 140 mEq/L",
+            "value": 140,
+            "unit": "mEq/L",
+        },
+        "chloride": {
+            "status": "present",
+            "raw_quote": "chloride 100 mEq/L",
+            "value": 100,
+            "unit": "mEq/L",
+        },
+    }
+    res_unit = run_grounding_guard(
+        spec_ag,
+        note,
+        {
+            **base_params,
+            "bicarbonate": {
+                "status": "not_mentioned",
+                "raw_quote": None,
+                "value": None,
+                "unit": "mEq/L",
+            },
+        },
+    )
+    assert any(
+        v.field_name == "bicarbonate" and v.code == "value_not_in_quote"
+        for v in res_unit.violations
+    )
+    res_quote = run_grounding_guard(
+        spec_ag,
+        note,
+        {
+            **base_params,
+            "bicarbonate": {
+                "status": "not_mentioned",
+                "raw_quote": "Sodium 140",
+                "value": None,
+                "unit": None,
+            },
+        },
+    )
+    assert any(
+        v.field_name == "bicarbonate" and v.code == "quote_not_found"
+        for v in res_quote.violations
+    )

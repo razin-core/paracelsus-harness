@@ -830,3 +830,21 @@ class TestColabPipelineScriptCli:
         assert payload["mode"] == "dry_run"
         assert payload["samples_checked"] == 8
         assert payload["prompt_zero_drift_verified"] is True
+
+    def test_run_eval_dev_rejects_merge_adapter_with_4bit(self) -> None:
+        if str(REPO_ROOT) not in sys.path:
+            sys.path.insert(0, str(REPO_ROOT))
+        from scripts.train_abstain_lora_colab import build_arg_parser, run_eval_dev
+
+        parser = build_arg_parser()
+        args = parser.parse_args(
+            [
+                "--mode",
+                "eval_dev",
+                "--merge-adapter",
+                "./sft_adapter_v3",
+                "--use-4bit",
+            ]
+        )
+        with pytest.raises(ValueError, match="4-bit"):
+            run_eval_dev(args)

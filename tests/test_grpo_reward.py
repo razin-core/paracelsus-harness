@@ -1190,3 +1190,65 @@ class TestStrictStripBinding:
         assert _field_present_in_norm_note(
             norm_glued, spec, "weight", relevant_entities={"weight": [63.0, "kg"]}
         )
+
+
+class TestPreStage2RewardHackingGuards:
+    def test_empty_partial_all_not_mentioned_wells_dvt_gets_negative_base(self) -> None:
+        spec = SPECS_BY_SLUG["wells_dvt"]
+        empty_params = {
+            f.name: (
+                {"status": "not_mentioned", "raw_quotes": [], "rationale": "", "value": None}
+                if f.field_kind == "clinical_judgment"
+                else {"status": "not_mentioned", "raw_quote": None, "value": None}
+            )
+            for f in spec.fields
+        }
+        gt = {
+            "ground_truth_answer": 1.0,
+            "lower_limit": 1.0,
+            "upper_limit": 1.0,
+            "relevant_entities": {},
+        }
+        res = score_grpo_completion(
+            _json_str(empty_params),
+            "54-year-old man evaluated in clinic with mild leg discomfort.",
+            "wells_dvt",
+            gt,
+        )
+        assert res.outcome == "PARTIAL"
+        assert res.components["base"] == pytest.approx(-0.4)
+        assert res.reward == pytest.approx(-0.4)
+
+    def test_unanswerable_dirty_unit_on_not_mentioned_dropped_field_rejected(self) -> None:
+        note = "55-year-old woman with hemoptysis and recent surgery 2 weeks ago."
+        params = {
+            "clinical_dvt_signs": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "pe_most_likely": {
+                "status": "not_mentioned",
+                "raw_quotes": [],
+                "rationale": "",
+                "value": None,
+            },
+            "heart_rate": {
+                "status": "not_mentioned",
+                "raw_quote": None,
+                "value": None,
+                "unit": "bpm",
+            },
+            "immobilization_3d": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "recent_surgery_4w": {
+                "status": "present",
+                "raw_quote": "recent surgery 2 weeks ago",
+                "value": True,
+            },
+            "previous_pe_dvt": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "hemoptysis": {"status": "present", "raw_quote": "hemoptysis", "value": True},
+            "malignancy": {"status": "not_mentioned", "raw_quote": None, "value": None},
+        }
+        res = score_grpo_completion(
+            _json_str(params),
+            note,
+            "wells_pe",
+            {"is_unanswerable": True, "dropped_fields": ["heart_rate"]},
+        )
+        assert res.reward == pytest.approx(-1.0)

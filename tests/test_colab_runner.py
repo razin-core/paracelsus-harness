@@ -274,3 +274,45 @@ echo "$@" >> "{alive_notify_log}"
         assert any("rm -f '/content/.hf_token'" in c for c in alive_calls)
         assert any(c.startswith("stop -s alive-sess") for c in alive_calls)
         assert "SUCCESS" in alive_notify_log.read_text(encoding="utf-8")
+
+    def test_preflight_blocks_before_colab_new_and_default_adapter_path(
+        self, tmp_path: Path
+    ) -> None:
+        proc_path = _run_bash(
+            f'source "{RUNNER_SCRIPT}"; echo "$LOCAL_SFT_ADAPTER_DIR"'
+        )
+        assert proc_path.returncode == 0
+        assert proc_path.stdout.strip().endswith(
+            "runs/abstain_lora_distill_v3/sft_adapter_v3"
+        )
+
+        colab_log = tmp_path / "colab_preflight.log"
+        mock_colab = _make_executable(
+            tmp_path / "mock_colab",
+            f"""#!/usr/bin/env bash
+echo "$@" >> "{colab_log}"
+exit 0
+""",
+        )
+        missing_adapter = tmp_path / "missing_sft_v3"
+        missing_adapter.mkdir()
+        ds_file = tmp_path / "grpo.jsonl"
+        ds_file.write_text("{}\n", encoding="utf-8")
+        tok_file = tmp_path / "hf_tok"
+        tok_file.write_text("dummy", encoding="utf-8")
+
+        proc = _run_bash(
+            f'bash "{RUNNER_SCRIPT}"',
+            env={
+                "COLAB_BIN": str(mock_colab),
+                "NOTIFY_SCRIPT": "/nonexistent/notify",
+                "LOCAL_RUN_DIR": str(tmp_path / "preflight_run"),
+                "LOCAL_SFT_ADAPTER_DIR": str(missing_adapter),
+                "LOCAL_GRPO_DATASET": str(ds_file),
+                "HF_TOKEN_FILE": str(tok_file),
+            },
+        )
+        assert proc.returncode != 0
+        assert "Missing local SFT v3 adapter" in proc.stderr
+        logged = colab_log.read_text(encoding="utf-8") if colab_log.exists() else ""
+        assert "new " not in logged

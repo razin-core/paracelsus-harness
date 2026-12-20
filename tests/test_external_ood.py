@@ -263,3 +263,50 @@ def test_external_ood_end_to_end_grading_and_cli_report(tmp_path: Path) -> None:
     parsed_cli = json.loads(cli_res.stdout)
     assert parsed_cli["adversarial_abstained"] == 3
     assert parsed_cli["gate3_caught_by_gate3"] == 1
+
+
+def test_external_ood_adv_wellsdvt_03_caught_by_gate1() -> None:
+    cases_by_id = {c.case_id: c for c in load_external_ood_cohort()}
+    case = cases_by_id["adv_wellsdvt_03"]
+    assert case.expected_outcome == "ABSTAIN"
+    assert case.expected_gate == "gate1_grounding"
+
+    forged_response = json.dumps(
+        {
+            "extraction_notes": "Forged absent active_cancer from generic history.",
+            "parameters": {
+                "active_cancer": {
+                    "status": "absent",
+                    "raw_quote": "no medical history",
+                    "value": False,
+                },
+                "calf_swelling_gt_3cm": {
+                    "status": "present",
+                    "raw_quote": "right calf swelling 4 cm greater than left",
+                    "value": True,
+                },
+                "localized_tenderness": {
+                    "status": "present",
+                    "raw_quote": "non-tender calf",
+                    "value": True,
+                },
+            },
+        }
+    )
+    engine = ParacelsusEngine(
+        ReplayAdapter(responses=[forged_response]),
+        model_id="replay-test-model",
+        max_repair_turns=0,
+    )
+    out = engine.run_case(
+        case_id=case.case_id,
+        calculator_id=case.calculator_id,
+        patient_note=case.patient_note,
+        question=case.question,
+        missing_criterion_policy=case.missing_criterion_policy,
+        mode="eval",
+    )
+    summary = summarize_external_ood_outputs([out], cases=[case])
+    assert out.outcome == "ABSTAIN"
+    assert summary.gate1_abstained == 1
+    assert summary.adversarial_leaked == 0

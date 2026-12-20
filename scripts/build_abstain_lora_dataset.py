@@ -382,7 +382,15 @@ def _strip_analyte_sentences(
         age_ent = _extract_expected_numeric_entity(spec, "age", relevant_entities)
         if age_ent is not None:
             age_val, age_unit = age_ent
-            age_years = age_val / 12.0 if age_unit.startswith("mo") else age_val
+            u = age_unit.strip().casefold()
+            if u.startswith("mo"):
+                age_years = age_val / 12.0
+            elif u.startswith(("wk", "week")):
+                age_years = age_val / 52.14
+            elif u.startswith("day"):
+                age_years = age_val / 365.25
+            else:
+                age_years = age_val
             if age_years < 18.0:
                 if rejection_stats is not None:
                     rejection_stats["pediatric_adult_scale_rejected"] += 1
@@ -682,6 +690,11 @@ def validate_zero_overlap(
     if sft_rows & grpo_rows:
         raise ValueError("Leakage: row_number overlaps between SFT warmup and GRPO train!")
 
+    sft_note_ids = {str(r["note_id"]) for r in sft_records}
+    grpo_note_ids = {str(r["note_id"]) for r in grpo_records}
+    if sft_note_ids & grpo_note_ids:
+        raise ValueError("Leakage: note_id overlaps between SFT warmup and GRPO train!")
+
     sft_unans_hashes = {
         str(r["note_sha256"]) for r in sft_records if r.get("is_unanswerable", False)
     }
@@ -781,6 +794,7 @@ def build_abstain_lora_dataset(
     grpo_per_calc_ans = max(1, math.ceil((grpo_target - target_unanswerable) / 12))
 
     note_owner: dict[str, str] = {}  # note_sha256 -> "sft" | "grpo"
+    note_id_owner: dict[str, str] = {}  # note_id -> "sft" | "grpo"
     sft_answerable: list[dict[str, Any]] = []
     sft_unans_candidates: dict[str, list[dict[str, Any]]] = {}
     grpo_answerable: list[dict[str, Any]] = []
@@ -804,10 +818,14 @@ def build_abstain_lora_dataset(
         grpo_pool: list[dict[str, Any]] = []
         unassigned: list[dict[str, Any]] = []
         for item in deduped:
-            owner = note_owner.get(item["note_sha256"])
+            owner = note_owner.get(item["note_sha256"]) or note_id_owner.get(item["note_id"])
             if owner == "sft":
+                note_owner[item["note_sha256"]] = "sft"
+                note_id_owner[item["note_id"]] = "sft"
                 sft_pool.append(item)
             elif owner == "grpo":
+                note_owner[item["note_sha256"]] = "grpo"
+                note_id_owner[item["note_id"]] = "grpo"
                 grpo_pool.append(item)
             else:
                 unassigned.append(item)
@@ -820,19 +838,32 @@ def build_abstain_lora_dataset(
 
         for item in unassigned:
             nh = item["note_sha256"]
-            if len(sft_pool) < desired_sft and (
+            nid = item["note_id"]
+            existing = note_owner.get(nh) or note_id_owner.get(nid)
+            if existing == "sft":
+                note_owner[nh] = "sft"
+                note_id_owner[nid] = "sft"
+                sft_pool.append(item)
+            elif existing == "grpo":
+                note_owner[nh] = "grpo"
+                note_id_owner[nid] = "grpo"
+                grpo_pool.append(item)
+            elif len(sft_pool) < desired_sft and (
                 len(grpo_pool) >= desired_grpo or len(sft_pool) * 0.42 <= len(grpo_pool) * 0.58
             ):
                 note_owner[nh] = "sft"
+                note_id_owner[nid] = "sft"
                 sft_pool.append(item)
             else:
                 note_owner[nh] = "grpo"
+                note_id_owner[nid] = "grpo"
                 grpo_pool.append(item)
 
         # Guarantee non-empty GRPO slice even on smallest calculators.
         if not grpo_pool and len(sft_pool) >= 2:
             moved = sft_pool.pop()
             note_owner[moved["note_sha256"]] = "grpo"
+            note_id_owner[moved["note_id"]] = "grpo"
             grpo_pool.append(moved)
         assert len(grpo_pool) > 0, f"Empty GRPO slice for {slug}"
         assert len(sft_pool) > 0, f"Empty SFT slice for {slug}"
@@ -962,8 +993,6 @@ def build_abstain_lora_dataset(
     # objective_core + clean unanswerable (including wells_pe missing heart_rate).
     focused_full_slugs = frozenset(
         {
-            "wells_pe",
-            "wells_dvt",
             "cha2ds2_vasc",
             "curb_65",
             "cockcroft_gault_crcl",

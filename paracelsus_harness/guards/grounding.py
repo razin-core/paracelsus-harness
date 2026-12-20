@@ -279,6 +279,38 @@ def _validate_numeric_field(
         return
 
     if status == "not_mentioned":
+        if isinstance(raw_quote, str) and raw_quote.strip():
+            violations.append(
+                GuardViolation(
+                    gate="grounding_guard",
+                    field_name=policy.name,
+                    code="quote_not_found",
+                    message=(
+                        f"Numeric field '{policy.name}' has status='not_mentioned' "
+                        "and must have null raw_quote."
+                    ),
+                    extracted_value=raw_value,
+                    extracted_unit=raw_unit,
+                    raw_quote=raw_quote,
+                )
+            )
+            return
+        if raw_value is not None or raw_unit is not None:
+            violations.append(
+                GuardViolation(
+                    gate="grounding_guard",
+                    field_name=policy.name,
+                    code="value_not_in_quote",
+                    message=(
+                        f"Numeric field '{policy.name}' has status='not_mentioned' "
+                        "and must have value=null and unit=null."
+                    ),
+                    extracted_value=raw_value,
+                    extracted_unit=raw_unit,
+                    raw_quote=raw_quote if isinstance(raw_quote, str) else None,
+                )
+            )
+            return
         if policy.allow_not_mentioned:
             return
         violations.append(
@@ -740,11 +772,11 @@ def _validate_criterion_or_judgment(
                         or not match_boolean_anchor(norm_quote, policy.anchor_terms)
                     ):
                         continue
-                    clause_ctx = (
-                        f"{left_sentence_window(norm_note, norm_start, max_chars=40)}"
-                        f"{norm_quote}"
-                        f"{right_sentence_window(norm_note, norm_end, max_chars=40)}"
-                    )
+                    raw_left = left_sentence_window(norm_note, norm_start, max_chars=40)
+                    raw_right = right_sentence_window(norm_note, norm_end, max_chars=40)
+                    clause_left = re.split(r"[,;]", raw_left)[-1]
+                    clause_right = re.split(r"[,;]", raw_right)[0]
+                    clause_ctx = f"{clause_left}{norm_quote}{clause_right}"
                     anchor_ok = not policy.anchor_terms or match_boolean_anchor(
                         clause_ctx, policy.anchor_terms
                     )

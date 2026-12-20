@@ -25,7 +25,7 @@ REPO_BRANCH="${REPO_BRANCH:-feat/abstain-lora}"
 SESSION_NAME="${SESSION_NAME:-paracelsus-grpo-v3-$(date +%Y%m%d-%H%M%S)}"
 LOCAL_REPO_DIR="${LOCAL_REPO_DIR:-/home/ubuntu/paracelsus-harness}"
 LOCAL_RUN_DIR="${LOCAL_RUN_DIR:-$LOCAL_REPO_DIR/runs/abstain_lora_grpo_v3_$(date +%Y%m%d_%H%M%S)}"
-LOCAL_SFT_ADAPTER_DIR="${LOCAL_SFT_ADAPTER_DIR:-$LOCAL_REPO_DIR/runs/sft_adapter_v3}"
+LOCAL_SFT_ADAPTER_DIR="${LOCAL_SFT_ADAPTER_DIR:-$LOCAL_REPO_DIR/runs/abstain_lora_distill_v3/sft_adapter_v3}"
 LOCAL_GRPO_DATASET="${LOCAL_GRPO_DATASET:-$LOCAL_REPO_DIR/data/abstain_lora/grpo_train_focused.jsonl}"
 HF_TOKEN_FILE="${HF_TOKEN_FILE:-$HOME/.cache/huggingface/token}"
 
@@ -308,7 +308,7 @@ provision_session() {
   return 1
 }
 
-upload_artifacts_and_bootstrap() {
+preflight_local_checks() {
   if [[ ! -f "$LOCAL_SFT_ADAPTER_DIR/adapter_config.json" ]]; then
     log "FATAL: Missing local SFT v3 adapter at $LOCAL_SFT_ADAPTER_DIR/adapter_config.json"
     return 1
@@ -321,7 +321,10 @@ upload_artifacts_and_bootstrap() {
     log "FATAL: Missing Hugging Face token file at $HF_TOKEN_FILE"
     return 1
   fi
+  return 0
+}
 
+upload_artifacts_and_bootstrap() {
   log "Cloning $REPO_URL ($REPO_BRANCH) and bootstrapping Colab dependencies..."
   "$COLAB_BIN" ssh -s "$SESSION_NAME" -i "$SSH_KEY" -- \
     "rm -rf '$REMOTE_WORKDIR' && git clone --depth 1 -b '$REPO_BRANCH' '$REPO_URL' '$REMOTE_WORKDIR'" \
@@ -348,6 +351,11 @@ upload_artifacts_and_bootstrap() {
 main() {
   mkdir -p "$LOCAL_RUN_DIR/checkpoints"
   trap cleanup_on_exit EXIT
+
+  if ! preflight_local_checks; then
+    FINAL_EXIT_CODE=1
+    return 1
+  fi
 
   # Provisioning fallback (A100 -> L4) ONLY on HTTP 503 / GPU unavailability.
   if ! provision_session; then

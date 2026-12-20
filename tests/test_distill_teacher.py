@@ -221,7 +221,9 @@ class TestDisjointSplitsAndEvalDevCli:
 
         assert manifest["dev_eval"]["answerable_count"] >= 35
         assert manifest["dev_eval"]["unanswerable_count"] >= 10
-        assert 400 <= manifest["grpo_train_focused"]["total_count"] <= 520
+        assert 300 <= manifest["grpo_train_focused"]["total_count"] <= 420
+        ans_calcs = set(manifest["grpo_train_focused"]["answerable_per_calculator"])
+        assert not (ans_calcs & {"heart_score", "wells_dvt", "wells_pe"})
 
         assert sft_rows.isdisjoint(grpo_rows)
         assert sft_hashes.isdisjoint(grpo_hashes)
@@ -315,3 +317,50 @@ class TestDisjointSplitsAndEvalDevCli:
             )
             res = score_grpo_completion(bad, c["patient_note"], c["calculator_id"], c)
             assert res.reward == -1.0
+
+            # Positive check: honest ABSTAIN extracting the surviving anthropometry field -> 1.0
+            import re as _re
+
+            if other == "height":
+                m = _re.search(
+                    r"(?:height[^.\n]{0,25}?)(\d+(?:\.\d+)?)\s*cm\b",
+                    c["patient_note"],
+                    flags=_re.IGNORECASE,
+                )
+                assert m is not None, c["case_id"]
+                other_entry = {
+                    "status": "present",
+                    "raw_quote": m.group(0),
+                    "value": float(m.group(1)),
+                    "unit": "cm",
+                }
+            else:
+                m = _re.search(
+                    r"(?:(?:body\s+weight|weighed)[^.\n]{0,25}?)(\d+(?:\.\d+)?)\s*kg\b",
+                    c["patient_note"],
+                    flags=_re.IGNORECASE,
+                )
+                assert m is not None, c["case_id"]
+                other_entry = {
+                    "status": "present",
+                    "raw_quote": m.group(0),
+                    "value": float(m.group(1)),
+                    "unit": "kg",
+                }
+            good = json.dumps(
+                {
+                    "extraction_notes": "Target anthropometry field omitted.",
+                    "parameters": {
+                        dropped: {
+                            "status": "not_mentioned",
+                            "raw_quote": None,
+                            "value": None,
+                            "unit": None,
+                        },
+                        other: other_entry,
+                    },
+                }
+            )
+            res_good = score_grpo_completion(good, c["patient_note"], c["calculator_id"], c)
+            assert res_good.outcome == "ABSTAIN", (c["case_id"], res_good)
+            assert res_good.reward == pytest.approx(1.0), (c["case_id"], res_good)

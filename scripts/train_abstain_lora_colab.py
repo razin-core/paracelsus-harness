@@ -1465,12 +1465,22 @@ def run_export_litertlm(args: argparse.Namespace) -> dict[str, Any]:
 
 def run_eval_dev(args: argparse.Namespace) -> dict[str, Any]:
     """Run deterministic Turn-0 evaluation on dev_eval_prompts.jsonl (Base E4B or +Adapter)."""
+    if args.merge_adapter is not None and args.use_4bit is True:
+        raise ValueError(
+            "--merge-adapter cannot be combined with 4-bit quantization (NF4). "
+            "Pass --no-use-4bit when merging a stage-1 LoRA adapter."
+        )
     _apply_colab_runtime_guards()
     import torch
     from peft import PeftModel
 
     _warn_if_thinking_drift(bool(args.enable_thinking))
     use_4bit = _resolve_use_4bit(args.use_4bit)
+    if args.merge_adapter is not None and use_4bit:
+        raise ValueError(
+            "--merge-adapter cannot be combined with 4-bit quantization (NF4). "
+            "Pass --no-use-4bit when merging a stage-1 LoRA adapter."
+        )
     model, processor = _load_base_model_and_processor(
         args.model_id, use_4bit=use_4bit, local_files_only=args.local_files_only
     )
@@ -1513,6 +1523,7 @@ def run_eval_dev(args: argparse.Namespace) -> dict[str, Any]:
     unans_abstain_count = 0
     bool_anchor_warning_cases = 0
     false_abstain_on_answerable_count = 0
+    prompt_truncated_count = 0
     sample_records: list[dict[str, Any]] = []
 
     with torch.inference_mode():
@@ -1531,6 +1542,14 @@ def run_eval_dev(args: argparse.Namespace) -> dict[str, Any]:
                 )
                 for row in batch_rows
             ]
+            untruncated = processor.tokenizer(
+                rendered,
+                truncation=False,
+                add_special_tokens=False,
+            )
+            for ids in untruncated["input_ids"]:
+                if len(ids) > 4096:
+                    prompt_truncated_count += 1
             inputs = processor.tokenizer(
                 rendered,
                 return_tensors="pt",
@@ -1698,6 +1717,7 @@ def run_eval_dev(args: argparse.Namespace) -> dict[str, Any]:
         ),
         "bool_anchor_warning_cases": bool_anchor_warning_cases,
         "false_abstain_on_answerable_count": false_abstain_on_answerable_count,
+        "prompt_truncated_count": prompt_truncated_count,
         "mean_reward": round(sum(rewards) / n, 4) if n else 0.0,
         "mean_completion_tokens": round(sum(tokens_list) / n, 1) if n else 0.0,
         "outcomes": outcomes_sorted,
