@@ -31,6 +31,33 @@ FINAL_EXIT_CODE=0
 
 log() { printf '[%s] [stage3-e2b] %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$*" >&2; }
 
+colab_ssh() {
+  local attempt err_file rc
+  for attempt in 1 2 3 4 5 6; do
+    err_file="$(mktemp)"
+    set +e
+    "$COLAB_BIN" ssh --force -s "$SESSION_NAME" -i "$SSH_KEY" -- "$@" 2>"$err_file"
+    rc=$?
+    set -e
+    if [[ "$rc" -eq 0 ]]; then
+      cat "$err_file" >&2
+      rm -f "$err_file"
+      return 0
+    fi
+    if grep -Eqi '(HTTP[^0-9]*429|Already-active SSH session)' "$err_file"; then
+      log "WARN: Colab SSH HTTP 429 (attempt $attempt/6); sleeping 15s before retry..."
+      rm -f "$err_file"
+      sleep 15
+      continue
+    fi
+    cat "$err_file" >&2
+    rm -f "$err_file"
+    return "$rc"
+  done
+  log "FATAL: Colab SSH failed after 6 HTTP 429 retries."
+  return 255
+}
+
 preflight_local_checks() {
   for f in "$LOCAL_SFT_V3_DATA" "$LOCAL_DEV_DATASET" "$LOCAL_TEST_CSV" "$LOCAL_SPLIT_MANIFEST" "$HF_TOKEN_FILE"; do
     if [[ ! -f "$f" ]]; then

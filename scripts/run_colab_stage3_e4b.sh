@@ -34,8 +34,57 @@ FINAL_EXIT_CODE=0
 log() { printf '[%s] [stage3-e4b] %s\n' "$(date -u +'%Y-%m-%dT%H:%M:%SZ')" "$*" >&2; }
 
 colab_ssh() {
-  sleep 2
-  "$COLAB_BIN" ssh --force -s "$SESSION_NAME" -i "$SSH_KEY" -- "$@"
+  local attempt err_file rc
+  for attempt in 1 2 3 4 5 6; do
+    err_file="$(mktemp)"
+    set +e
+    "$COLAB_BIN" ssh --force -s "$SESSION_NAME" -i "$SSH_KEY" -- "$@" 2>"$err_file"
+    rc=$?
+    set -e
+    if [[ "$rc" -eq 0 ]]; then
+      cat "$err_file" >&2
+      rm -f "$err_file"
+      return 0
+    fi
+    if grep -Eqi '(HTTP[^0-9]*429|Already-active SSH session)' "$err_file"; then
+      log "WARN: Colab SSH HTTP 429 (attempt $attempt/6); sleeping 15s before retry..."
+      rm -f "$err_file"
+      sleep 15
+      continue
+    fi
+    cat "$err_file" >&2
+    rm -f "$err_file"
+    return "$rc"
+  done
+  log "FATAL: Colab SSH failed after 6 HTTP 429 retries."
+  return 255
+}
+
+colab_ssh_upload_file() {
+  local local_file="$1"
+  local remote_cmd="$2"
+  local attempt err_file rc
+  for attempt in 1 2 3 4 5 6; do
+    err_file="$(mktemp)"
+    set +e
+    "$COLAB_BIN" ssh --force -s "$SESSION_NAME" -i "$SSH_KEY" -- "$remote_cmd" <"$local_file" 2>"$err_file"
+    rc=$?
+    set -e
+    if [[ "$rc" -eq 0 ]]; then
+      rm -f "$err_file"
+      return 0
+    fi
+    if grep -Eqi '(HTTP[^0-9]*429|Already-active SSH session)' "$err_file"; then
+      log "WARN: Colab SSH upload HTTP 429 (attempt $attempt/6); sleeping 15s..."
+      rm -f "$err_file"
+      sleep 15
+      continue
+    fi
+    cat "$err_file" >&2
+    rm -f "$err_file"
+    return "$rc"
+  done
+  return 255
 }
 
 preflight_local_checks() {
@@ -110,13 +159,15 @@ run_arm() {
   local remote_arm_dir="/content/stage3_out/$arm_name"
   mkdir -p "$local_arm_dir"
 
-  log "[$arm_name] Starting llama-server ($gguf_path) and running sanity5 + 3 suites..."
+  log "[$arm_name] Running llama-server -> sanity5 -> synthetic_unans -> external_ood -> holdout in one SSH session..."
   colab_ssh "bash -lc '
     set -euo pipefail
     pkill -x llama-server || true
     sleep 2
     export LD_LIBRARY_PATH=\"/content/llama_bin:\${LD_LIBRARY_PATH:-}\"
     nohup /content/llama_bin/llama-server -m \"$gguf_path\" --host 127.0.0.1 --port 8080 --ctx-size 8192 -ngl 99 --alias \"$arm_name\" </dev/null >/content/llama_${arm_name}.log 2>&1 &
+    SERVER_PID=\$!
+    trap \"kill \$SERVER_PID 2>/dev/null || true\" EXIT
     for i in \$(seq 1 60); do
       if curl -fsS http://127.0.0.1:8080/health >/dev/null 2>&1; then break; fi
       sleep 2
@@ -124,20 +175,16 @@ run_arm() {
     curl -fsS http://127.0.0.1:8080/health >/dev/null
     cd \"$REMOTE_WORKDIR\"
     python3 -u scripts/run_stage3_eval.py --suite sanity5 --model \"$arm_name\" --model-label \"$arm_name\" --output-dir \"$remote_arm_dir\" --gguf-path \"$gguf_path\" --gguf-quant \"$GGUF_QUANT\" $adapter_arg $sanity_ref_arg --dev-eval-dataset /content/dev_eval_prompts.jsonl
-  '" </dev/null
+    for suite in synthetic_unans external_ood holdout; do
+      python3 -u scripts/run_stage3_eval.py --suite \"\$suite\" --resume --model \"$arm_name\" --model-label \"$arm_name\" --output-dir \"$remote_arm_dir\" --gguf-path \"$gguf_path\" --gguf-quant \"$GGUF_QUANT\" $adapter_arg --test-csv /content/test_data.csv --split-manifest /content/split_manifest.json
+    done
+  '" </dev/null 2>&1 | tee "$local_arm_dir/arm_run.log"
 
-  for suite in synthetic_unans external_ood holdout; do
-    log "[$arm_name] Running suite=$suite (GBNF + K=2 repair)..."
-    colab_ssh \
-      "cd '$REMOTE_WORKDIR' && python3 -u scripts/run_stage3_eval.py --suite '$suite' --resume --model '$arm_name' --model-label '$arm_name' --output-dir '$remote_arm_dir' --gguf-path '$gguf_path' --gguf-quant '$GGUF_QUANT' $adapter_arg --test-csv /content/test_data.csv --split-manifest /content/split_manifest.json" \
-      </dev/null 2>&1 | tee -a "$local_arm_dir/${suite}.log"
-
-    colab_ssh \
-      "tar -czf - -C '$remote_arm_dir' '${suite}.jsonl' run_manifest.json sanity5.jsonl" \
-      </dev/null | tar -xzf - -C "$local_arm_dir"
-    log "[$arm_name] Pulled ${suite}.jsonl to $local_arm_dir."
-  done
-  colab_ssh "pkill -x llama-server || true" </dev/null || true
+  log "[$arm_name] Pulling all JSONL artifacts for $arm_name..."
+  colab_ssh \
+    "tar -czf - -C '$remote_arm_dir' synthetic_unans.jsonl external_ood.jsonl holdout.jsonl run_manifest.json sanity5.jsonl" \
+    </dev/null | tar -xzf - -C "$local_arm_dir"
+  log "[$arm_name] Pulled artifacts cleanly to $local_arm_dir."
 }
 
 main() {
@@ -148,12 +195,16 @@ main() {
 
   log "Bootstrapping repo, llama-server $LLAMA_TAG, and streaming artifacts..."
   colab_ssh "rm -rf '$REMOTE_WORKDIR' && git clone --depth 1 -b '$REPO_BRANCH' '$REPO_URL' '$REMOTE_WORKDIR'" </dev/null
-  colab_ssh "umask 077 && cat > '$REMOTE_HF_TOKEN'" <"$HF_TOKEN_FILE"
-  tar -czf - -C "$LOCAL_SFT_ADAPTER_DIR" . | colab_ssh "mkdir -p /content/sft_adapter_v3 && tar -xzf - -C /content/sft_adapter_v3"
-  colab_ssh "cat > /content/dev_eval_prompts.jsonl" <"$LOCAL_DEV_DATASET"
-  colab_ssh "cat > /content/sft_v3_dev_samples.jsonl" <"$LOCAL_SFT_V3_DEV_SAMPLES"
-  colab_ssh "cat > /content/test_data.csv" <"$LOCAL_TEST_CSV"
-  colab_ssh "cat > /content/split_manifest.json" <"$LOCAL_SPLIT_MANIFEST"
+  colab_ssh_upload_file "$HF_TOKEN_FILE" "umask 077 && cat > '$REMOTE_HF_TOKEN'"
+  local tmp_sft_tar
+  tmp_sft_tar="$(mktemp --suffix=.tar.gz)"
+  tar -czf "$tmp_sft_tar" -C "$LOCAL_SFT_ADAPTER_DIR" .
+  colab_ssh_upload_file "$tmp_sft_tar" "mkdir -p /content/sft_adapter_v3 && tar -xzf - -C /content/sft_adapter_v3"
+  rm -f "$tmp_sft_tar"
+  colab_ssh_upload_file "$LOCAL_DEV_DATASET" "cat > /content/dev_eval_prompts.jsonl"
+  colab_ssh_upload_file "$LOCAL_SFT_V3_DEV_SAMPLES" "cat > /content/sft_v3_dev_samples.jsonl"
+  colab_ssh_upload_file "$LOCAL_TEST_CSV" "cat > /content/test_data.csv"
+  colab_ssh_upload_file "$LOCAL_SPLIT_MANIFEST" "cat > /content/split_manifest.json"
 
   colab_ssh "bash -lc '
     set -euo pipefail
