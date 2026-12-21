@@ -415,11 +415,16 @@ def generate_report(
         lines.extend(["", f"### Paired Significance Tests (`{pair_key}`)", ""])
         for mkey, p in pmap.items():
             if "mcnemar_p" in p:
+                lbl_b, lbl_a = (
+                    ("B_only", "A_only")
+                    if mkey.startswith("false_abstain")
+                    else ("B wins", "A wins")
+                )
                 lines.append(
                     f"- `{mkey}` (n={p['n_paired']}): Δ = `{p['delta']*100:+.2f}%` "
                     f"95% CI `[{p['ci_low']*100:+.2f}%, {p['ci_high']*100:+.2f}%]`, "
                     f"McNemar exact `p = {p['mcnemar_p']:.4g}` "
-                    f"(B wins={p['n01_b_wins']}, A wins={p['n10_a_wins']})."
+                    f"({lbl_b}={p['n01_b_wins']}, {lbl_a}={p['n10_a_wins']})."
                 )
             else:
                 extra = ""
