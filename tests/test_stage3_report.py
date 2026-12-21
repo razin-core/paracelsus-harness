@@ -69,7 +69,12 @@ def test_bootstrap_and_mcnemar_math() -> None:
 
 def test_generate_v040_report_from_synthetic_jsonl(tmp_path: Path) -> None:
     stage3 = tmp_path / "stage3"
-    for arm, raw_mode in (("e4b_raw", True), ("e4b_sft_v3", False)):
+    for arm, raw_mode in (
+        ("e4b_raw", True),
+        ("e4b_sft_v3", False),
+        ("e2b_raw", True),
+        ("e2b_sft_v3", False),
+    ):
         adir = stage3 / arm
         adir.mkdir(parents=True)
         holdout_rows = [
@@ -127,10 +132,20 @@ def test_generate_v040_report_from_synthetic_jsonl(tmp_path: Path) -> None:
     text = out_md.read_text(encoding="utf-8")
     assert "Table 1" in text
     assert "Table 2" in text
-    assert "Table 3" in text
-    assert "Table 4" in text
+    assert "Table 3A" in text
+    assert "Table 3B" in text
+    assert "Table 4A" in text
+    assert "Table 4B" in text
+    assert "Reproducibility & Infra Log" in text
     assert "Negative Results" in text
-    assert summary["paired_e4b_sft_vs_raw"]["holdout_all"]["n01_b_wins"] == 2
+    p_e4b = summary["paired_comparisons"]["e4b_sft_v3_vs_e4b_raw"]
+    assert p_e4b["tolerance_match:holdout_all"]["n01_b_wins"] == 2
+    assert p_e4b["turn0_clean_pass:holdout_all"]["n01_b_wins"] == 3
+    assert p_e4b["false_abstain:holdout_all"]["delta"] < 0
+    assert p_e4b["reward:holdout_all"]["delta"] > 0
+    assert p_e4b["wall_time_sec:holdout_all"]["median_ratio_a_over_b"] > 1.0
+    assert "e2b_sft_v3_vs_e2b_raw" in summary["paired_comparisons"]
+    assert "e2b_sft_v3_vs_e4b_sft_v3" in summary["paired_comparisons"]
     assert summary["arms"]["e4b_sft_v3"]["synthetic_unans"]["far_unanswerable_ci"][0] == 0.0
     assert summary["arms"]["e4b_raw"]["synthetic_unans"]["far_unanswerable_ci"][0] == 1.0
 
