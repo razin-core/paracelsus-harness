@@ -584,8 +584,10 @@ def generate_report(
             "## Reproducibility & Infra Log",
             "",
             (
-                "- **Frozen Harness:** `paracelsus_harness/` frozen at commit `edb5843` "
-                "(`git diff edb5843 -- paracelsus_harness/` empty)."
+                "- **Frozen Harness:** `paracelsus_harness/` logic frozen at commit `edb5843` "
+                "(`git diff edb5843 -- paracelsus_harness/ "
+                "':(exclude)paracelsus_harness/__init__.py'` "
+                "empty; sole package diff is the 1-line `__version__ = \"0.4.0\"` release bump)."
             ),
             (
                 "- **Serving Parity:** `llama-server b13043`, `Q8_0` GGUF (`convert_hf_to_gguf.py "

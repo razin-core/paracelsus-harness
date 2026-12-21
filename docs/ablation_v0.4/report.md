@@ -132,7 +132,7 @@
 
 ## Reproducibility & Infra Log
 
-- **Frozen Harness:** `paracelsus_harness/` frozen at commit `edb5843` (`git diff edb5843 -- paracelsus_harness/` empty).
+- **Frozen Harness:** `paracelsus_harness/` logic frozen at commit `edb5843` (`git diff edb5843 -- paracelsus_harness/ ':(exclude)paracelsus_harness/__init__.py'` empty; sole package diff is the 1-line `__version__ = "0.4.0"` release bump).
 - **Serving Parity:** `llama-server b13043`, `Q8_0` GGUF (`convert_hf_to_gguf.py --outtype q8_0`), `--port 18080 --ctx-size 8192 -ngl 99 -fa on -ctk q8_0 -ctv q8_0 --parallel 1 --reasoning-budget 0`, strict GBNF JSON schema, `temp=0.0`, `K=2` repair loop.
 - **Session 1 Pre-Holdout Infra Log (`MedGemma 2 E4B`):** Aborted pre-holdout infra runs (`task-688` SSH 429, `task-696` `pkill -f`, `task-714` port 8080 proxy, `task-750` `TurnTrace` field, `task-764` `sanity5` caught missing `--reasoning-budget 0`, `task-781` `load_holdout_cases` kwargs) all exited strictly before touching `holdout`; `task-797` completed all 586 rows cleanly in one shot.
 - **Session 2 (`Gemma 4 E2B`):** Base model `google/gemma-4-E2B-it` (`Apache 2.0`); SFT LoRA (`bf16`, `--no-use-4bit`, `r=8, alpha=16`, `lr=2e-4`, 2 epochs, `552` verified traces in `sft_distill_v3.jsonl`, adapter sha256 `ada24249...dee6a`). Passed `eval_dev(50)` Quality Gate (`92.0%` valid JSON, `80.0%` unanswerable abstain, `+0.5430` mean reward; Block A `objective_core`: `100.0%` valid JSON, `73.1%` exact, `84.6%` abstain, `+0.7872` mean reward). Converted to `Q8_0` GGUF (`~4.92 GB`), passed `5/5` `sanity5` bf16-parity gate (`3/3` `ANSWERED`, `2/2` `ABSTAIN`), completed all 586 rows (`e2b_sft_v3` + `e2b_raw`) in `task-849` (`exit=0`, `1h56m42s`); `colab sessions` verified empty.

@@ -2,7 +2,7 @@
 
 > **Research use only. Not a medical device.** Outputs are non-diagnostic and must be interpreted only by a qualified clinician-operator.
 
-`v0.4.0` introduces deterministic-verifier-filtered **Abstain-LoRA** SFT adapters for `MedGemma 2 E4B` and `Gemma 4 E2B`, evaluated under a strict one-shot 2×2 protocol (`Q8_0` GGUF, `llama-server b13043`, `--reasoning-budget 0`, GBNF JSON Schema, `temp=0.0`, `K=2` repair loop) on top of the frozen `paracelsus_harness/` core (`edb5843`).
+`v0.4.0` introduces deterministic-verifier-filtered **Abstain-LoRA** SFT adapters for `MedGemma 2 E4B` and `Gemma 4 E2B`, evaluated under a strict one-shot 2×2 protocol (`Q8_0` GGUF, `llama-server b13043`, `--reasoning-budget 0`, GBNF JSON Schema, `temp=0.0`, `K=2` repair loop) on top of the frozen `paracelsus_harness/` core logic (`edb5843`; sole package diff is the 1-line `__version__ = "0.4.0"` bump in `paracelsus_harness/__init__.py`).
 
 ## Headline 2×2 Results (Holdout `n=240`, External OOD `n=36`, Synthetic Unans `n=12`)
 
@@ -32,13 +32,13 @@
 
 ## Standalone Pretrained LoRA Adapters (Hugging Face)
 
-- **`razin-core/paracelsus-gemma-4-e2b-abstain-lora`** (`Apache-2.0`, base `google/gemma-4-E2B-it`) — standalone PEFT LoRA (`adapter_model.safetensors`, sha256 `ada24249a6431c41da3f7c81a2dee2a0e8a24c5cc1965b125d16be4fbc1dee6a`).
-- **`razin-core/paracelsus-medgemma-2-e4b-abstain-lora`** (`HAI-DEF Terms of Use`, base `google/medgemma-2-E4B-it`, includes `NOTICE`) — standalone PEFT LoRA only (`adapter_model.safetensors`, sha256 `69d3834b13a68528917ef18b367797a76bb068d50e6d60f6db0242d801442398`).
+- **[`razin-core/paracelsus-gemma-4-e2b-abstain-lora`](https://huggingface.co/razin-core/paracelsus-gemma-4-e2b-abstain-lora)** (`Apache-2.0`, base `google/gemma-4-E2B-it`) — standalone PEFT LoRA (`adapter_model.safetensors`, sha256 `ada24249a6431c41da3f7c81a2dee2a0e8a24c5cc1965b125d16be4fbc1dee6a`).
+- **[`razin-core/paracelsus-medgemma-2-e4b-abstain-lora`](https://huggingface.co/razin-core/paracelsus-medgemma-2-e4b-abstain-lora)** (`HAI-DEF Terms of Use`, base `google/medgemma-2-E4B-it`, includes `NOTICE`) — standalone PEFT LoRA only (`adapter_model.safetensors`, sha256 `69d3834b13a68528917ef18b367797a76bb068d50e6d60f6db0242d801442398`).
 
 ## Reproducibility Artifacts
 
 - Versioned report & metrics JSON: [`docs/ablation_v0.4/report.md`](report.md), [`docs/ablation_v0.4/metrics_summary.json`](metrics_summary.json).
-- Release trace archive (`paracelsus-v0.4.0-stage3-traces.tar.gz`, attached to GitHub Release): all `1,172` JSONL traces across all 4 arms (`sanity5`, `synthetic_unans`, `external_ood`, `holdout`), `run_manifest.json` files, `e2b_sft_v3/eval_dev/`, and final report.
+- Release trace archive (`paracelsus-v0.4.0-stage3-traces.tar.gz`, attached to GitHub Release, `sha256: 76234a2a85eadb9dc642557a418734076a7775805631fd796a1ad09954368b37`): all `1,172` JSONL traces across all 4 arms (`sanity5`, `synthetic_unans`, `external_ood`, `holdout`), `run_manifest.json` files, `e2b_sft_v3/eval_dev/`, and final report.
 
 ## Known Boundaries (`v0.4.1` Targets)
 

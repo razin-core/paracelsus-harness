@@ -123,17 +123,20 @@ Standalone PEFT LoRA adapter (`adapter_model.safetensors` only) trained on top o
 - **vs `e2b_raw` (Holdout n=240):** `+6.25%` Tolerance Match (`p = 0.00149`), `-14.17%` False Abstain (`p = 1.16e-06`), `+32.92%` Turn-0 Clean Pass (`79` wins vs `0` losses, `p = 3.31e-24`), `2.36x` faster median latency (`6.3s -> 2.6s`).
 - **vs `e4b_sft_v3` (Holdout n=240):** Statistical parity on Tolerance Match (`49.6%` vs `50.4%`, `p = 0.6875`) and Turn-0 Clean Pass (`77.9%` vs `76.2%`, `p = 0.4545`) at `1.87x` faster median latency (`2.6s` vs `4.9s`).
 
-## Quickstart (`peft` + `paracelsus-harness`)
+## Quickstart (`peft` + `paracelsus-harness`, requires `transformers>=5.5.0`)
 
 ```python
+# Requires transformers>=5.5.0 and peft
 from peft import PeftModel
-from transformers import AutoModelForCausalLM, AutoTokenizer
+from transformers import AutoModelForMultimodalLM, AutoProcessor
 
 base_id = "google/gemma-4-E2B-it"
 adapter_id = "razin-core/paracelsus-gemma-4-e2b-abstain-lora"
 
-tokenizer = AutoTokenizer.from_pretrained(base_id)
-base_model = AutoModelForCausalLM.from_pretrained(base_id, torch_dtype="auto", device_map="auto")
+processor = AutoProcessor.from_pretrained(base_id)
+base_model = AutoModelForMultimodalLM.from_pretrained(
+    base_id, dtype="auto", device_map="auto"
+)
 model = PeftModel.from_pretrained(base_model, adapter_id)
 ```
 
@@ -189,17 +192,20 @@ Use of this adapter with `google/medgemma-2-E4B-it` is governed by the [Google H
 
 - **vs `e4b_raw` (Holdout n=240):** `+17.08%` Turn-0 Clean Pass (`42` wins vs `1` loss, `p = 1e-11`), `2.11x` faster median latency (`10.4s -> 4.9s`, `p = 2.73e-70`), `+0.0682` Mean Reward (95% CI `[+0.0211, +0.1154]`), `-2.78%` False Abstain in Block A (`0` regressions), `0.0%` FAR on External OOD (`36`).
 
-## Quickstart (`peft` + `paracelsus-harness`)
+## Quickstart (`peft` + `paracelsus-harness`, requires `transformers>=5.5.0`)
 
 ```python
+# Requires transformers>=5.5.0 and peft
 from peft import PeftModel
-from transformers import AutoModelForCausalLM, AutoTokenizer
+from transformers import AutoModelForMultimodalLM, AutoProcessor
 
 base_id = "google/medgemma-2-E4B-it"  # Requires accepted HAI-DEF access on HF
 adapter_id = "razin-core/paracelsus-medgemma-2-e4b-abstain-lora"
 
-tokenizer = AutoTokenizer.from_pretrained(base_id)
-base_model = AutoModelForCausalLM.from_pretrained(base_id, torch_dtype="auto", device_map="auto")
+processor = AutoProcessor.from_pretrained(base_id)
+base_model = AutoModelForMultimodalLM.from_pretrained(
+    base_id, dtype="auto", device_map="auto"
+)
 model = PeftModel.from_pretrained(base_model, adapter_id)
 ```
 
@@ -295,12 +301,13 @@ def stage_adapter(spec: AdapterSpec, staging_root: Path) -> dict[str, object]:
     }
 
 
-def push_adapter(staged: dict[str, object], token: str | None) -> None:
+def push_adapter(staged: dict[str, object], token: str) -> None:
     from huggingface_hub import HfApi  # type: ignore[import-not-found]
 
     api = HfApi(token=token)
     repo_id = str(staged["repo_id"])
-    api.create_repo(repo_id=repo_id, repo_type="model", exist_ok=True)
+    if not api.repo_exists(repo_id=repo_id, repo_type="model"):
+        api.create_repo(repo_id=repo_id, repo_type="model", exist_ok=True)
     api.upload_folder(
         folder_path=str(staged["staging_dir"]),
         repo_id=repo_id,
@@ -353,9 +360,12 @@ def main(argv: list[str] | None = None) -> int:
 
     results = [stage_adapter(spec, args.staging_root) for spec in default_specs()]
     if args.push:
-        token = os.environ.get("HF_TOKEN")
+        token = os.environ.get("HF_WRITE_TOKEN")
         if not token:
-            print("ERROR: HF_TOKEN environment variable is required for --push.", file=sys.stderr)
+            print(
+                "ERROR: HF_WRITE_TOKEN environment variable is required for --push.",
+                file=sys.stderr,
+            )
             return 2
         for item in results:
             push_adapter(item, token=token)
