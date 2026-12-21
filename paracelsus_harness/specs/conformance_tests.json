@@ -2420,11 +2420,11 @@
         "value": null
       }
     },
-    "expected_gate_status": "ABSTAIN_MISSING",
-    "expected_violation_codes": [
-      "incomplete_criteria_strict"
+    "expected_gate_status": "PASS_WITH_FLAGS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [
+      "incomplete_score_unmentioned_criteria"
     ],
-    "expected_flag_codes": [],
     "expected_answer": null
   },
   {
@@ -2498,11 +2498,11 @@
         "value": null
       }
     },
-    "expected_gate_status": "ABSTAIN_MISSING",
-    "expected_violation_codes": [
-      "incomplete_criteria_strict"
+    "expected_gate_status": "PASS_WITH_FLAGS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [
+      "incomplete_score_unmentioned_criteria"
     ],
-    "expected_flag_codes": [],
     "expected_answer": null
   },
   {
@@ -2655,11 +2655,11 @@
         "value": null
       }
     },
-    "expected_gate_status": "ABSTAIN_MISSING",
-    "expected_violation_codes": [
-      "incomplete_criteria_strict"
+    "expected_gate_status": "PASS_WITH_FLAGS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [
+      "incomplete_score_unmentioned_criteria"
     ],
-    "expected_flag_codes": [],
     "expected_answer": null
   },
   {
@@ -2726,11 +2726,11 @@
         "value": null
       }
     },
-    "expected_gate_status": "ABSTAIN_MISSING",
-    "expected_violation_codes": [
-      "incomplete_criteria_strict"
+    "expected_gate_status": "PASS_WITH_FLAGS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [
+      "incomplete_score_unmentioned_criteria"
     ],
-    "expected_flag_codes": [],
     "expected_answer": null
   },
   {

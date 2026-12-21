@@ -139,34 +139,92 @@ def _zero_turn_metrics() -> TurnMetrics:
     )
 
 
+_NEGATIVE_WEIGHT_BOOL_FIELDS: dict[str, frozenset[str]] = {
+    "wells_dvt": frozenset({"alternative_dx_as_likely"}),
+}
+_MONOTONE_ANALYTICAL_BOUND_CALCULATORS: frozenset[str] = frozenset(
+    {"heart_score", "wells_dvt", "wells_pe", "cha2ds2_vasc", "curb_65"}
+)
+
+
+def _has_unfillable_partial_fields(
+    spec: CalculatorSpec,
+    normalized_params: dict[str, float | int | bool | str],
+    unmentioned_fields: list[str],
+) -> bool:
+    """True if any unmentioned field is clinical_judgment or absent from normalized_params."""
+    for fname in unmentioned_fields:
+        policy = spec.field_map.get(fname)
+        if policy is not None and policy.field_kind == "clinical_judgment":
+            return True
+        if fname not in normalized_params:
+            return True
+    return False
+
+
 def _compute_partial_bounds(
     spec: CalculatorSpec,
     normalized_params: dict[str, float | int | bool | str],
     unmentioned_fields: list[str],
 ) -> AnswerBounds | None:
-    """Enumerate 2^k combinations of unmentioned boolean criteria (k <= 8) for PARTIAL bounds."""
-    if not unmentioned_fields or len(unmentioned_fields) > 8:
+    """Compute exact PARTIAL [min, max] bounds over unmentioned bool/enum criteria."""
+    if not unmentioned_fields:
         return None
+    domains: list[tuple[bool | str, ...]] = []
+    domain_product = 1
     for fname in unmentioned_fields:
         policy = spec.field_map.get(fname)
-        if policy is None or policy.value_type != "bool":
+        if policy is None:
             return None
+        if policy.value_type == "bool":
+            dom: tuple[bool | str, ...] = (False, True)
+        elif policy.value_type == "enum" and policy.enum_values:
+            dom = tuple(policy.enum_values)
+        else:
+            return None
+        domains.append(dom)
+        domain_product *= len(dom)
 
-    min_val: float | None = None
-    max_val: float | None = None
-    for combo in itertools.product((False, True), repeat=len(unmentioned_fields)):
-        candidate = dict(normalized_params)
-        for fname, flag in zip(unmentioned_fields, combo, strict=True):
-            candidate[fname] = flag
-        val, _ = compute_calculator(spec.slug, candidate)
-        fval = float(val)
-        if min_val is None or fval < min_val:
-            min_val = fval
-        if max_val is None or fval > max_val:
-            max_val = fval
-    if min_val is None or max_val is None:
+    if domain_product <= 256:
+        min_val: float | None = None
+        max_val: float | None = None
+        for combo in itertools.product(*domains):
+            candidate = dict(normalized_params)
+            for fname, val_choice in zip(unmentioned_fields, combo, strict=True):
+                candidate[fname] = val_choice
+            val, _ = compute_calculator(spec.slug, candidate)
+            fval = float(val)
+            if min_val is None or fval < min_val:
+                min_val = fval
+            if max_val is None or fval > max_val:
+                max_val = fval
+        if min_val is None or max_val is None:
+            return None
+        return AnswerBounds(min=min_val, max=max_val)
+
+    if spec.slug not in _MONOTONE_ANALYTICAL_BOUND_CALCULATORS:
         return None
-    return AnswerBounds(min=min_val, max=max_val)
+
+    neg_fields = _NEGATIVE_WEIGHT_BOOL_FIELDS.get(spec.slug, frozenset())
+    min_params = dict(normalized_params)
+    max_params = dict(normalized_params)
+    for fname, dom in zip(unmentioned_fields, domains, strict=True):
+        policy = spec.field_map[fname]
+        if policy.value_type == "bool":
+            if fname in neg_fields:
+                min_params[fname] = True
+                max_params[fname] = False
+            else:
+                min_params[fname] = False
+                max_params[fname] = True
+        else:
+            min_params[fname] = dom[0]
+            max_params[fname] = dom[-1]
+
+    lo_raw, _ = compute_calculator(spec.slug, min_params)
+    hi_raw, _ = compute_calculator(spec.slug, max_params)
+    lo, hi = float(lo_raw), float(hi_raw)
+    return AnswerBounds(min=min(lo, hi), max=max(lo, hi))
 
 
 def _normalize_operator_entry(
@@ -495,10 +553,15 @@ class ParacelsusEngine:
                     )
                     all_flags.extend(calc_flags)
                 elif outcome == "PARTIAL":
-                    provisional_answer, calc_flags = compute_calculator(
-                        spec.slug, guard_result.normalized_params
-                    )
-                    all_flags.extend(calc_flags)
+                    if not _has_unfillable_partial_fields(
+                        spec,
+                        guard_result.normalized_params,
+                        guard_result.unmentioned_fields,
+                    ):
+                        provisional_answer, calc_flags = compute_calculator(
+                            spec.slug, guard_result.normalized_params
+                        )
+                        all_flags.extend(calc_flags)
                     answer_bounds = _compute_partial_bounds(
                         spec,
                         guard_result.normalized_params,
@@ -738,10 +801,15 @@ class ParacelsusEngine:
             )
             all_flags.extend(calc_flags)
         elif outcome == "PARTIAL":
-            provisional_answer, calc_flags = compute_calculator(
-                spec.slug, final_guard.normalized_params
-            )
-            all_flags.extend(calc_flags)
+            if not _has_unfillable_partial_fields(
+                spec,
+                final_guard.normalized_params,
+                final_guard.unmentioned_fields,
+            ):
+                provisional_answer, calc_flags = compute_calculator(
+                    spec.slug, final_guard.normalized_params
+                )
+                all_flags.extend(calc_flags)
             answer_bounds = _compute_partial_bounds(
                 spec,
                 final_guard.normalized_params,

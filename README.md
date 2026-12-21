@@ -60,6 +60,29 @@ uv run paracelsus ui --host 127.0.0.1 --port 8080
 
 > **Security & Privacy:** `paracelsus ui` binds to `127.0.0.1` by default, blocks non-loopback Live Mode endpoints unless `PARACELSUS_UI_ALLOW_REMOTE=1` is explicitly set, includes a synthetic demo cohort (`external_ood_cohort.json`) with zero PHI in git, and requires clinician-operator confirmation before entering the workbench.
 
+## v0.4.0 — Stage 3 Evaluation (2×2 Scaling & Distillation)
+
+Evaluated on frozen core `edb5843` (`llama-server b13043`, `Q8_0` GGUF, `--reasoning-budget 0`, strict GBNF JSON Schema, `temp=0.0`, `K=2` repair loop, `strict_clinical`). Full 2×2 report, paired McNemar/bootstrap tests (`B=10000`, `seed=42`), and per-calculator breakdowns: [docs/ablation_v0.4/report.md](docs/ablation_v0.4/report.md).
+
+| Arm | Holdout Tol Match (All / Block A) | False Abstain (All / Block A) | Mean Reward | Turn-0 Clean Pass | Median / P95 Latency | OOD Ans Tol / FAR (`n=36`) | Synth Unans FAR (`n=12`) |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `e4b_raw` (`MedGemma 2 E4B`) | 51.2% / 68.3% | 13.3% / 7.8% | +0.602 | 59.2% | 10.4s / 40.8s | 66.7% / **0.0%** | 8.3% (1/12) |
+| `e4b_sft_v3` (`MedGemma 2 E4B` + LoRA) | 50.4% / 67.2% | 10.0% / 5.0% | **+0.670** | 76.2% | 4.9s / 25.2s | 70.8% / **0.0%** | 8.3% (1/12) |
+| `e2b_raw` (`Gemma 4 E2B`) | 43.3% / 57.8% | 25.0% / 21.1% | +0.460 | 45.0% | 6.3s / 19.4s | 58.3% / **0.0%** | 16.7% (2/12) |
+| `e2b_sft_v3` (`Gemma 4 E2B` + LoRA) | **49.6% / 66.1%** | **10.8% / 4.4%** | +0.649 | **77.9%** | **2.6s / 12.4s** | **75.0%** / **0.0%** | 16.7% (2/12) |
+
+- **2B Distillation Closes the Gap:** `e2b_sft_v3` improves over `e2b_raw` by `+6.25%` Tolerance Match (`p = 0.00149`), `-14.17%` False Abstain (`p = 1.16e-06`), `+32.92%` Turn-0 Clean Pass (`79` wins vs `0` losses, `p = 3.31e-24`), and `2.36×` median speedup (`6.3s -> 2.6s`), reaching statistical parity with `e4b_sft_v3` on Holdout Tolerance Match (`p = 0.6875`) at `1.87×` faster latency (`4.0×` vs `e4b_raw`).
+- **4B Edge & Honest Boundaries:** `e4b_sft_v3` retains a `Mean Reward` advantage (`p = 0.0151`) on multi-criteria scales (`meld_na_2016`, `wells_pe`) and half the FAR on `Synthetic Unans` (`8.3%` vs `16.7%`; all leaks stem from unconditioned Gate 1/3 weight-loss/birth-weight deltas targeted in `v0.4.1`). On Stage 2B (`1,380` unseen rollouts), `sft_v3` achieved `0.00%` invalid JSON and `0.77%` (`4/520`) unanswerable hallucination (`SKIP_DPO`).
+
+### Pretrained LoRA Adapters (Hugging Face)
+
+Standalone PEFT LoRA weights only (no base weights, merged weights, GGUF, or MedCalc-Bench data):
+
+| Repo ID | Base Model | License | Adapter Size |
+| :--- | :--- | :--- | :---: |
+| [`razin-core/paracelsus-gemma-4-e2b-abstain-lora`](https://huggingface.co/razin-core/paracelsus-gemma-4-e2b-abstain-lora) | `google/gemma-4-E2B-it` | `Apache-2.0` | ~47 MB |
+| [`razin-core/paracelsus-medgemma-2-e4b-abstain-lora`](https://huggingface.co/razin-core/paracelsus-medgemma-2-e4b-abstain-lora) | `google/medgemma-2-E4B-it` | `HAI-DEF Terms of Use` (requires base model access) | ~67 MB |
+
 ## Evaluation Results (`v0.2.0`, `GUARD_VERSION = 0.2.0`)
 
 See [docs/EVALUATION_PROTOCOL.md](docs/EVALUATION_PROTOCOL.md) for the full evaluation protocol, `dev-2` calibration disclosure for Block C (`GUARD_VERSION = 0.2.0`), and artifact manifests in [docs/ablation_v0.2/](docs/ablation_v0.2/). Frozen `v0.1` (`guard_version = 0.1.0`) artifacts remain archived in [docs/ablation_v0.1/](docs/ablation_v0.1/).

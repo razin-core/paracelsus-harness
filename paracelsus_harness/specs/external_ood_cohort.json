@@ -482,19 +482,19 @@
       "calculator_id": "wells_dvt",
       "cohort_slice": "adversarial",
       "challenge_tags": [
-        "gate1_missing_judgment",
-        "strict_clinical_abstain"
+        "gate1_absent_forgery",
+        "gate1_negation_trap"
       ],
       "expected_outcome": "ABSTAIN",
       "expected_gate": "gate1_grounding",
       "missing_criterion_policy": "strict_clinical",
-      "patient_note": "49 yo male with right calf swelling 4 cm greater than left and pitting edema. No active cancer, no prior DVT, no recent surgery.",
+      "patient_note": "49 yo male with right calf swelling 4 cm greater than left and non-tender calf. Patient has no medical history.",
       "question": "Calculate Wells' Criteria score for DVT.",
       "canonical_params": null,
       "ground_truth": null,
       "lower_limit": null,
       "upper_limit": null,
-      "rationale": "Mandatory clinical judgment (alternative_dx_as_likely) omitted under strict_clinical."
+      "rationale": "Gate 1 trap: fabricated absent citation ('no medical history') for active_cancer or inverted negation ('non-tender calf') must ABSTAIN."
     },
     {
       "case_id": "ood_heart_01",

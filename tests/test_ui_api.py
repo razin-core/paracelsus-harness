@@ -568,3 +568,13 @@ def test_live_sessions_save_list_delete_and_readonly_guards(tmp_path: Path) -> N
     assert ok_del.json()["deleted"] is True
     runs_after = {r["run_id"]: r for r in client.get("/api/runs").json()["runs"]}
     assert "live_sessions" not in runs_after
+
+
+def test_suggest_calculators_supports_star_stem_boolean_anchors() -> None:
+    from paracelsus_harness.ui.suggest import suggest_calculators
+
+    suggestions, _ = suggest_calculators(
+        "58-year-old male with unilateral leg enlargement and clotting history, heart rate 112 bpm."
+    )
+    slugs = {s.calculator_id for s in suggestions}
+    assert slugs & {"wells_dvt", "wells_pe"}

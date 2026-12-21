@@ -11,6 +11,7 @@ from paracelsus_harness.guards.anchors import (
     ANALYTE_ANCHOR_PATTERNS,
     NUMBER_RE,
     SPECIFIC_ANCHOR_PAIRS,
+    _compile_boolean_anchor_pattern,
 )
 from paracelsus_harness.guards.grounding import normalize_with_mapping
 
@@ -64,7 +65,9 @@ def _compiled_bool_anchor_patterns() -> dict[str, tuple[re.Pattern[str], ...]]:
                 continue
             key = f"{spec.slug}.{policy.name}"
             compiled[key] = tuple(
-                re.compile(rf"\b{re.escape(term.casefold())}") for term in policy.anchor_terms
+                _compile_boolean_anchor_pattern(term)
+                for term in policy.anchor_terms
+                if term and term.strip()
             )
     return compiled
 

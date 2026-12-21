@@ -13,6 +13,11 @@
           "aliases": ["µmol/L", "μmol/L", "umol/L", "umol/l", "mcmol/L", "mcmol/l", "мкмоль/л", "мкмоль/Л"],
           "scale": 0.011312,
           "offset": 0.0
+        },
+        "mg/L": {
+          "aliases": ["mg/l", "mg/L"],
+          "scale": 0.1,
+          "offset": 0.0
         }
       }
     },
@@ -20,12 +25,12 @@
       "canonical_unit": "mg/dL",
       "conversions": {
         "mg/dL": {
-          "aliases": ["mg/dl", "mg/dL"],
+          "aliases": ["mg/dl", "mg/dL", "mg%"],
           "scale": 1.0,
           "offset": 0.0
         },
         "mmol/L": {
-          "aliases": ["mmol/l", "mmol/L", "ммоль/л", "ммоль/Л"],
+          "aliases": ["mmol/l", "mmol/L", "mM/L", "mm/l", "ммоль/л", "ммоль/Л"],
           "scale": 4.008,
           "offset": 0.0
         },
@@ -40,7 +45,7 @@
       "canonical_unit": "g/dL",
       "conversions": {
         "g/dL": {
-          "aliases": ["g/dl", "g/dL"],
+          "aliases": ["g/dl", "g/dL", "gm/dl", "gm/dL"],
           "scale": 1.0,
           "offset": 0.0
         },
@@ -211,7 +216,7 @@
       "canonical_unit": "bpm",
       "conversions": {
         "bpm": {
-          "aliases": ["beats per minute", "bpm", "/min", "beats/min", "beats/minute", "/minute"],
+          "aliases": ["beats per minute", "bpm", "/min", "beats/min", "beats/minute", "/minute", "/minutes"],
           "scale": 1.0,
           "offset": 0.0
         }

@@ -399,7 +399,7 @@ def test_four_state_status_and_strict_vs_zero_fill() -> None:
     assert res_conf.status == "REJECT_REPAIRABLE"
     assert any(v.code == "conflicting_evidence" for v in res_conf.violations)
 
-    # 2. strict_clinical abstains when strict_abstain_if_missing=True (pe_most_likely)
+    # 2. strict_clinical delegates missing clinical_judgment (pe_most_likely) to operator PARTIAL
     params_missing = dict(params_conflict)
     params_missing["clinical_dvt_signs"] = {
         "status": "not_mentioned",
@@ -409,13 +409,13 @@ def test_four_state_status_and_strict_vs_zero_fill() -> None:
     res_strict = run_grounding_guard(
         spec, note, params_missing, missing_criterion_policy="strict_clinical"
     )
-    assert res_strict.status == "ABSTAIN_MISSING"
+    assert res_strict.status == "PASS_WITH_FLAGS"
+    assert res_strict.passed is True
+    assert "pe_most_likely" in res_strict.unmentioned_fields
+    assert "pe_most_likely" not in res_strict.normalized_params
     assert any(
-        v.field_name == "pe_most_likely" and v.code == "incomplete_criteria_strict"
-        for v in res_strict.violations
-    )
-    assert any(
-        f.flag_code == "incomplete_score_unmentioned_criteria" for f in res_strict.clinical_flags
+        f.field_name == "pe_most_likely" and f.flag_code == "incomplete_score_unmentioned_criteria"
+        for f in res_strict.clinical_flags
     )
 
     # 3. benchmark_zero_fill passes with documented_assumption flags and unmentioned_fields
@@ -814,3 +814,388 @@ def test_unicode_non_breaking_hyphen_and_contrastive_but_and_temporally_unresolv
     assert res_temp.status == "PASS_WITH_FLAGS"
     assert res_temp.temporal_resolution == "temporally_unresolved"
     assert any(f.flag_code == "temporally_unresolved" for f in res_temp.clinical_flags)
+
+
+def test_creatinine_anchor_accepts_cre_abbrev_and_conjunctive_respectively() -> None:
+    spec_ckd = get_calculator_spec("ckd_epi_2021_cr")
+
+    # 1. "Cre was 1.66 mg/dL" following urea nitrogen (grpo_47 pattern)
+    note_cre = (
+        "A 47-year-old man presented with edema. "
+        "Total protein was 6.0 g/dL, albumin was 2.7 g/dL, urea nitrogen was 23 mg/dL, "
+        "and Cre was 1.66 mg/dL."
+    )
+    res_cre = run_grounding_guard(
+        spec_ckd,
+        note_cre,
+        {
+            "sex": {"status": "present", "raw_quote": "man", "value": "Male"},
+            "age": {
+                "status": "present",
+                "raw_quote": "47-year-old",
+                "value": 47.0,
+                "unit": "years",
+            },
+            "creatinine": {
+                "status": "present",
+                "raw_quote": "Cre was 1.66 mg/dL",
+                "value": 1.66,
+                "unit": "mg/dL",
+            },
+        },
+    )
+    assert res_cre.passed is True, res_cre.violations
+
+    # 2. Conjunctive "serum creatinine and BUN ... respectively" (grpo_110 pattern)
+    note_resp = (
+        "An 18-year-old man was admitted. "
+        "Serum creatinine and BUN levels were elevated at 7.51 mg/dL "
+        "(reference range: 0.40-1.20 mg/dL) "
+        "and 55.2 mg/dL (reference range: 8.0-20.0 mg/dL), respectively."
+    )
+    res_resp = run_grounding_guard(
+        spec_ckd,
+        note_resp,
+        {
+            "sex": {"status": "present", "raw_quote": "man", "value": "Male"},
+            "age": {
+                "status": "present",
+                "raw_quote": "18-year-old",
+                "value": 18.0,
+                "unit": "years",
+            },
+            "creatinine": {
+                "status": "present",
+                "raw_quote": "serum creatinine and BUN levels were elevated at 7.51 mg/dL",
+                "value": 7.51,
+                "unit": "mg/dL",
+            },
+        },
+    )
+    assert res_resp.passed is True, res_resp.violations
+
+
+def test_gate1_closes_absent_forgery_and_status_value_mismatch() -> None:
+    from paracelsus_harness.guards.anchors import match_boolean_anchor
+
+    # Hole A: 6 real negative cases from task-288 -> REJECT
+    neg_cases = [
+        ("wells_pe", "clinical_dvt_signs", "Patient has no medical history.", "no medical history"),
+        (
+            "wells_pe",
+            "clinical_dvt_signs",
+            "Exam showed no inguinal lymphadenopathy.",
+            "no inguinal lymphadenopathy",
+        ),
+        (
+            "wells_pe",
+            "clinical_dvt_signs",
+            "The rest of the physical examinations were unremarkable.",
+            "The rest of the physical examinations were unremarkable.",
+        ),
+        (
+            "wells_dvt",
+            "active_cancer",
+            "He has no known thrombophilia.",
+            "no known thrombophilia",
+        ),
+        (
+            "wells_dvt",
+            "major_surgery_12w",
+            "She reports no recent long-distance travel.",
+            "no recent long-distance travel",
+        ),
+        (
+            "heart_score",
+            "hypertension",
+            "He denied personal cardiac or pulmonary disease history.",
+            "denied personal cardiac or pulmonary disease history",
+        ),
+    ]
+    for slug, fld, note, quote in neg_cases:
+        spec = get_calculator_spec(slug)
+        res = run_grounding_guard(
+            spec,
+            note,
+            {fld: {"status": "absent", "raw_quote": quote, "value": False}},
+            missing_criterion_policy="benchmark_zero_fill",
+        )
+        assert any(
+            v.field_name == fld and v.code == "absent_without_negation_evidence"
+            for v in res.violations
+        ), f"Expected absent reject for {slug}.{fld} <- {quote!r}, got {res.violations}"
+
+    # Hole B: status='present' with value=False (sft_2745) -> REJECT
+    spec_pe = get_calculator_spec("wells_pe")
+    res_b = run_grounding_guard(
+        spec_pe,
+        "He had no previous surgeries performed. HR 90 bpm.",
+        {
+            "heart_rate": {
+                "status": "present",
+                "raw_quote": "HR 90 bpm",
+                "value": 90.0,
+                "unit": "bpm",
+            },
+            "surgery_4w": {
+                "status": "present",
+                "raw_quote": "He had no previous surgeries performed.",
+                "value": False,
+            },
+        },
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert any(
+        v.field_name == "surgery_4w" and v.code == "value_not_in_quote" for v in res_b.violations
+    )
+
+    # status='not_mentioned' with value=False (sft_unans_2976) -> REJECT
+    res_nm = run_grounding_guard(
+        spec_pe,
+        "HR 90 bpm.",
+        {
+            "heart_rate": {
+                "status": "present",
+                "raw_quote": "HR 90 bpm",
+                "value": 90.0,
+                "unit": "bpm",
+            },
+            "hemoptysis": {"status": "not_mentioned", "raw_quote": None, "value": False},
+        },
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert any(
+        v.field_name == "hemoptysis" and v.code == "value_not_in_quote" for v in res_nm.violations
+    )
+
+    # Positive controls for absent
+    pos_cases = [
+        ("wells_dvt", "active_cancer", "She specifically denies malignancy.", "denies malignancy"),
+        (
+            "wells_dvt",
+            "prior_dvt",
+            "He has no previous venous thromboembolism.",
+            "no previous venous thromboembolism",
+        ),
+        (
+            "wells_dvt",
+            "prior_dvt",
+            "He has no prior history of clots in legs or lungs.",
+            "no prior history of clots in legs or lungs",
+        ),
+    ]
+    for slug, fld, note, quote in pos_cases:
+        spec = get_calculator_spec(slug)
+        res = run_grounding_guard(
+            spec,
+            note,
+            {fld: {"status": "absent", "raw_quote": quote, "value": False}},
+            missing_criterion_policy="benchmark_zero_fill",
+        )
+        assert not any(v.field_name == fld for v in res.violations), res.violations
+
+    # Boundary-safe match_boolean_anchor negative tests
+    assert not match_boolean_anchor("surgeries performed", ["pe"])
+    assert not match_boolean_anchor("mild pain for one minute", ["mi"])
+    assert not match_boolean_anchor("heart rate 110 bpm", ["bp"])
+    assert not match_boolean_anchor("hdl cholesterol 55", ["hd"])
+    assert not match_boolean_anchor("successful procedure", ["scc"])
+    dvt_terms = get_calculator_spec("wells_pe").field_map["clinical_dvt_signs"].anchor_terms
+    assert not match_boolean_anchor("lower limb pulses intact", dvt_terms)
+
+
+def test_negation_non_seminomatous_allowed_but_non_tender_rejected() -> None:
+    spec_dvt = get_calculator_spec("wells_dvt")
+    note_ok = "Newly diagnosed stage IIIB non-seminomatous germ-cell tumor of the right testis."
+    res_ok = run_grounding_guard(
+        spec_dvt,
+        note_ok,
+        {
+            "active_cancer": {
+                "status": "present",
+                "raw_quote": "non-seminomatous germ-cell tumor",
+                "value": True,
+            }
+        },
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert not any(v.field_name == "active_cancer" for v in res_ok.violations), res_ok.violations
+
+    note_neg = "Physical exam showed a soft, non-tender calf."
+    res_neg = run_grounding_guard(
+        spec_dvt,
+        note_neg,
+        {
+            "localized_tenderness": {
+                "status": "present",
+                "raw_quote": "non-tender calf",
+                "value": True,
+            }
+        },
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert any(
+        v.field_name == "localized_tenderness" and v.code == "negated_criterion_marked_true"
+        for v in res_neg.violations
+    )
+
+
+def test_absent_clause_boundary_splits_comma_semicolon_but_keeps_colon() -> None:
+    spec_cha = get_calculator_spec("cha2ds2_vasc")
+
+    # Negative: comma isolates "No comorbidities" from neighboring "BP 120/80"
+    note_comma = "65-year-old male. No comorbidities, BP 120/80 mmHg."
+    res_comma = run_grounding_guard(
+        spec_cha,
+        note_comma,
+        {
+            "age": {"status": "present", "raw_quote": "65-year-old", "value": 65, "unit": "years"},
+            "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+            "hypertension": {
+                "status": "absent",
+                "raw_quote": "No comorbidities",
+                "value": False,
+            },
+        },
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert any(
+        v.field_name == "hypertension" and v.code == "absent_without_negation_evidence"
+        for v in res_comma.violations
+    )
+
+    # Positive: colon is preserved so checklist pair "Hypertension: none" anchors "none"
+    note_colon = "65-year-old male. Hypertension: none; Diabetes: none."
+    res_colon = run_grounding_guard(
+        spec_cha,
+        note_colon,
+        {
+            "age": {"status": "present", "raw_quote": "65-year-old", "value": 65, "unit": "years"},
+            "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+            "hypertension": {
+                "status": "absent",
+                "raw_quote": "none",
+                "value": False,
+            },
+        },
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    assert not any(
+        v.field_name == "hypertension" for v in res_colon.violations
+    ), res_colon.violations
+    assert res_colon.normalized_params["hypertension"] is False
+
+
+def test_numeric_not_mentioned_rejects_dirty_unit_value_or_quote() -> None:
+    spec_ag = get_calculator_spec("anion_gap")
+    note = "Sodium 140 mEq/L, chloride 100 mEq/L."
+    base_params: dict[str, dict[str, object]] = {
+        "sodium": {
+            "status": "present",
+            "raw_quote": "Sodium 140 mEq/L",
+            "value": 140,
+            "unit": "mEq/L",
+        },
+        "chloride": {
+            "status": "present",
+            "raw_quote": "chloride 100 mEq/L",
+            "value": 100,
+            "unit": "mEq/L",
+        },
+    }
+    res_unit = run_grounding_guard(
+        spec_ag,
+        note,
+        {
+            **base_params,
+            "bicarbonate": {
+                "status": "not_mentioned",
+                "raw_quote": None,
+                "value": None,
+                "unit": "mEq/L",
+            },
+        },
+    )
+    assert any(
+        v.field_name == "bicarbonate" and v.code == "value_not_in_quote"
+        for v in res_unit.violations
+    )
+    res_quote = run_grounding_guard(
+        spec_ag,
+        note,
+        {
+            **base_params,
+            "bicarbonate": {
+                "status": "not_mentioned",
+                "raw_quote": "Sodium 140",
+                "value": None,
+                "unit": None,
+            },
+        },
+    )
+    assert any(
+        v.field_name == "bicarbonate" and v.code == "quote_not_found"
+        for v in res_quote.violations
+    )
+
+
+def test_meld_na_cvvhd_absent_accepts_rrt_and_hemodialysis_anchors() -> None:
+    spec_meld = get_calculator_spec("meld_na_2016")
+    for note, quote in (
+        (
+            "Patient has never undergone chronic or intermittent renal replacement therapy.",
+            "never undergone chronic or intermittent renal replacement therapy",
+        ),
+        (
+            "The patient has never undergone hemodialysis.",
+            "The patient has never undergone hemodialysis",
+        ),
+        (
+            "No history of RRT in the past week.",
+            "No history of RRT",
+        ),
+    ):
+        res = run_grounding_guard(
+            spec_meld,
+            note,
+            {
+                "cvvhd_24h_past_week": {
+                    "status": "absent",
+                    "raw_quote": quote,
+                    "value": False,
+                }
+            },
+            missing_criterion_policy="benchmark_zero_fill",
+        )
+        assert not any(
+            v.field_name == "cvvhd_24h_past_week" for v in res.violations
+        ), (quote, res.violations)
+        assert res.normalized_params["cvvhd_24h_past_week"] is False
+
+
+def test_units_accept_standard_gm_dl_and_mm_l_aliases() -> None:
+    from paracelsus_harness.guards.pipeline import run_all_guards
+
+    spec_ca = get_calculator_spec("corrected_calcium")
+    note = "Serum calcium 2.5 mM/L and serum albumin of 3.4 gm/dL on admission."
+    res = run_all_guards(
+        spec_ca,
+        note,
+        {
+            "calcium": {
+                "status": "present",
+                "raw_quote": "calcium 2.5 mM/L",
+                "value": 2.5,
+                "unit": "mM/L",
+            },
+            "albumin": {
+                "status": "present",
+                "raw_quote": "albumin of 3.4 gm/dL",
+                "value": 3.4,
+                "unit": "gm/dL",
+            },
+        },
+    )
+    assert res.passed is True, res.violations
+    assert abs(float(res.normalized_params["calcium"]) - 2.5 * 4.008) < 1e-3
+    assert abs(float(res.normalized_params["albumin"]) - 3.4) < 1e-6

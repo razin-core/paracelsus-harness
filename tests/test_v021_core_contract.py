@@ -123,7 +123,7 @@ def test_s05_partial_bounds_k_le_8_and_k_gt_8() -> None:
     assert out.calculated_answer is None
     assert out.provisional_answer == 1
     assert len(out.unmentioned_fields) == 9
-    assert out.answer_bounds is None
+    assert out.answer_bounds == AnswerBounds(min=1.0, max=9.0)
 
     # Resume 2 fields -> k=7 (<=8) -> answer_bounds populated!
     resumed = engine.resume_with_operator_inputs(
@@ -370,3 +370,169 @@ def test_cli_preset_validation(tmp_path: Path) -> None:
 
     # Ensure get_calculator_spec still works
     assert get_calculator_spec("bmi").slug == "bmi"
+
+
+def test_clinical_judgment_delegates_to_operator_partial_and_resumes() -> None:
+    # 1. wells_pe missing objective heart_rate -> ABSTAIN even when pe_most_likely not_mentioned
+    p_no_hr = json.dumps(
+        {
+            "extraction_notes": "ok",
+            "parameters": {
+                "clinical_dvt_signs": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "pe_most_likely": {
+                    "status": "not_mentioned",
+                    "raw_quotes": [],
+                    "rationale": "",
+                    "value": None,
+                },
+                "heart_rate": {
+                    "status": "not_mentioned",
+                    "raw_quote": None,
+                    "value": None,
+                    "unit": None,
+                },
+                "immobilization_3d": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "surgery_4w": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "prior_pe": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "prior_dvt": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "hemoptysis": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "malignancy": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            },
+        }
+    )
+    out_abstain = ParacelsusEngine(
+        ReplayAdapter(responses=[p_no_hr, p_no_hr]), model_id="m"
+    ).run_case(
+        case_id="pe_no_hr",
+        calculator_id="wells_pe",
+        patient_note="Patient presented with dyspnea.",
+        missing_criterion_policy="strict_clinical",
+    )
+    assert out_abstain.outcome == "ABSTAIN"
+
+    # 2. wells_pe with heart_rate=110 and pe_most_likely=not_mentioned -> PARTIAL + resume
+    p_pe_partial = json.dumps(
+        {
+            "extraction_notes": "ok",
+            "parameters": {
+                "clinical_dvt_signs": {
+                    "status": "absent",
+                    "raw_quote": "no signs of DVT",
+                    "value": False,
+                },
+                "pe_most_likely": {
+                    "status": "not_mentioned",
+                    "raw_quotes": [],
+                    "rationale": "",
+                    "value": None,
+                },
+                "heart_rate": {
+                    "status": "present",
+                    "raw_quote": "HR 110 bpm",
+                    "value": 110.0,
+                    "unit": "bpm",
+                },
+                "immobilization_3d": {
+                    "status": "absent",
+                    "raw_quote": "no immobilization",
+                    "value": False,
+                },
+                "surgery_4w": {"status": "absent", "raw_quote": "no surgery", "value": False},
+                "prior_pe": {"status": "absent", "raw_quote": "no prior PE", "value": False},
+                "prior_dvt": {"status": "absent", "raw_quote": "no prior DVT", "value": False},
+                "hemoptysis": {"status": "absent", "raw_quote": "no hemoptysis", "value": False},
+                "malignancy": {"status": "absent", "raw_quote": "no malignancy", "value": False},
+            },
+        }
+    )
+    note_pe = (
+        "HR 110 bpm. No signs of DVT, no immobilization, no surgery, "
+        "no prior PE, no prior DVT, no hemoptysis, no malignancy."
+    )
+    eng_pe = ParacelsusEngine(ReplayAdapter(responses=[p_pe_partial]), model_id="m")
+    out_pe = eng_pe.run_case(
+        case_id="pe_part",
+        calculator_id="wells_pe",
+        patient_note=note_pe,
+        missing_criterion_policy="strict_clinical",
+    )
+    assert out_pe.outcome == "PARTIAL"
+    assert out_pe.calculated_answer is None
+    assert out_pe.provisional_answer is None
+    assert out_pe.answer_bounds == AnswerBounds(min=1.5, max=4.5)
+    resumed_pe = eng_pe.resume_with_operator_inputs(out_pe, {"pe_most_likely": True})
+    assert resumed_pe.outcome == "ANSWERED"
+    assert resumed_pe.calculated_answer == 4.5
+
+    # 3. heart_score with age=66 and missing all 3 clinical_judgment -> PARTIAL + bounds + resume
+    p_heart = json.dumps(
+        {
+            "extraction_notes": "ok",
+            "parameters": {
+                "suspicion_history": {
+                    "status": "not_mentioned",
+                    "raw_quotes": [],
+                    "rationale": "",
+                    "value": None,
+                },
+                "ecg": {
+                    "status": "not_mentioned",
+                    "raw_quotes": [],
+                    "rationale": "",
+                    "value": None,
+                },
+                "age": {
+                    "status": "present",
+                    "raw_quote": "66-year-old",
+                    "value": 66.0,
+                    "unit": "years",
+                },
+                "initial_troponin": {
+                    "status": "not_mentioned",
+                    "raw_quotes": [],
+                    "rationale": "",
+                    "value": None,
+                },
+                "atherosclerotic_disease": {
+                    "status": "not_mentioned",
+                    "raw_quote": None,
+                    "value": None,
+                },
+                "hypertension": {"status": "present", "raw_quote": "hypertension", "value": True},
+                "hypercholesterolemia": {
+                    "status": "not_mentioned",
+                    "raw_quote": None,
+                    "value": None,
+                },
+                "diabetes": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "obesity": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "smoking": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "family_history_premature_cvd": {
+                    "status": "not_mentioned",
+                    "raw_quote": None,
+                    "value": None,
+                },
+            },
+        }
+    )
+    eng_h = ParacelsusEngine(ReplayAdapter(responses=[p_heart]), model_id="m")
+    out_h = eng_h.run_case(
+        case_id="heart_part",
+        calculator_id="heart_score",
+        patient_note="A 66-year-old male with hypertension.",
+        missing_criterion_policy="strict_clinical",
+    )
+    assert out_h.outcome == "PARTIAL"
+    assert out_h.calculated_answer is None
+    assert out_h.provisional_answer is None
+    assert out_h.answer_bounds == AnswerBounds(min=3.0, max=10.0)
+    resumed_h = eng_h.resume_with_operator_inputs(
+        out_h,
+        {
+            "suspicion_history": "Moderately suspicious",
+            "ecg": "Normal",
+            "initial_troponin": "less than or equal to normal limit",
+        },
+    )
+    assert resumed_h.outcome == "PARTIAL"
+    assert resumed_h.answer_bounds == AnswerBounds(min=4.0, max=5.0)

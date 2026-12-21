@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import functools
 import re
+from collections.abc import Sequence
 
 from paracelsus_harness.calculators.registry import DOMAIN_MODULES
 from paracelsus_harness.guards.negation import left_sentence_window
@@ -71,11 +73,15 @@ SPECIFIC_ANCHOR_PAIRS: tuple[dict[str, str], ...] = (
     {"general": "total_cholesterol", "specific": "hdl_cholesterol"},
 )
 
-# Slash-paired compact lab shorthand (e.g. "BUN/Cr 28/1.8", "Na/K 138/4.2"):
-# when the nearest preceding anchor is the second member of a slash pair, both members match.
+# Slash-paired and conjunctive lab shorthand (e.g. "BUN/Cr 28/1.8", "Na/K 138/4.2",
+# "serum creatinine and BUN levels were elevated at 7.51 mg/dL and 55.2 mg/dL, respectively"):
+# when the nearest preceding anchor is a paired construct, both members match.
 _SLASH_PAIR_ANCHORS: tuple[tuple[re.Pattern[str], frozenset[str]], ...] = (
     (
-        re.compile(r"\bbun\s*/\s*(?:cr|creatinine)\b"),
+        re.compile(
+            r"\b(?:(?:blood\s+)?urea\s+nitrogen|bun)\s*(?:/|and)\s*(?:serum\s+)?(?:s?cr|cre|creatinine)\b"
+            r"|\b(?:serum\s+)?(?:s?cr|cre|creatinine)\s*(?:/|and)\s*(?:(?:blood\s+)?urea\s+nitrogen|bun)\b"
+        ),
         frozenset({"bun", "creatinine"}),
     ),
     (
@@ -306,3 +312,25 @@ def has_analyte_numeric_mention(text_slice: str, analyte_id: str | None) -> bool
                 if NUMBER_RE.search(window):
                     return True
     return False
+
+
+@functools.lru_cache(maxsize=512)
+def _compile_boolean_anchor_pattern(term: str) -> re.Pattern[str]:
+    """Compile a boundary-safe regex for a boolean anchor term (explicit '*' stem suffix)."""
+    norm = term.strip().casefold()
+    if norm.endswith("*"):
+        stem = norm[:-1]
+        return re.compile(rf"(?<![a-z0-9]){re.escape(stem)}\w*(?![a-z0-9])")
+    return re.compile(rf"(?<![a-z0-9]){re.escape(norm)}(?![a-z0-9])")
+
+
+def match_boolean_anchor(ctx: str, anchor_terms: Sequence[str]) -> bool:
+    """Return True if any anchor term matches ctx with strict word boundaries."""
+    if not ctx or not anchor_terms:
+        return False
+    lowered = ctx.casefold()
+    return any(
+        _compile_boolean_anchor_pattern(term).search(lowered) is not None
+        for term in anchor_terms
+        if term and term.strip()
+    )
