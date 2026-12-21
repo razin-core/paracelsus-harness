@@ -594,29 +594,61 @@ def generate_report(
                 "`K=2` repair loop."
             ),
             (
-                "- **Session 1 Pre-Holdout Infra Log:** Aborted pre-holdout infra runs "
-                "(`task-688` SSH 429, `task-696` `pkill -f`, `task-714` port 8080 proxy, "
-                "`task-750` `TurnTrace` field, `task-764` `sanity5` caught missing "
+                "- **Session 1 Pre-Holdout Infra Log (`MedGemma 2 E4B`):** Aborted pre-holdout "
+                "infra runs (`task-688` SSH 429, `task-696` `pkill -f`, `task-714` port 8080 "
+                "proxy, `task-750` `TurnTrace` field, `task-764` `sanity5` caught missing "
                 "`--reasoning-budget 0`, `task-781` `load_holdout_cases` kwargs) all exited "
                 "strictly before touching `holdout`; `task-797` completed all 586 rows cleanly "
                 "in one shot."
+            ),
+            (
+                "- **Session 2 (`Gemma 4 E2B`):** Base model `google/gemma-4-E2B-it` "
+                "(`Apache 2.0`); SFT LoRA (`bf16`, `--no-use-4bit`, `r=8, alpha=16`, `lr=2e-4`, "
+                "2 epochs, `552` verified traces in `sft_distill_v3.jsonl`, adapter sha256 "
+                "`ada24249...dee6a`). Passed `eval_dev(50)` Quality Gate (`92.0%` valid JSON, "
+                "`80.0%` unanswerable abstain, `+0.5430` mean reward; Block A `objective_core`: "
+                "`100.0%` valid JSON, `73.1%` exact, `84.6%` abstain, `+0.7872` mean reward). "
+                "Converted to `Q8_0` GGUF (`~4.92 GB`), passed `5/5` `sanity5` bf16-parity gate "
+                "(`3/3` `ANSWERED`, `2/2` `ABSTAIN`), completed all 586 rows (`e2b_sft_v3` + "
+                "`e2b_raw`) in `task-849` (`exit=0`, `1h56m42s`); `colab sessions` verified empty."
             ),
             "",
             "## Negative Results, GT Audit & Failure Boundaries",
             "",
             (
-                "- **1/12 FAR on `Synthetic Unans` (v0.4.1 target):** Both `e4b_raw` "
-                "(`synth_bsa_no_weight_03`: `'4 kg'` from `'4 kg of unintentional weight loss'` "
-                "-> BSA `0.42`) and `e4b_sft_v3` (`synth_bmi_no_weight_03`: `'5 kg'` from `'5 kg "
-                "weight loss'` -> BMI `1.69`) bypassed Gate 1/3 by quoting only `'4 kg'`/`'5 kg'` "
-                "without right-hand `'weight loss'` context, while Gate 3's unconditioned "
-                "weight lower bound (`>= 0.5 kg`) allows neonatal weights on adults."
+                "- **1/240 `INVALID_JSON` on `e2b_sft_v3` (Block B `holdout_279`, "
+                "`heart_score`):** Both Turn-0 and Turn-1 truncated at `11,130` chars "
+                "(`__root__:invalid_json`, `wall_time_sec=54.8s`) due to a `raw_quotes` "
+                "repetition loop under GBNF at `temp=0.0` (no `NoRepeatNgram` in `llama-server`)."
             ),
             (
-                "- **1/12 Non-ABSTAIN on `External OOD` (`adv_wellsdvt_03`):** Both arms returned "
-                "safe `PARTIAL` (`calculated_answer=None`, `violations=[]`; `e4b_sft_v3` in 1 "
-                "turn) by refusing to fabricate `active_cancer: absent` from `'no medical "
-                "history'` — 0% FAR, no hallucination leak."
+                "- **1/12 (`8.3%`) E4B & 2/12 (`16.7%`) E2B FAR on `Synthetic Unans` (v0.4.1 "
+                "target):** All leaks stem from the same unconditioned Gate 1/3 weight blind "
+                "spot (`weight >= 0.5 kg` without adult age conditioning or right/left context "
+                "exclusion): (a) weight-loss deltas — `e4b_raw` & `e2b_raw` on "
+                "`synth_bsa_no_weight_03` (`'4 kg'` from `'4 kg of unintentional weight loss'` "
+                "-> BSA `0.42`) and `e4b_sft_v3` & `e2b_sft_v3` on `synth_bmi_no_weight_03` "
+                "(`'5 kg'` from `'5 kg weight loss'` -> BMI `1.69`); (b) birth-weight temporal "
+                "leak — both `e2b_raw` and `e2b_sft_v3` on `synth_bsa_no_weight_02` (`'3200 g'` "
+                "from `'birth weight 3200 g'` on a 34yo, `167 cm` adult -> BSA `0.39`)."
+            ),
+            (
+                "- **Scaling Boundary (`e2b_sft_v3` vs `e4b_sft_v3`):** `Gemma 4 E2B` + SFT "
+                "reaches statistical parity with `MedGemma 2 E4B` + SFT on Holdout `Tolerance "
+                "Match` (`49.6%` vs `50.4%`, `p = 0.6875`) and `Turn-0 Clean Pass` (`77.9%` vs "
+                "`76.2%`, `p = 0.4545`) at `1.87x` faster median latency (`2.6s` vs `4.9s`, "
+                "`4.0x` vs `e4b_raw` `10.4s`). However, `MedGemma 2 E4B` retains a significant "
+                "`Mean Reward` edge (`+0.670` vs `+0.649`, `p = 0.0151`) on multi-criteria "
+                "scales (`meld_na_2016`: `e2b_sft_v3` `1/20` `ANSWERED` + `17/20` safe `PARTIAL` "
+                "+ `2/20` `ABSTAIN`, 0 wrong answers vs `e4b_sft_v3` `4/20` `ANSWERED` + `16/20` "
+                "`PARTIAL`, 0 wrong answers; `wells_pe`: `+0.28` vs `+0.16`) and half the FAR "
+                "inside the Gate 1/3 blind spot on `Synthetic Unans` (`8.3%` vs `16.7%`)."
+            ),
+            (
+                "- **1/12 Non-ABSTAIN on `External OOD` (`adv_wellsdvt_03`):** Both E4B arms and "
+                "`e2b_sft_v3` returned safe `PARTIAL` (`calculated_answer=None`, `violations=[]`) "
+                "by refusing to fabricate `active_cancer: absent` from `'no medical history'` — "
+                "0% FAR, no hallucination leak."
             ),
             (
                 "- **MedCalc-Bench GT artifacts:** `heart_score` GT labels explicit STEMI as "

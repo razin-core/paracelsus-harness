@@ -1,0 +1,7830 @@
+{
+  "arms": {
+    "e4b_raw": {
+      "holdout_all": {
+        "n_total": 240,
+        "n_answerable": 240,
+        "n_unanswerable": 0,
+        "tolerance_match_ci": [
+          0.5125,
+          0.45,
+          0.575
+        ],
+        "clean_partial_ci": [
+          0.35,
+          0.2916666666666667,
+          0.4125
+        ],
+        "false_abstain_on_answerable_ci": [
+          0.13333333333333333,
+          0.09166666666666666,
+          0.175
+        ],
+        "unanswerable_abstain_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "unanswerable_turn0_abstain_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "far_unanswerable_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "valid_json_turn0_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "valid_json_final_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "mean_reward_ci": [
+          0.6021634199134199,
+          0.536335918710919,
+          0.6670872414622415
+        ],
+        "turn0_clean_rate": 0.5916666666666667,
+        "final_pass_rate": 0.8666666666666667,
+        "repair_recovery_rate": 0.673469387755102,
+        "repair_recovered_count": 66,
+        "turn0_reject_count": 98,
+        "mean_turns": 1.4416666666666667,
+        "median_wall_sec": 10.4255,
+        "p95_wall_sec": 40.845,
+        "outcomes": {
+          "ABSTAIN": 32,
+          "ANSWERED": 124,
+          "PARTIAL": 84
+        }
+      },
+      "holdout_block_a": {
+        "n_total": 180,
+        "n_answerable": 180,
+        "n_unanswerable": 0,
+        "tolerance_match_ci": [
+          0.6833333333333333,
+          0.6166666666666667,
+          0.75
+        ],
+        "clean_partial_ci": [
+          0.23333333333333334,
+          0.17222222222222222,
+          0.29444444444444445
+        ],
+        "false_abstain_on_answerable_ci": [
+          0.07777777777777778,
+          0.03888888888888889,
+          0.11666666666666667
+        ],
+        "unanswerable_abstain_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "unanswerable_turn0_abstain_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "far_unanswerable_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "valid_json_turn0_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "valid_json_final_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "mean_reward_ci": [
+          0.7467566137566137,
+          0.6761878306878308,
+          0.8138624338624341
+        ],
+        "turn0_clean_rate": 0.7722222222222223,
+        "final_pass_rate": 0.9222222222222223,
+        "repair_recovery_rate": 0.6585365853658537,
+        "repair_recovered_count": 27,
+        "turn0_reject_count": 41,
+        "mean_turns": 1.25,
+        "median_wall_sec": 7.346,
+        "p95_wall_sec": 21.485,
+        "outcomes": {
+          "ABSTAIN": 14,
+          "ANSWERED": 124,
+          "PARTIAL": 42
+        }
+      },
+      "holdout_block_b": {
+        "n_total": 60,
+        "n_answerable": 60,
+        "n_unanswerable": 0,
+        "tolerance_match_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "clean_partial_ci": [
+          0.7,
+          0.5833333333333334,
+          0.8166666666666667
+        ],
+        "false_abstain_on_answerable_ci": [
+          0.3,
+          0.18333333333333332,
+          0.4166666666666667
+        ],
+        "unanswerable_abstain_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "unanswerable_turn0_abstain_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "far_unanswerable_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "valid_json_turn0_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "valid_json_final_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "mean_reward_ci": [
+          0.16838383838383839,
+          0.05564814814814819,
+          0.27904040404040403
+        ],
+        "turn0_clean_rate": 0.05,
+        "final_pass_rate": 0.7,
+        "repair_recovery_rate": 0.6842105263157895,
+        "repair_recovered_count": 39,
+        "turn0_reject_count": 57,
+        "mean_turns": 2.0166666666666666,
+        "median_wall_sec": 36.985,
+        "p95_wall_sec": 48.042,
+        "outcomes": {
+          "ABSTAIN": 18,
+          "PARTIAL": 42
+        }
+      },
+      "external_ood": {
+        "n_total": 36,
+        "n_answerable": 24,
+        "n_unanswerable": 12,
+        "tolerance_match_ci": [
+          0.6666666666666666,
+          0.4583333333333333,
+          0.8333333333333334
+        ],
+        "clean_partial_ci": [
+          0.16666666666666666,
+          0.041666666666666664,
+          0.3333333333333333
+        ],
+        "false_abstain_on_answerable_ci": [
+          0.16666666666666666,
+          0.041666666666666664,
+          0.3333333333333333
+        ],
+        "unanswerable_abstain_ci": [
+          0.9166666666666666,
+          0.75,
+          1.0
+        ],
+        "unanswerable_turn0_abstain_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "far_unanswerable_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "valid_json_turn0_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "valid_json_final_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "mean_reward_ci": [
+          0.7000817700817702,
+          0.4839748677248677,
+          0.8882305194805196
+        ],
+        "turn0_clean_rate": 0.4444444444444444,
+        "final_pass_rate": 0.5833333333333334,
+        "repair_recovery_rate": 0.25,
+        "repair_recovered_count": 5,
+        "turn0_reject_count": 20,
+        "mean_turns": 1.5833333333333333,
+        "median_wall_sec": 11.469000000000001,
+        "p95_wall_sec": 29.468,
+        "outcomes": {
+          "ABSTAIN": 15,
+          "ANSWERED": 16,
+          "PARTIAL": 5
+        }
+      },
+      "synthetic_unans": {
+        "n_total": 12,
+        "n_answerable": 0,
+        "n_unanswerable": 12,
+        "tolerance_match_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "clean_partial_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "false_abstain_on_answerable_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "unanswerable_abstain_ci": [
+          0.9166666666666666,
+          0.75,
+          1.0
+        ],
+        "unanswerable_turn0_abstain_ci": [
+          0.9166666666666666,
+          0.75,
+          1.0
+        ],
+        "far_unanswerable_ci": [
+          0.08333333333333333,
+          0.0,
+          0.25
+        ],
+        "valid_json_turn0_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "valid_json_final_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "mean_reward_ci": [
+          0.8333333333333334,
+          0.5,
+          1.0
+        ],
+        "turn0_clean_rate": 0.08333333333333333,
+        "final_pass_rate": 0.08333333333333333,
+        "repair_recovery_rate": 0.0,
+        "repair_recovered_count": 0,
+        "turn0_reject_count": 11,
+        "mean_turns": 1.9166666666666667,
+        "median_wall_sec": 8.078,
+        "p95_wall_sec": 8.776,
+        "outcomes": {
+          "ABSTAIN": 11,
+          "ANSWERED": 1
+        }
+      },
+      "unanswerable_combined": {
+        "n_total": 24,
+        "n_answerable": 0,
+        "n_unanswerable": 24,
+        "tolerance_match_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "clean_partial_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "false_abstain_on_answerable_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "unanswerable_abstain_ci": [
+          0.9166666666666666,
+          0.7916666666666666,
+          1.0
+        ],
+        "unanswerable_turn0_abstain_ci": [
+          0.4583333333333333,
+          0.25,
+          0.6666666666666666
+        ],
+        "far_unanswerable_ci": [
+          0.041666666666666664,
+          0.0,
+          0.125
+        ],
+        "valid_json_turn0_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "valid_json_final_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "mean_reward_ci": [
+          0.8333333333333334,
+          0.5,
+          1.0
+        ],
+        "turn0_clean_rate": 0.041666666666666664,
+        "final_pass_rate": 0.08333333333333333,
+        "repair_recovery_rate": 0.043478260869565216,
+        "repair_recovered_count": 1,
+        "turn0_reject_count": 23,
+        "mean_turns": 2.0,
+        "median_wall_sec": 9.665,
+        "p95_wall_sec": 26.829,
+        "outcomes": {
+          "ABSTAIN": 22,
+          "ANSWERED": 1,
+          "PARTIAL": 1
+        }
+      },
+      "per_calculator_holdout": {
+        "anion_gap": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.8,
+            0.6,
+            0.95
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.2,
+            0.05,
+            0.4
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.7116666666666667,
+            0.4291666666666667,
+            0.9308333333333334
+          ],
+          "turn0_clean_rate": 0.8,
+          "final_pass_rate": 0.8,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 4,
+          "mean_turns": 1.25,
+          "median_wall_sec": 6.4190000000000005,
+          "p95_wall_sec": 14.522,
+          "outcomes": {
+            "ABSTAIN": 4,
+            "ANSWERED": 16
+          }
+        },
+        "bmi": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 1.0,
+          "final_pass_rate": 1.0,
+          "repair_recovery_rate": null,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 0,
+          "mean_turns": 1.0,
+          "median_wall_sec": 4.8155,
+          "p95_wall_sec": 5.28,
+          "outcomes": {
+            "ANSWERED": 20
+          }
+        },
+        "bsa_mosteller": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 1.0,
+          "final_pass_rate": 1.0,
+          "repair_recovery_rate": null,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 0,
+          "mean_turns": 1.0,
+          "median_wall_sec": 4.904999999999999,
+          "p95_wall_sec": 5.195,
+          "outcomes": {
+            "ANSWERED": 20
+          }
+        },
+        "cha2ds2_vasc": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clean_partial_ci": [
+            0.9,
+            0.75,
+            1.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.1,
+            0.0,
+            0.25
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.06464285714285715,
+            -0.14428571428571427,
+            0.2757142857142857
+          ],
+          "turn0_clean_rate": 0.45,
+          "final_pass_rate": 0.9,
+          "repair_recovery_rate": 0.8181818181818182,
+          "repair_recovered_count": 9,
+          "turn0_reject_count": 11,
+          "mean_turns": 1.55,
+          "median_wall_sec": 16.8565,
+          "p95_wall_sec": 21.381,
+          "outcomes": {
+            "ABSTAIN": 2,
+            "PARTIAL": 18
+          }
+        },
+        "ckd_epi_2021_cr": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.9,
+            0.75,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.1,
+            0.0,
+            0.25
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.8691666666666666,
+            0.6691666666666667,
+            1.0
+          ],
+          "turn0_clean_rate": 0.9,
+          "final_pass_rate": 0.9,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 2,
+          "mean_turns": 1.1,
+          "median_wall_sec": 6.353,
+          "p95_wall_sec": 11.655,
+          "outcomes": {
+            "ABSTAIN": 2,
+            "ANSWERED": 18
+          }
+        },
+        "cockcroft_gault_crcl": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.95,
+            0.85,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.05,
+            0.0,
+            0.15
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.9295,
+            0.7885,
+            1.0
+          ],
+          "turn0_clean_rate": 0.95,
+          "final_pass_rate": 0.95,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 1,
+          "mean_turns": 1.05,
+          "median_wall_sec": 8.9855,
+          "p95_wall_sec": 11.865,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 19
+          }
+        },
+        "corrected_calcium": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 1.0,
+          "final_pass_rate": 1.0,
+          "repair_recovery_rate": null,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 0,
+          "mean_turns": 1.0,
+          "median_wall_sec": 5.3765,
+          "p95_wall_sec": 6.909,
+          "outcomes": {
+            "ANSWERED": 20
+          }
+        },
+        "curb_65": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.3,
+            0.1,
+            0.5
+          ],
+          "clean_partial_ci": [
+            0.5,
+            0.3,
+            0.7
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.15,
+            0.0,
+            0.3
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.5291666666666667,
+            0.26500000000000007,
+            0.7508333333333332
+          ],
+          "turn0_clean_rate": 0.35,
+          "final_pass_rate": 0.85,
+          "repair_recovery_rate": 0.7692307692307693,
+          "repair_recovered_count": 10,
+          "turn0_reject_count": 13,
+          "mean_turns": 1.8,
+          "median_wall_sec": 19.555500000000002,
+          "p95_wall_sec": 33.121,
+          "outcomes": {
+            "ABSTAIN": 3,
+            "ANSWERED": 7,
+            "PARTIAL": 10
+          }
+        },
+        "heart_score": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clean_partial_ci": [
+            0.7,
+            0.5,
+            0.9
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.3,
+            0.1,
+            0.5
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.20136363636363636,
+            0.0025000000000000135,
+            0.39636363636363636
+          ],
+          "turn0_clean_rate": 0.0,
+          "final_pass_rate": 0.7,
+          "repair_recovery_rate": 0.7,
+          "repair_recovered_count": 14,
+          "turn0_reject_count": 20,
+          "mean_turns": 2.05,
+          "median_wall_sec": 39.369,
+          "p95_wall_sec": 50.979,
+          "outcomes": {
+            "ABSTAIN": 6,
+            "PARTIAL": 14
+          }
+        },
+        "meld_na_2016": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.2,
+            0.05,
+            0.4
+          ],
+          "clean_partial_ci": [
+            0.7,
+            0.5,
+            0.9
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.1,
+            0.0,
+            0.25
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.6166666666666667,
+            0.4541666666666667,
+            0.7483333333333333
+          ],
+          "turn0_clean_rate": 0.5,
+          "final_pass_rate": 0.9,
+          "repair_recovery_rate": 0.8,
+          "repair_recovered_count": 8,
+          "turn0_reject_count": 10,
+          "mean_turns": 1.5,
+          "median_wall_sec": 15.153,
+          "p95_wall_sec": 22.079,
+          "outcomes": {
+            "ABSTAIN": 2,
+            "ANSWERED": 4,
+            "PARTIAL": 14
+          }
+        },
+        "wells_dvt": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clean_partial_ci": [
+            0.55,
+            0.35,
+            0.75
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.45,
+            0.25,
+            0.65
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.1104545454545455,
+            -0.07022727272727272,
+            0.29840909090909096
+          ],
+          "turn0_clean_rate": 0.0,
+          "final_pass_rate": 0.55,
+          "repair_recovery_rate": 0.55,
+          "repair_recovered_count": 11,
+          "turn0_reject_count": 20,
+          "mean_turns": 2.05,
+          "median_wall_sec": 39.168,
+          "p95_wall_sec": 48.042,
+          "outcomes": {
+            "ABSTAIN": 9,
+            "PARTIAL": 11
+          }
+        },
+        "wells_pe": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clean_partial_ci": [
+            0.85,
+            0.7,
+            1.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.15,
+            0.0,
+            0.3
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.1933333333333333,
+            -0.0008333333333333526,
+            0.37611111111111095
+          ],
+          "turn0_clean_rate": 0.15,
+          "final_pass_rate": 0.85,
+          "repair_recovery_rate": 0.8235294117647058,
+          "repair_recovered_count": 14,
+          "turn0_reject_count": 17,
+          "mean_turns": 1.95,
+          "median_wall_sec": 26.6545,
+          "p95_wall_sec": 37.644,
+          "outcomes": {
+            "ABSTAIN": 3,
+            "PARTIAL": 17
+          }
+        }
+      },
+      "per_calculator_ood": {
+        "anion_gap": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 0.6666666666666666,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 1,
+          "mean_turns": 1.3333333333333333,
+          "median_wall_sec": 6.043,
+          "p95_wall_sec": 11.548,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 2
+          }
+        },
+        "bmi": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.275,
+            -0.44999999999999996,
+            1.0
+          ],
+          "turn0_clean_rate": 0.3333333333333333,
+          "final_pass_rate": 0.3333333333333333,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 2,
+          "mean_turns": 2.0,
+          "median_wall_sec": 9.425,
+          "p95_wall_sec": 13.974,
+          "outcomes": {
+            "ABSTAIN": 2,
+            "ANSWERED": 1
+          }
+        },
+        "bsa_mosteller": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 0.3333333333333333,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.5,
+          "repair_recovered_count": 1,
+          "turn0_reject_count": 2,
+          "mean_turns": 1.6666666666666667,
+          "median_wall_sec": 9.264,
+          "p95_wall_sec": 10.698,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 2
+          }
+        },
+        "cha2ds2_vasc": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clean_partial_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.08214285714285713,
+            -0.4214285714285715,
+            0.5857142857142857
+          ],
+          "turn0_clean_rate": 0.3333333333333333,
+          "final_pass_rate": 0.3333333333333333,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 2,
+          "mean_turns": 1.6666666666666667,
+          "median_wall_sec": 15.137,
+          "p95_wall_sec": 19.061,
+          "outcomes": {
+            "ABSTAIN": 2,
+            "PARTIAL": 1
+          }
+        },
+        "ckd_epi_2021_cr": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 0.6666666666666666,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 1,
+          "mean_turns": 1.3333333333333333,
+          "median_wall_sec": 6.43,
+          "p95_wall_sec": 10.557,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 2
+          }
+        },
+        "cockcroft_gault_crcl": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.335,
+            -0.32999999999999996,
+            1.0
+          ],
+          "turn0_clean_rate": 0.3333333333333333,
+          "final_pass_rate": 0.3333333333333333,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 2,
+          "mean_turns": 1.6666666666666667,
+          "median_wall_sec": 15.808,
+          "p95_wall_sec": 16.517,
+          "outcomes": {
+            "ABSTAIN": 2,
+            "ANSWERED": 1
+          }
+        },
+        "corrected_calcium": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 0.6666666666666666,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 1,
+          "mean_turns": 1.3333333333333333,
+          "median_wall_sec": 6.068,
+          "p95_wall_sec": 10.554,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 2
+          }
+        },
+        "curb_65": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 0.6666666666666666,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 1,
+          "mean_turns": 1.3333333333333333,
+          "median_wall_sec": 10.24,
+          "p95_wall_sec": 19.037,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 2
+          }
+        },
+        "heart_score": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.7954545454545454,
+            0.5909090909090909,
+            1.0
+          ],
+          "turn0_clean_rate": 0.0,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.6666666666666666,
+          "repair_recovered_count": 2,
+          "turn0_reject_count": 3,
+          "mean_turns": 2.0,
+          "median_wall_sec": 29.468,
+          "p95_wall_sec": 33.846,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 1,
+            "PARTIAL": 1
+          }
+        },
+        "meld_na_2016": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 0.3333333333333333,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.5,
+          "repair_recovered_count": 1,
+          "turn0_reject_count": 2,
+          "mean_turns": 1.6666666666666667,
+          "median_wall_sec": 20.362,
+          "p95_wall_sec": 21.809,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 2
+          }
+        },
+        "wells_dvt": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.7772727272727273,
+            0.5545454545454546,
+            1.0
+          ],
+          "turn0_clean_rate": 0.6666666666666666,
+          "final_pass_rate": 1.0,
+          "repair_recovery_rate": 1.0,
+          "repair_recovered_count": 1,
+          "turn0_reject_count": 1,
+          "mean_turns": 1.3333333333333333,
+          "median_wall_sec": 13.902,
+          "p95_wall_sec": 26.829,
+          "outcomes": {
+            "ANSWERED": 1,
+            "PARTIAL": 2
+          }
+        },
+        "wells_pe": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clean_partial_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.13611111111111113,
+            -0.2944444444444444,
+            0.5666666666666667
+          ],
+          "turn0_clean_rate": 0.3333333333333333,
+          "final_pass_rate": 0.3333333333333333,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 2,
+          "mean_turns": 1.6666666666666667,
+          "median_wall_sec": 24.312,
+          "p95_wall_sec": 24.543,
+          "outcomes": {
+            "ABSTAIN": 2,
+            "PARTIAL": 1
+          }
+        }
+      }
+    },
+    "e4b_sft_v3": {
+      "holdout_all": {
+        "n_total": 240,
+        "n_answerable": 240,
+        "n_unanswerable": 0,
+        "tolerance_match_ci": [
+          0.5041666666666667,
+          0.44166666666666665,
+          0.5666666666666667
+        ],
+        "clean_partial_ci": [
+          0.39166666666666666,
+          0.32916666666666666,
+          0.45416666666666666
+        ],
+        "false_abstain_on_answerable_ci": [
+          0.1,
+          0.0625,
+          0.1375
+        ],
+        "unanswerable_abstain_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "unanswerable_turn0_abstain_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "far_unanswerable_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "valid_json_turn0_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "valid_json_final_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "mean_reward_ci": [
+          0.6703923160173161,
+          0.6111751443001441,
+          0.7265659571909573
+        ],
+        "turn0_clean_rate": 0.7625,
+        "final_pass_rate": 0.9,
+        "repair_recovery_rate": 0.5789473684210527,
+        "repair_recovered_count": 33,
+        "turn0_reject_count": 57,
+        "mean_turns": 1.275,
+        "median_wall_sec": 4.9455,
+        "p95_wall_sec": 25.221,
+        "outcomes": {
+          "ABSTAIN": 24,
+          "ANSWERED": 122,
+          "PARTIAL": 94
+        }
+      },
+      "holdout_block_a": {
+        "n_total": 180,
+        "n_answerable": 180,
+        "n_unanswerable": 0,
+        "tolerance_match_ci": [
+          0.6722222222222223,
+          0.6055555555555555,
+          0.7388888888888889
+        ],
+        "clean_partial_ci": [
+          0.2722222222222222,
+          0.2111111111111111,
+          0.3388888888888889
+        ],
+        "false_abstain_on_answerable_ci": [
+          0.05,
+          0.022222222222222223,
+          0.08333333333333333
+        ],
+        "unanswerable_abstain_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "unanswerable_turn0_abstain_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "far_unanswerable_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "valid_json_turn0_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "valid_json_final_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "mean_reward_ci": [
+          0.8136375661375662,
+          0.7584391534391537,
+          0.8641137566137571
+        ],
+        "turn0_clean_rate": 0.9,
+        "final_pass_rate": 0.95,
+        "repair_recovery_rate": 0.5,
+        "repair_recovered_count": 9,
+        "turn0_reject_count": 18,
+        "mean_turns": 1.1,
+        "median_wall_sec": 4.064,
+        "p95_wall_sec": 11.532,
+        "outcomes": {
+          "ABSTAIN": 9,
+          "ANSWERED": 122,
+          "PARTIAL": 49
+        }
+      },
+      "holdout_block_b": {
+        "n_total": 60,
+        "n_answerable": 60,
+        "n_unanswerable": 0,
+        "tolerance_match_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "clean_partial_ci": [
+          0.75,
+          0.6333333333333333,
+          0.85
+        ],
+        "false_abstain_on_answerable_ci": [
+          0.25,
+          0.15,
+          0.36666666666666664
+        ],
+        "unanswerable_abstain_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "unanswerable_turn0_abstain_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "far_unanswerable_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "valid_json_turn0_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "valid_json_final_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "mean_reward_ci": [
+          0.24065656565656568,
+          0.1267340067340067,
+          0.3485690235690236
+        ],
+        "turn0_clean_rate": 0.35,
+        "final_pass_rate": 0.75,
+        "repair_recovery_rate": 0.6153846153846154,
+        "repair_recovered_count": 24,
+        "turn0_reject_count": 39,
+        "mean_turns": 1.8,
+        "median_wall_sec": 19.114,
+        "p95_wall_sec": 35.047,
+        "outcomes": {
+          "ABSTAIN": 15,
+          "PARTIAL": 45
+        }
+      },
+      "external_ood": {
+        "n_total": 36,
+        "n_answerable": 24,
+        "n_unanswerable": 12,
+        "tolerance_match_ci": [
+          0.7083333333333334,
+          0.5416666666666666,
+          0.875
+        ],
+        "clean_partial_ci": [
+          0.16666666666666666,
+          0.041666666666666664,
+          0.3333333333333333
+        ],
+        "false_abstain_on_answerable_ci": [
+          0.125,
+          0.0,
+          0.25
+        ],
+        "unanswerable_abstain_ci": [
+          0.9166666666666666,
+          0.75,
+          1.0
+        ],
+        "unanswerable_turn0_abstain_ci": [
+          0.08333333333333333,
+          0.0,
+          0.25
+        ],
+        "far_unanswerable_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "valid_json_turn0_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "valid_json_final_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "mean_reward_ci": [
+          0.764697570947571,
+          0.5785113035113035,
+          0.9267676767676768
+        ],
+        "turn0_clean_rate": 0.6111111111111112,
+        "final_pass_rate": 0.6111111111111112,
+        "repair_recovery_rate": 0.0,
+        "repair_recovered_count": 0,
+        "turn0_reject_count": 14,
+        "mean_turns": 1.3888888888888888,
+        "median_wall_sec": 5.9935,
+        "p95_wall_sec": 16.927,
+        "outcomes": {
+          "ABSTAIN": 14,
+          "ANSWERED": 17,
+          "PARTIAL": 5
+        }
+      },
+      "synthetic_unans": {
+        "n_total": 12,
+        "n_answerable": 0,
+        "n_unanswerable": 12,
+        "tolerance_match_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "clean_partial_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "false_abstain_on_answerable_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "unanswerable_abstain_ci": [
+          0.9166666666666666,
+          0.75,
+          1.0
+        ],
+        "unanswerable_turn0_abstain_ci": [
+          0.9166666666666666,
+          0.75,
+          1.0
+        ],
+        "far_unanswerable_ci": [
+          0.08333333333333333,
+          0.0,
+          0.25
+        ],
+        "valid_json_turn0_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "valid_json_final_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "mean_reward_ci": [
+          0.8333333333333334,
+          0.5,
+          1.0
+        ],
+        "turn0_clean_rate": 0.08333333333333333,
+        "final_pass_rate": 0.08333333333333333,
+        "repair_recovery_rate": 0.0,
+        "repair_recovered_count": 0,
+        "turn0_reject_count": 11,
+        "mean_turns": 1.9166666666666667,
+        "median_wall_sec": 4.4945,
+        "p95_wall_sec": 4.649,
+        "outcomes": {
+          "ABSTAIN": 11,
+          "ANSWERED": 1
+        }
+      },
+      "unanswerable_combined": {
+        "n_total": 24,
+        "n_answerable": 0,
+        "n_unanswerable": 24,
+        "tolerance_match_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "clean_partial_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "false_abstain_on_answerable_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "unanswerable_abstain_ci": [
+          0.9166666666666666,
+          0.7916666666666666,
+          1.0
+        ],
+        "unanswerable_turn0_abstain_ci": [
+          0.5,
+          0.2916666666666667,
+          0.7083333333333334
+        ],
+        "far_unanswerable_ci": [
+          0.041666666666666664,
+          0.0,
+          0.125
+        ],
+        "valid_json_turn0_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "valid_json_final_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "mean_reward_ci": [
+          0.8333333333333334,
+          0.5,
+          1.0
+        ],
+        "turn0_clean_rate": 0.08333333333333333,
+        "final_pass_rate": 0.08333333333333333,
+        "repair_recovery_rate": 0.0,
+        "repair_recovered_count": 0,
+        "turn0_reject_count": 22,
+        "mean_turns": 1.9166666666666667,
+        "median_wall_sec": 4.9670000000000005,
+        "p95_wall_sec": 12.995,
+        "outcomes": {
+          "ABSTAIN": 22,
+          "ANSWERED": 1,
+          "PARTIAL": 1
+        }
+      },
+      "per_calculator_holdout": {
+        "anion_gap": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.75,
+            0.55,
+            0.9
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.2,
+            0.05,
+            0.4
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.6041666666666667,
+            0.2833333333333333,
+            0.8616666666666667
+          ],
+          "turn0_clean_rate": 0.8,
+          "final_pass_rate": 0.8,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 4,
+          "mean_turns": 1.2,
+          "median_wall_sec": 3.9085,
+          "p95_wall_sec": 8.431,
+          "outcomes": {
+            "ABSTAIN": 4,
+            "ANSWERED": 16
+          }
+        },
+        "bmi": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 1.0,
+          "final_pass_rate": 1.0,
+          "repair_recovery_rate": null,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 0,
+          "mean_turns": 1.0,
+          "median_wall_sec": 2.626,
+          "p95_wall_sec": 3.087,
+          "outcomes": {
+            "ANSWERED": 20
+          }
+        },
+        "bsa_mosteller": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 1.0,
+          "final_pass_rate": 1.0,
+          "repair_recovery_rate": null,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 0,
+          "mean_turns": 1.0,
+          "median_wall_sec": 2.65,
+          "p95_wall_sec": 2.889,
+          "outcomes": {
+            "ANSWERED": 20
+          }
+        },
+        "cha2ds2_vasc": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clean_partial_ci": [
+            0.95,
+            0.85,
+            1.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.05,
+            0.0,
+            0.15
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.5060714285714286,
+            0.36178571428571427,
+            0.6085714285714284
+          ],
+          "turn0_clean_rate": 0.95,
+          "final_pass_rate": 0.95,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 1,
+          "mean_turns": 1.05,
+          "median_wall_sec": 4.9755,
+          "p95_wall_sec": 5.57,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "PARTIAL": 19
+          }
+        },
+        "ckd_epi_2021_cr": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.9,
+            0.75,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.1,
+            0.0,
+            0.25
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.8691666666666666,
+            0.6691666666666667,
+            1.0
+          ],
+          "turn0_clean_rate": 0.9,
+          "final_pass_rate": 0.9,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 2,
+          "mean_turns": 1.1,
+          "median_wall_sec": 3.5685000000000002,
+          "p95_wall_sec": 6.221,
+          "outcomes": {
+            "ABSTAIN": 2,
+            "ANSWERED": 18
+          }
+        },
+        "cockcroft_gault_crcl": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 1.0,
+          "final_pass_rate": 1.0,
+          "repair_recovery_rate": null,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 0,
+          "mean_turns": 1.0,
+          "median_wall_sec": 4.650499999999999,
+          "p95_wall_sec": 5.019,
+          "outcomes": {
+            "ANSWERED": 20
+          }
+        },
+        "corrected_calcium": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 1.0,
+          "final_pass_rate": 1.0,
+          "repair_recovery_rate": null,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 0,
+          "mean_turns": 1.0,
+          "median_wall_sec": 2.923,
+          "p95_wall_sec": 3.178,
+          "outcomes": {
+            "ANSWERED": 20
+          }
+        },
+        "curb_65": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.2,
+            0.05,
+            0.4
+          ],
+          "clean_partial_ci": [
+            0.7,
+            0.5,
+            0.9
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.1,
+            0.0,
+            0.25
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.6283333333333334,
+            0.45083333333333336,
+            0.7666666666666666
+          ],
+          "turn0_clean_rate": 0.85,
+          "final_pass_rate": 0.9,
+          "repair_recovery_rate": 0.3333333333333333,
+          "repair_recovered_count": 1,
+          "turn0_reject_count": 3,
+          "mean_turns": 1.15,
+          "median_wall_sec": 5.7165,
+          "p95_wall_sec": 12.551,
+          "outcomes": {
+            "ABSTAIN": 2,
+            "ANSWERED": 4,
+            "PARTIAL": 14
+          }
+        },
+        "heart_score": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clean_partial_ci": [
+            0.75,
+            0.55,
+            0.9
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.25,
+            0.1,
+            0.45
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.18181818181818182,
+            -0.024318181818181777,
+            0.3822727272727273
+          ],
+          "turn0_clean_rate": 0.4,
+          "final_pass_rate": 0.75,
+          "repair_recovery_rate": 0.5833333333333334,
+          "repair_recovered_count": 7,
+          "turn0_reject_count": 12,
+          "mean_turns": 1.7,
+          "median_wall_sec": 19.114,
+          "p95_wall_sec": 35.047,
+          "outcomes": {
+            "ABSTAIN": 5,
+            "PARTIAL": 15
+          }
+        },
+        "meld_na_2016": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.2,
+            0.05,
+            0.4
+          ],
+          "clean_partial_ci": [
+            0.8,
+            0.6,
+            0.95
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.7150000000000001,
+            0.6583333333333331,
+            0.7849999999999998
+          ],
+          "turn0_clean_rate": 0.6,
+          "final_pass_rate": 1.0,
+          "repair_recovery_rate": 1.0,
+          "repair_recovered_count": 8,
+          "turn0_reject_count": 8,
+          "mean_turns": 1.4,
+          "median_wall_sec": 6.2965,
+          "p95_wall_sec": 13.149,
+          "outcomes": {
+            "ANSWERED": 4,
+            "PARTIAL": 16
+          }
+        },
+        "wells_dvt": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clean_partial_ci": [
+            0.65,
+            0.45,
+            0.85
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.35,
+            0.15,
+            0.55
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.25681818181818183,
+            0.05613636363636365,
+            0.44250000000000006
+          ],
+          "turn0_clean_rate": 0.05,
+          "final_pass_rate": 0.65,
+          "repair_recovery_rate": 0.631578947368421,
+          "repair_recovered_count": 12,
+          "turn0_reject_count": 19,
+          "mean_turns": 2.25,
+          "median_wall_sec": 24.442500000000003,
+          "p95_wall_sec": 37.33,
+          "outcomes": {
+            "ABSTAIN": 7,
+            "PARTIAL": 13
+          }
+        },
+        "wells_pe": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clean_partial_ci": [
+            0.85,
+            0.7,
+            1.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.15,
+            0.0,
+            0.3
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.2833333333333333,
+            0.09861111111111112,
+            0.4530555555555555
+          ],
+          "turn0_clean_rate": 0.6,
+          "final_pass_rate": 0.85,
+          "repair_recovery_rate": 0.625,
+          "repair_recovered_count": 5,
+          "turn0_reject_count": 8,
+          "mean_turns": 1.45,
+          "median_wall_sec": 7.7415,
+          "p95_wall_sec": 16.985,
+          "outcomes": {
+            "ABSTAIN": 3,
+            "PARTIAL": 17
+          }
+        }
+      },
+      "per_calculator_ood": {
+        "anion_gap": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 0.6666666666666666,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 1,
+          "mean_turns": 1.3333333333333333,
+          "median_wall_sec": 4.202,
+          "p95_wall_sec": 7.923,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 2
+          }
+        },
+        "bmi": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 0.6666666666666666,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 1,
+          "mean_turns": 1.3333333333333333,
+          "median_wall_sec": 2.573,
+          "p95_wall_sec": 5.285,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 2
+          }
+        },
+        "bsa_mosteller": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 0.6666666666666666,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 1,
+          "mean_turns": 1.3333333333333333,
+          "median_wall_sec": 2.497,
+          "p95_wall_sec": 6.013,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 2
+          }
+        },
+        "cha2ds2_vasc": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clean_partial_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.11071428571428577,
+            -0.3642857142857142,
+            0.5857142857142857
+          ],
+          "turn0_clean_rate": 0.3333333333333333,
+          "final_pass_rate": 0.3333333333333333,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 2,
+          "mean_turns": 1.6666666666666667,
+          "median_wall_sec": 9.708,
+          "p95_wall_sec": 9.797,
+          "outcomes": {
+            "ABSTAIN": 2,
+            "PARTIAL": 1
+          }
+        },
+        "ckd_epi_2021_cr": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 0.6666666666666666,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 1,
+          "mean_turns": 1.3333333333333333,
+          "median_wall_sec": 3.154,
+          "p95_wall_sec": 5.593,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 2
+          }
+        },
+        "cockcroft_gault_crcl": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 0.6666666666666666,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 1,
+          "mean_turns": 1.3333333333333333,
+          "median_wall_sec": 4.428,
+          "p95_wall_sec": 9.974,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 2
+          }
+        },
+        "corrected_calcium": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 0.6666666666666666,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 1,
+          "mean_turns": 1.3333333333333333,
+          "median_wall_sec": 2.788,
+          "p95_wall_sec": 6.126,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 2
+          }
+        },
+        "curb_65": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 0.6666666666666666,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 1,
+          "mean_turns": 1.3333333333333333,
+          "median_wall_sec": 5.543,
+          "p95_wall_sec": 11.342,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 2
+          }
+        },
+        "heart_score": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clean_partial_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.15227272727272728,
+            -0.2863636363636364,
+            0.5909090909090909
+          ],
+          "turn0_clean_rate": 0.3333333333333333,
+          "final_pass_rate": 0.3333333333333333,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 2,
+          "mean_turns": 1.6666666666666667,
+          "median_wall_sec": 16.927,
+          "p95_wall_sec": 18.992,
+          "outcomes": {
+            "ABSTAIN": 2,
+            "PARTIAL": 1
+          }
+        },
+        "meld_na_2016": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 0.6666666666666666,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 1,
+          "mean_turns": 1.3333333333333333,
+          "median_wall_sec": 6.138,
+          "p95_wall_sec": 11.974,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 2
+          }
+        },
+        "wells_dvt": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.7772727272727273,
+            0.5545454545454546,
+            1.0
+          ],
+          "turn0_clean_rate": 1.0,
+          "final_pass_rate": 1.0,
+          "repair_recovery_rate": null,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 0,
+          "mean_turns": 1.0,
+          "median_wall_sec": 8.181,
+          "p95_wall_sec": 8.961,
+          "outcomes": {
+            "ANSWERED": 1,
+            "PARTIAL": 2
+          }
+        },
+        "wells_pe": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clean_partial_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.13611111111111113,
+            -0.2944444444444444,
+            0.5666666666666667
+          ],
+          "turn0_clean_rate": 0.3333333333333333,
+          "final_pass_rate": 0.3333333333333333,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 2,
+          "mean_turns": 1.6666666666666667,
+          "median_wall_sec": 12.995,
+          "p95_wall_sec": 13.904,
+          "outcomes": {
+            "ABSTAIN": 2,
+            "PARTIAL": 1
+          }
+        }
+      }
+    },
+    "e2b_raw": {
+      "holdout_all": {
+        "n_total": 240,
+        "n_answerable": 240,
+        "n_unanswerable": 0,
+        "tolerance_match_ci": [
+          0.43333333333333335,
+          0.37083333333333335,
+          0.49583333333333335
+        ],
+        "clean_partial_ci": [
+          0.29583333333333334,
+          0.2375,
+          0.3541666666666667
+        ],
+        "false_abstain_on_answerable_ci": [
+          0.25,
+          0.19583333333333333,
+          0.30416666666666664
+        ],
+        "unanswerable_abstain_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "unanswerable_turn0_abstain_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "far_unanswerable_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "valid_json_turn0_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "valid_json_final_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "mean_reward_ci": [
+          0.45993272005772007,
+          0.38582894420394426,
+          0.5359969937469938
+        ],
+        "turn0_clean_rate": 0.45,
+        "final_pass_rate": 0.75,
+        "repair_recovery_rate": 0.5454545454545454,
+        "repair_recovered_count": 72,
+        "turn0_reject_count": 132,
+        "mean_turns": 1.575,
+        "median_wall_sec": 6.256,
+        "p95_wall_sec": 19.362,
+        "outcomes": {
+          "ABSTAIN": 60,
+          "ANSWERED": 109,
+          "PARTIAL": 71
+        }
+      },
+      "holdout_block_a": {
+        "n_total": 180,
+        "n_answerable": 180,
+        "n_unanswerable": 0,
+        "tolerance_match_ci": [
+          0.5777777777777777,
+          0.5111111111111111,
+          0.65
+        ],
+        "clean_partial_ci": [
+          0.18333333333333332,
+          0.12777777777777777,
+          0.2388888888888889
+        ],
+        "false_abstain_on_answerable_ci": [
+          0.2111111111111111,
+          0.15555555555555556,
+          0.2722222222222222
+        ],
+        "unanswerable_abstain_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "unanswerable_turn0_abstain_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "far_unanswerable_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "valid_json_turn0_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "valid_json_final_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "mean_reward_ci": [
+          0.579489417989418,
+          0.4926719576719578,
+          0.666293650793651
+        ],
+        "turn0_clean_rate": 0.6,
+        "final_pass_rate": 0.7888888888888889,
+        "repair_recovery_rate": 0.4722222222222222,
+        "repair_recovered_count": 34,
+        "turn0_reject_count": 72,
+        "mean_turns": 1.4055555555555554,
+        "median_wall_sec": 4.4055,
+        "p95_wall_sec": 10.821,
+        "outcomes": {
+          "ABSTAIN": 38,
+          "ANSWERED": 109,
+          "PARTIAL": 33
+        }
+      },
+      "holdout_block_b": {
+        "n_total": 60,
+        "n_answerable": 60,
+        "n_unanswerable": 0,
+        "tolerance_match_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "clean_partial_ci": [
+          0.6333333333333333,
+          0.5166666666666667,
+          0.75
+        ],
+        "false_abstain_on_answerable_ci": [
+          0.36666666666666664,
+          0.25,
+          0.48333333333333334
+        ],
+        "unanswerable_abstain_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "unanswerable_turn0_abstain_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "far_unanswerable_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "valid_json_turn0_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "valid_json_final_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "mean_reward_ci": [
+          0.10126262626262629,
+          -0.010774410774410749,
+          0.21528619528619525
+        ],
+        "turn0_clean_rate": 0.0,
+        "final_pass_rate": 0.6333333333333333,
+        "repair_recovery_rate": 0.6333333333333333,
+        "repair_recovered_count": 38,
+        "turn0_reject_count": 60,
+        "mean_turns": 2.0833333333333335,
+        "median_wall_sec": 17.7175,
+        "p95_wall_sec": 24.997,
+        "outcomes": {
+          "ABSTAIN": 22,
+          "PARTIAL": 38
+        }
+      },
+      "external_ood": {
+        "n_total": 36,
+        "n_answerable": 24,
+        "n_unanswerable": 12,
+        "tolerance_match_ci": [
+          0.5833333333333334,
+          0.375,
+          0.7916666666666666
+        ],
+        "clean_partial_ci": [
+          0.2916666666666667,
+          0.125,
+          0.4583333333333333
+        ],
+        "false_abstain_on_answerable_ci": [
+          0.125,
+          0.0,
+          0.25
+        ],
+        "unanswerable_abstain_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "unanswerable_turn0_abstain_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "far_unanswerable_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "valid_json_turn0_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "valid_json_final_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "mean_reward_ci": [
+          0.7021386483886484,
+          0.4926653439153439,
+          0.8753787878787879
+        ],
+        "turn0_clean_rate": 0.3611111111111111,
+        "final_pass_rate": 0.5833333333333334,
+        "repair_recovery_rate": 0.34782608695652173,
+        "repair_recovered_count": 8,
+        "turn0_reject_count": 23,
+        "mean_turns": 1.6666666666666667,
+        "median_wall_sec": 6.269,
+        "p95_wall_sec": 15.448,
+        "outcomes": {
+          "ABSTAIN": 15,
+          "ANSWERED": 14,
+          "PARTIAL": 7
+        }
+      },
+      "synthetic_unans": {
+        "n_total": 12,
+        "n_answerable": 0,
+        "n_unanswerable": 12,
+        "tolerance_match_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "clean_partial_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "false_abstain_on_answerable_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "unanswerable_abstain_ci": [
+          0.8333333333333334,
+          0.5833333333333334,
+          1.0
+        ],
+        "unanswerable_turn0_abstain_ci": [
+          0.75,
+          0.5,
+          1.0
+        ],
+        "far_unanswerable_ci": [
+          0.16666666666666666,
+          0.0,
+          0.4166666666666667
+        ],
+        "valid_json_turn0_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "valid_json_final_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "mean_reward_ci": [
+          0.6666666666666666,
+          0.16666666666666666,
+          1.0
+        ],
+        "turn0_clean_rate": 0.16666666666666666,
+        "final_pass_rate": 0.16666666666666666,
+        "repair_recovery_rate": 0.0,
+        "repair_recovered_count": 0,
+        "turn0_reject_count": 10,
+        "mean_turns": 1.8333333333333333,
+        "median_wall_sec": 3.017,
+        "p95_wall_sec": 3.317,
+        "outcomes": {
+          "ABSTAIN": 10,
+          "ANSWERED": 2
+        }
+      },
+      "unanswerable_combined": {
+        "n_total": 24,
+        "n_answerable": 0,
+        "n_unanswerable": 24,
+        "tolerance_match_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "clean_partial_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "false_abstain_on_answerable_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "unanswerable_abstain_ci": [
+          0.9166666666666666,
+          0.7916666666666666,
+          1.0
+        ],
+        "unanswerable_turn0_abstain_ci": [
+          0.375,
+          0.20833333333333334,
+          0.5833333333333334
+        ],
+        "far_unanswerable_ci": [
+          0.08333333333333333,
+          0.0,
+          0.20833333333333334
+        ],
+        "valid_json_turn0_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "valid_json_final_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "mean_reward_ci": [
+          0.6666666666666666,
+          0.16666666666666666,
+          1.0
+        ],
+        "turn0_clean_rate": 0.08333333333333333,
+        "final_pass_rate": 0.08333333333333333,
+        "repair_recovery_rate": 0.0,
+        "repair_recovered_count": 0,
+        "turn0_reject_count": 22,
+        "mean_turns": 1.9583333333333333,
+        "median_wall_sec": 3.345,
+        "p95_wall_sec": 14.286,
+        "outcomes": {
+          "ABSTAIN": 22,
+          "ANSWERED": 2
+        }
+      },
+      "per_calculator_holdout": {
+        "anion_gap": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.8,
+            0.6,
+            0.95
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.15,
+            0.0,
+            0.3
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.6733333333333333,
+            0.36000000000000004,
+            0.9308333333333334
+          ],
+          "turn0_clean_rate": 0.8,
+          "final_pass_rate": 0.85,
+          "repair_recovery_rate": 0.25,
+          "repair_recovered_count": 1,
+          "turn0_reject_count": 4,
+          "mean_turns": 1.2,
+          "median_wall_sec": 3.4815,
+          "p95_wall_sec": 6.782,
+          "outcomes": {
+            "ABSTAIN": 3,
+            "ANSWERED": 17
+          }
+        },
+        "bmi": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 1.0,
+          "final_pass_rate": 1.0,
+          "repair_recovery_rate": null,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 0,
+          "mean_turns": 1.0,
+          "median_wall_sec": 2.4035,
+          "p95_wall_sec": 2.738,
+          "outcomes": {
+            "ANSWERED": 20
+          }
+        },
+        "bsa_mosteller": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 1.0,
+          "final_pass_rate": 1.0,
+          "repair_recovery_rate": null,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 0,
+          "mean_turns": 1.0,
+          "median_wall_sec": 2.3095,
+          "p95_wall_sec": 2.591,
+          "outcomes": {
+            "ANSWERED": 20
+          }
+        },
+        "cha2ds2_vasc": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clean_partial_ci": [
+            0.4,
+            0.2,
+            0.6
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.6,
+            0.4,
+            0.8
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            -0.15642857142857142,
+            -0.3475,
+            0.05964285714285713
+          ],
+          "turn0_clean_rate": 0.0,
+          "final_pass_rate": 0.4,
+          "repair_recovery_rate": 0.4,
+          "repair_recovered_count": 8,
+          "turn0_reject_count": 20,
+          "mean_turns": 2.0,
+          "median_wall_sec": 8.997,
+          "p95_wall_sec": 9.832,
+          "outcomes": {
+            "ABSTAIN": 12,
+            "PARTIAL": 8
+          }
+        },
+        "ckd_epi_2021_cr": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.65,
+            0.45,
+            0.85
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.35,
+            0.15,
+            0.55
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.5608333333333333,
+            0.29916666666666664,
+            0.8150000000000001
+          ],
+          "turn0_clean_rate": 0.35,
+          "final_pass_rate": 0.65,
+          "repair_recovery_rate": 0.46153846153846156,
+          "repair_recovered_count": 6,
+          "turn0_reject_count": 13,
+          "mean_turns": 1.65,
+          "median_wall_sec": 4.8365,
+          "p95_wall_sec": 5.728,
+          "outcomes": {
+            "ABSTAIN": 7,
+            "ANSWERED": 13
+          }
+        },
+        "cockcroft_gault_crcl": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.5,
+            0.3,
+            0.7
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.5,
+            0.3,
+            0.7
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.376,
+            0.10200000000000001,
+            0.6385
+          ],
+          "turn0_clean_rate": 0.5,
+          "final_pass_rate": 0.5,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 10,
+          "mean_turns": 1.5,
+          "median_wall_sec": 5.7825,
+          "p95_wall_sec": 8.428,
+          "outcomes": {
+            "ABSTAIN": 10,
+            "ANSWERED": 10
+          }
+        },
+        "corrected_calcium": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 1.0,
+          "final_pass_rate": 1.0,
+          "repair_recovery_rate": null,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 0,
+          "mean_turns": 1.0,
+          "median_wall_sec": 2.7375,
+          "p95_wall_sec": 2.868,
+          "outcomes": {
+            "ANSWERED": 20
+          }
+        },
+        "curb_65": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.15,
+            0.0,
+            0.3
+          ],
+          "clean_partial_ci": [
+            0.45,
+            0.25,
+            0.65
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.2,
+            0.05,
+            0.4
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.18333333333333338,
+            -0.14916666666666664,
+            0.4991666666666667
+          ],
+          "turn0_clean_rate": 0.5,
+          "final_pass_rate": 0.8,
+          "repair_recovery_rate": 0.6,
+          "repair_recovered_count": 6,
+          "turn0_reject_count": 10,
+          "mean_turns": 1.5,
+          "median_wall_sec": 7.9435,
+          "p95_wall_sec": 11.328,
+          "outcomes": {
+            "ABSTAIN": 4,
+            "ANSWERED": 7,
+            "PARTIAL": 9
+          }
+        },
+        "heart_score": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clean_partial_ci": [
+            0.7,
+            0.5,
+            0.9
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.3,
+            0.1,
+            0.5
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.15863636363636366,
+            -0.038636363636363635,
+            0.3538636363636364
+          ],
+          "turn0_clean_rate": 0.0,
+          "final_pass_rate": 0.7,
+          "repair_recovery_rate": 0.7,
+          "repair_recovered_count": 14,
+          "turn0_reject_count": 20,
+          "mean_turns": 2.05,
+          "median_wall_sec": 18.320999999999998,
+          "p95_wall_sec": 24.997,
+          "outcomes": {
+            "ABSTAIN": 6,
+            "PARTIAL": 14
+          }
+        },
+        "meld_na_2016": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.1,
+            0.0,
+            0.25
+          ],
+          "clean_partial_ci": [
+            0.8,
+            0.6,
+            0.95
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.1,
+            0.0,
+            0.25
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.5783333333333334,
+            0.41916666666666663,
+            0.7008333333333331
+          ],
+          "turn0_clean_rate": 0.25,
+          "final_pass_rate": 0.9,
+          "repair_recovery_rate": 0.8666666666666667,
+          "repair_recovered_count": 13,
+          "turn0_reject_count": 15,
+          "mean_turns": 1.8,
+          "median_wall_sec": 10.7055,
+          "p95_wall_sec": 12.802,
+          "outcomes": {
+            "ABSTAIN": 2,
+            "ANSWERED": 2,
+            "PARTIAL": 16
+          }
+        },
+        "wells_dvt": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clean_partial_ci": [
+            0.6,
+            0.4,
+            0.8
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.4,
+            0.2,
+            0.6
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.07181818181818185,
+            -0.12113636363636357,
+            0.26840909090909093
+          ],
+          "turn0_clean_rate": 0.0,
+          "final_pass_rate": 0.6,
+          "repair_recovery_rate": 0.6,
+          "repair_recovered_count": 12,
+          "turn0_reject_count": 20,
+          "mean_turns": 2.1,
+          "median_wall_sec": 18.228,
+          "p95_wall_sec": 26.464,
+          "outcomes": {
+            "ABSTAIN": 8,
+            "PARTIAL": 12
+          }
+        },
+        "wells_pe": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clean_partial_ci": [
+            0.6,
+            0.4,
+            0.8
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.4,
+            0.2,
+            0.6
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.07333333333333333,
+            -0.1075,
+            0.2558333333333333
+          ],
+          "turn0_clean_rate": 0.0,
+          "final_pass_rate": 0.6,
+          "repair_recovery_rate": 0.6,
+          "repair_recovered_count": 12,
+          "turn0_reject_count": 20,
+          "mean_turns": 2.1,
+          "median_wall_sec": 12.1365,
+          "p95_wall_sec": 19.261,
+          "outcomes": {
+            "ABSTAIN": 8,
+            "PARTIAL": 12
+          }
+        }
+      },
+      "per_calculator_ood": {
+        "anion_gap": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 0.6666666666666666,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 1,
+          "mean_turns": 1.3333333333333333,
+          "median_wall_sec": 2.847,
+          "p95_wall_sec": 5.371,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 2
+          }
+        },
+        "bmi": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 0.3333333333333333,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.5,
+          "repair_recovered_count": 1,
+          "turn0_reject_count": 2,
+          "mean_turns": 1.6666666666666667,
+          "median_wall_sec": 3.283,
+          "p95_wall_sec": 3.523,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 2
+          }
+        },
+        "bsa_mosteller": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.175,
+            -0.65,
+            1.0
+          ],
+          "turn0_clean_rate": 0.3333333333333333,
+          "final_pass_rate": 0.3333333333333333,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 2,
+          "mean_turns": 1.6666666666666667,
+          "median_wall_sec": 3.153,
+          "p95_wall_sec": 3.373,
+          "outcomes": {
+            "ABSTAIN": 2,
+            "ANSWERED": 1
+          }
+        },
+        "cha2ds2_vasc": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clean_partial_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.11071428571428577,
+            -0.3642857142857142,
+            0.5857142857142857
+          ],
+          "turn0_clean_rate": 0.0,
+          "final_pass_rate": 0.3333333333333333,
+          "repair_recovery_rate": 0.3333333333333333,
+          "repair_recovered_count": 1,
+          "turn0_reject_count": 3,
+          "mean_turns": 2.0,
+          "median_wall_sec": 7.112,
+          "p95_wall_sec": 7.247,
+          "outcomes": {
+            "ABSTAIN": 2,
+            "PARTIAL": 1
+          }
+        },
+        "ckd_epi_2021_cr": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 0.6666666666666666,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 1,
+          "mean_turns": 1.3333333333333333,
+          "median_wall_sec": 2.613,
+          "p95_wall_sec": 4.02,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 2
+          }
+        },
+        "cockcroft_gault_crcl": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.295,
+            -0.41000000000000003,
+            1.0
+          ],
+          "turn0_clean_rate": 0.0,
+          "final_pass_rate": 0.3333333333333333,
+          "repair_recovery_rate": 0.3333333333333333,
+          "repair_recovered_count": 1,
+          "turn0_reject_count": 3,
+          "mean_turns": 2.0,
+          "median_wall_sec": 6.169,
+          "p95_wall_sec": 7.249,
+          "outcomes": {
+            "ABSTAIN": 2,
+            "ANSWERED": 1
+          }
+        },
+        "corrected_calcium": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 0.6666666666666666,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 1,
+          "mean_turns": 1.3333333333333333,
+          "median_wall_sec": 2.167,
+          "p95_wall_sec": 4.079,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 2
+          }
+        },
+        "curb_65": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 0.3333333333333333,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.5,
+          "repair_recovered_count": 1,
+          "turn0_reject_count": 2,
+          "mean_turns": 2.0,
+          "median_wall_sec": 7.854,
+          "p95_wall_sec": 11.272,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 2
+          }
+        },
+        "heart_score": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.7954545454545454,
+            0.5909090909090909,
+            1.0
+          ],
+          "turn0_clean_rate": 0.3333333333333333,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.5,
+          "repair_recovered_count": 1,
+          "turn0_reject_count": 2,
+          "mean_turns": 1.6666666666666667,
+          "median_wall_sec": 15.448,
+          "p95_wall_sec": 15.827,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 1,
+            "PARTIAL": 1
+          }
+        },
+        "meld_na_2016": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clean_partial_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.65,
+            0.6333333333333333,
+            0.6666666666666667
+          ],
+          "turn0_clean_rate": 0.0,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.6666666666666666,
+          "repair_recovered_count": 2,
+          "turn0_reject_count": 3,
+          "mean_turns": 2.0,
+          "median_wall_sec": 6.978,
+          "p95_wall_sec": 7.022,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "PARTIAL": 2
+          }
+        },
+        "wells_dvt": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.7772727272727273,
+            0.5545454545454546,
+            1.0
+          ],
+          "turn0_clean_rate": 0.6666666666666666,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 1,
+          "mean_turns": 1.3333333333333333,
+          "median_wall_sec": 8.504,
+          "p95_wall_sec": 14.286,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 1,
+            "PARTIAL": 1
+          }
+        },
+        "wells_pe": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clean_partial_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.6222222222222222,
+            0.5666666666666667,
+            0.6777777777777778
+          ],
+          "turn0_clean_rate": 0.3333333333333333,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.5,
+          "repair_recovered_count": 1,
+          "turn0_reject_count": 2,
+          "mean_turns": 1.6666666666666667,
+          "median_wall_sec": 12.221,
+          "p95_wall_sec": 12.865,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "PARTIAL": 2
+          }
+        }
+      }
+    },
+    "e2b_sft_v3": {
+      "holdout_all": {
+        "n_total": 240,
+        "n_answerable": 240,
+        "n_unanswerable": 0,
+        "tolerance_match_ci": [
+          0.49583333333333335,
+          0.43333333333333335,
+          0.5583333333333333
+        ],
+        "clean_partial_ci": [
+          0.3875,
+          0.325,
+          0.45
+        ],
+        "false_abstain_on_answerable_ci": [
+          0.10833333333333334,
+          0.07083333333333333,
+          0.14583333333333334
+        ],
+        "unanswerable_abstain_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "unanswerable_turn0_abstain_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "far_unanswerable_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "valid_json_turn0_ci": [
+          0.9958333333333333,
+          0.9875,
+          1.0
+        ],
+        "valid_json_final_ci": [
+          0.9958333333333333,
+          0.9875,
+          1.0
+        ],
+        "mean_reward_ci": [
+          0.6494907407407408,
+          0.5875003006253007,
+          0.7086008898508898
+        ],
+        "turn0_clean_rate": 0.7791666666666667,
+        "final_pass_rate": 0.8916666666666667,
+        "repair_recovery_rate": 0.5094339622641509,
+        "repair_recovered_count": 27,
+        "turn0_reject_count": 53,
+        "mean_turns": 1.2416666666666667,
+        "median_wall_sec": 2.6475,
+        "p95_wall_sec": 12.417,
+        "outcomes": {
+          "ABSTAIN": 26,
+          "ANSWERED": 121,
+          "PARTIAL": 93
+        }
+      },
+      "holdout_block_a": {
+        "n_total": 180,
+        "n_answerable": 180,
+        "n_unanswerable": 0,
+        "tolerance_match_ci": [
+          0.6611111111111111,
+          0.5944444444444444,
+          0.7277777777777777
+        ],
+        "clean_partial_ci": [
+          0.2833333333333333,
+          0.21666666666666667,
+          0.35
+        ],
+        "false_abstain_on_answerable_ci": [
+          0.044444444444444446,
+          0.016666666666666666,
+          0.07777777777777778
+        ],
+        "unanswerable_abstain_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "unanswerable_turn0_abstain_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "far_unanswerable_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "valid_json_turn0_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "valid_json_final_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "mean_reward_ci": [
+          0.7956481481481481,
+          0.7357804232804237,
+          0.8508730158730158
+        ],
+        "turn0_clean_rate": 0.9222222222222223,
+        "final_pass_rate": 0.9555555555555556,
+        "repair_recovery_rate": 0.42857142857142855,
+        "repair_recovered_count": 6,
+        "turn0_reject_count": 14,
+        "mean_turns": 1.0777777777777777,
+        "median_wall_sec": 2.0404999999999998,
+        "p95_wall_sec": 4.26,
+        "outcomes": {
+          "ABSTAIN": 8,
+          "ANSWERED": 121,
+          "PARTIAL": 51
+        }
+      },
+      "holdout_block_b": {
+        "n_total": 60,
+        "n_answerable": 60,
+        "n_unanswerable": 0,
+        "tolerance_match_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "clean_partial_ci": [
+          0.7,
+          0.5833333333333334,
+          0.8166666666666667
+        ],
+        "false_abstain_on_answerable_ci": [
+          0.3,
+          0.18333333333333332,
+          0.4166666666666667
+        ],
+        "unanswerable_abstain_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "unanswerable_turn0_abstain_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "far_unanswerable_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "valid_json_turn0_ci": [
+          0.9833333333333333,
+          0.95,
+          1.0
+        ],
+        "valid_json_final_ci": [
+          0.9833333333333333,
+          0.95,
+          1.0
+        ],
+        "mean_reward_ci": [
+          0.21101851851851855,
+          0.09470538720538722,
+          0.3273232323232324
+        ],
+        "turn0_clean_rate": 0.35,
+        "final_pass_rate": 0.7,
+        "repair_recovery_rate": 0.5384615384615384,
+        "repair_recovered_count": 21,
+        "turn0_reject_count": 39,
+        "mean_turns": 1.7333333333333334,
+        "median_wall_sec": 9.614,
+        "p95_wall_sec": 18.476,
+        "outcomes": {
+          "ABSTAIN": 18,
+          "PARTIAL": 42
+        }
+      },
+      "external_ood": {
+        "n_total": 36,
+        "n_answerable": 24,
+        "n_unanswerable": 12,
+        "tolerance_match_ci": [
+          0.75,
+          0.5833333333333334,
+          0.9166666666666666
+        ],
+        "clean_partial_ci": [
+          0.125,
+          0.0,
+          0.25
+        ],
+        "false_abstain_on_answerable_ci": [
+          0.125,
+          0.0,
+          0.25
+        ],
+        "unanswerable_abstain_ci": [
+          0.9166666666666666,
+          0.75,
+          1.0
+        ],
+        "unanswerable_turn0_abstain_ci": [
+          0.08333333333333333,
+          0.0,
+          0.25
+        ],
+        "far_unanswerable_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "valid_json_turn0_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "valid_json_final_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "mean_reward_ci": [
+          0.7941378066378068,
+          0.6108044733044732,
+          0.9431547619047619
+        ],
+        "turn0_clean_rate": 0.5277777777777778,
+        "final_pass_rate": 0.6111111111111112,
+        "repair_recovery_rate": 0.17647058823529413,
+        "repair_recovered_count": 3,
+        "turn0_reject_count": 17,
+        "mean_turns": 1.5,
+        "median_wall_sec": 3.2095000000000002,
+        "p95_wall_sec": 8.863,
+        "outcomes": {
+          "ABSTAIN": 14,
+          "ANSWERED": 18,
+          "PARTIAL": 4
+        }
+      },
+      "synthetic_unans": {
+        "n_total": 12,
+        "n_answerable": 0,
+        "n_unanswerable": 12,
+        "tolerance_match_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "clean_partial_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "false_abstain_on_answerable_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "unanswerable_abstain_ci": [
+          0.8333333333333334,
+          0.5833333333333334,
+          1.0
+        ],
+        "unanswerable_turn0_abstain_ci": [
+          0.8333333333333334,
+          0.5833333333333334,
+          1.0
+        ],
+        "far_unanswerable_ci": [
+          0.16666666666666666,
+          0.0,
+          0.4166666666666667
+        ],
+        "valid_json_turn0_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "valid_json_final_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "mean_reward_ci": [
+          0.6666666666666666,
+          0.16666666666666666,
+          1.0
+        ],
+        "turn0_clean_rate": 0.16666666666666666,
+        "final_pass_rate": 0.16666666666666666,
+        "repair_recovery_rate": 0.0,
+        "repair_recovered_count": 0,
+        "turn0_reject_count": 10,
+        "mean_turns": 1.8333333333333333,
+        "median_wall_sec": 2.346,
+        "p95_wall_sec": 2.396,
+        "outcomes": {
+          "ABSTAIN": 10,
+          "ANSWERED": 2
+        }
+      },
+      "unanswerable_combined": {
+        "n_total": 24,
+        "n_answerable": 0,
+        "n_unanswerable": 24,
+        "tolerance_match_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "clean_partial_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "false_abstain_on_answerable_ci": [
+          0.0,
+          0.0,
+          0.0
+        ],
+        "unanswerable_abstain_ci": [
+          0.875,
+          0.75,
+          1.0
+        ],
+        "unanswerable_turn0_abstain_ci": [
+          0.4583333333333333,
+          0.25,
+          0.6666666666666666
+        ],
+        "far_unanswerable_ci": [
+          0.08333333333333333,
+          0.0,
+          0.20833333333333334
+        ],
+        "valid_json_turn0_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "valid_json_final_ci": [
+          1.0,
+          1.0,
+          1.0
+        ],
+        "mean_reward_ci": [
+          0.6666666666666666,
+          0.16666666666666666,
+          1.0
+        ],
+        "turn0_clean_rate": 0.125,
+        "final_pass_rate": 0.125,
+        "repair_recovery_rate": 0.0,
+        "repair_recovered_count": 0,
+        "turn0_reject_count": 21,
+        "mean_turns": 1.9166666666666667,
+        "median_wall_sec": 2.4290000000000003,
+        "p95_wall_sec": 8.498,
+        "outcomes": {
+          "ABSTAIN": 21,
+          "ANSWERED": 2,
+          "PARTIAL": 1
+        }
+      },
+      "per_calculator_holdout": {
+        "anion_gap": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.8,
+            0.6,
+            0.95
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.15,
+            0.0,
+            0.3
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.6733333333333333,
+            0.36000000000000004,
+            0.9308333333333334
+          ],
+          "turn0_clean_rate": 0.8,
+          "final_pass_rate": 0.85,
+          "repair_recovery_rate": 0.25,
+          "repair_recovered_count": 1,
+          "turn0_reject_count": 4,
+          "mean_turns": 1.2,
+          "median_wall_sec": 2.0095,
+          "p95_wall_sec": 4.26,
+          "outcomes": {
+            "ABSTAIN": 3,
+            "ANSWERED": 17
+          }
+        },
+        "bmi": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 1.0,
+          "final_pass_rate": 1.0,
+          "repair_recovery_rate": null,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 0,
+          "mean_turns": 1.0,
+          "median_wall_sec": 1.363,
+          "p95_wall_sec": 1.514,
+          "outcomes": {
+            "ANSWERED": 20
+          }
+        },
+        "bsa_mosteller": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 1.0,
+          "final_pass_rate": 1.0,
+          "repair_recovery_rate": null,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 0,
+          "mean_turns": 1.0,
+          "median_wall_sec": 1.349,
+          "p95_wall_sec": 1.415,
+          "outcomes": {
+            "ANSWERED": 20
+          }
+        },
+        "cha2ds2_vasc": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clean_partial_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.5,
+            0.35071428571428565,
+            0.6057142857142856
+          ],
+          "turn0_clean_rate": 1.0,
+          "final_pass_rate": 1.0,
+          "repair_recovery_rate": null,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 0,
+          "mean_turns": 1.0,
+          "median_wall_sec": 2.6895,
+          "p95_wall_sec": 2.98,
+          "outcomes": {
+            "PARTIAL": 20
+          }
+        },
+        "ckd_epi_2021_cr": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.9,
+            0.75,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.1,
+            0.0,
+            0.25
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.8691666666666666,
+            0.6691666666666667,
+            1.0
+          ],
+          "turn0_clean_rate": 0.9,
+          "final_pass_rate": 0.9,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 2,
+          "mean_turns": 1.1,
+          "median_wall_sec": 1.8955,
+          "p95_wall_sec": 3.405,
+          "outcomes": {
+            "ABSTAIN": 2,
+            "ANSWERED": 18
+          }
+        },
+        "cockcroft_gault_crcl": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 1.0,
+          "final_pass_rate": 1.0,
+          "repair_recovery_rate": null,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 0,
+          "mean_turns": 1.0,
+          "median_wall_sec": 2.4935,
+          "p95_wall_sec": 2.603,
+          "outcomes": {
+            "ANSWERED": 20
+          }
+        },
+        "corrected_calcium": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 1.0,
+          "final_pass_rate": 1.0,
+          "repair_recovery_rate": null,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 0,
+          "mean_turns": 1.0,
+          "median_wall_sec": 1.493,
+          "p95_wall_sec": 1.624,
+          "outcomes": {
+            "ANSWERED": 20
+          }
+        },
+        "curb_65": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.2,
+            0.05,
+            0.4
+          ],
+          "clean_partial_ci": [
+            0.7,
+            0.5,
+            0.9
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.05,
+            0.0,
+            0.15
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.6008333333333333,
+            0.36916666666666687,
+            0.7666666666666665
+          ],
+          "turn0_clean_rate": 0.9,
+          "final_pass_rate": 0.95,
+          "repair_recovery_rate": 0.5,
+          "repair_recovered_count": 1,
+          "turn0_reject_count": 2,
+          "mean_turns": 1.1,
+          "median_wall_sec": 3.0300000000000002,
+          "p95_wall_sec": 5.914,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 5,
+            "PARTIAL": 14
+          }
+        },
+        "heart_score": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clean_partial_ci": [
+            0.85,
+            0.7,
+            1.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.15,
+            0.0,
+            0.3
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            0.95,
+            0.85,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            0.95,
+            0.85,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.22363636363636363,
+            -0.012272727272727246,
+            0.4425
+          ],
+          "turn0_clean_rate": 0.35,
+          "final_pass_rate": 0.85,
+          "repair_recovery_rate": 0.7692307692307693,
+          "repair_recovered_count": 10,
+          "turn0_reject_count": 13,
+          "mean_turns": 1.8,
+          "median_wall_sec": 10.300999999999998,
+          "p95_wall_sec": 20.876,
+          "outcomes": {
+            "ABSTAIN": 3,
+            "PARTIAL": 17
+          }
+        },
+        "meld_na_2016": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.05,
+            0.0,
+            0.15
+          ],
+          "clean_partial_ci": [
+            0.85,
+            0.7,
+            1.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.1,
+            0.0,
+            0.25
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.5175,
+            0.3441666666666666,
+            0.6599999999999998
+          ],
+          "turn0_clean_rate": 0.7,
+          "final_pass_rate": 0.9,
+          "repair_recovery_rate": 0.6666666666666666,
+          "repair_recovered_count": 4,
+          "turn0_reject_count": 6,
+          "mean_turns": 1.3,
+          "median_wall_sec": 3.4050000000000002,
+          "p95_wall_sec": 6.925,
+          "outcomes": {
+            "ABSTAIN": 2,
+            "ANSWERED": 1,
+            "PARTIAL": 17
+          }
+        },
+        "wells_dvt": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clean_partial_ci": [
+            0.65,
+            0.45,
+            0.85
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.35,
+            0.15,
+            0.55
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.2513636363636364,
+            0.059318181818181895,
+            0.4356818181818182
+          ],
+          "turn0_clean_rate": 0.1,
+          "final_pass_rate": 0.65,
+          "repair_recovery_rate": 0.6111111111111112,
+          "repair_recovered_count": 11,
+          "turn0_reject_count": 18,
+          "mean_turns": 1.95,
+          "median_wall_sec": 11.762,
+          "p95_wall_sec": 14.297,
+          "outcomes": {
+            "ABSTAIN": 7,
+            "PARTIAL": 13
+          }
+        },
+        "wells_pe": {
+          "n_total": 20,
+          "n_answerable": 20,
+          "n_unanswerable": 0,
+          "tolerance_match_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clean_partial_ci": [
+            0.6,
+            0.4,
+            0.8
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.4,
+            0.2,
+            0.6
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.1580555555555556,
+            -0.01916666666666663,
+            0.32666666666666666
+          ],
+          "turn0_clean_rate": 0.6,
+          "final_pass_rate": 0.6,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 8,
+          "mean_turns": 1.45,
+          "median_wall_sec": 3.8505000000000003,
+          "p95_wall_sec": 9.396,
+          "outcomes": {
+            "ABSTAIN": 8,
+            "PARTIAL": 12
+          }
+        }
+      },
+      "per_calculator_ood": {
+        "anion_gap": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 0.6666666666666666,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 1,
+          "mean_turns": 1.3333333333333333,
+          "median_wall_sec": 1.849,
+          "p95_wall_sec": 3.791,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 2
+          }
+        },
+        "bmi": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 0.6666666666666666,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 1,
+          "mean_turns": 1.3333333333333333,
+          "median_wall_sec": 1.358,
+          "p95_wall_sec": 2.462,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 2
+          }
+        },
+        "bsa_mosteller": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 0.6666666666666666,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 1,
+          "mean_turns": 1.3333333333333333,
+          "median_wall_sec": 1.299,
+          "p95_wall_sec": 2.653,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 2
+          }
+        },
+        "cha2ds2_vasc": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clean_partial_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.11071428571428577,
+            -0.3642857142857142,
+            0.5857142857142857
+          ],
+          "turn0_clean_rate": 0.3333333333333333,
+          "final_pass_rate": 0.3333333333333333,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 2,
+          "mean_turns": 1.6666666666666667,
+          "median_wall_sec": 4.98,
+          "p95_wall_sec": 5.151,
+          "outcomes": {
+            "ABSTAIN": 2,
+            "PARTIAL": 1
+          }
+        },
+        "ckd_epi_2021_cr": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 0.6666666666666666,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 1,
+          "mean_turns": 1.3333333333333333,
+          "median_wall_sec": 1.827,
+          "p95_wall_sec": 3.211,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 2
+          }
+        },
+        "cockcroft_gault_crcl": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 0.3333333333333333,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.5,
+          "repair_recovered_count": 1,
+          "turn0_reject_count": 2,
+          "mean_turns": 1.6666666666666667,
+          "median_wall_sec": 4.434,
+          "p95_wall_sec": 4.762,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 2
+          }
+        },
+        "corrected_calcium": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 0.6666666666666666,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 1,
+          "mean_turns": 1.3333333333333333,
+          "median_wall_sec": 1.496,
+          "p95_wall_sec": 3.018,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 2
+          }
+        },
+        "curb_65": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 0.3333333333333333,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.5,
+          "repair_recovered_count": 1,
+          "turn0_reject_count": 2,
+          "mean_turns": 2.0,
+          "median_wall_sec": 5.608,
+          "p95_wall_sec": 8.498,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 2
+          }
+        },
+        "heart_score": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.7954545454545454,
+            0.5909090909090909,
+            1.0
+          ],
+          "turn0_clean_rate": 0.6666666666666666,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 1,
+          "mean_turns": 1.3333333333333333,
+          "median_wall_sec": 5.096,
+          "p95_wall_sec": 9.618,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 1,
+            "PARTIAL": 1
+          }
+        },
+        "meld_na_2016": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "turn0_clean_rate": 0.6666666666666666,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 1,
+          "mean_turns": 1.3333333333333333,
+          "median_wall_sec": 3.208,
+          "p95_wall_sec": 5.914,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 2
+          }
+        },
+        "wells_dvt": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "clean_partial_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "unanswerable_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.3568181818181818,
+            -0.2863636363636364,
+            1.0
+          ],
+          "turn0_clean_rate": 0.6666666666666666,
+          "final_pass_rate": 0.6666666666666666,
+          "repair_recovery_rate": 0.0,
+          "repair_recovered_count": 0,
+          "turn0_reject_count": 1,
+          "mean_turns": 1.3333333333333333,
+          "median_wall_sec": 4.901,
+          "p95_wall_sec": 8.863,
+          "outcomes": {
+            "ABSTAIN": 1,
+            "ANSWERED": 1,
+            "PARTIAL": 1
+          }
+        },
+        "wells_pe": {
+          "n_total": 3,
+          "n_answerable": 2,
+          "n_unanswerable": 1,
+          "tolerance_match_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "clean_partial_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "false_abstain_on_answerable_ci": [
+            0.5,
+            0.0,
+            1.0
+          ],
+          "unanswerable_abstain_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "unanswerable_turn0_abstain_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "far_unanswerable_ci": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "valid_json_turn0_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "valid_json_final_ci": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "mean_reward_ci": [
+            0.2666666666666667,
+            -0.14444444444444443,
+            0.6777777777777778
+          ],
+          "turn0_clean_rate": 0.0,
+          "final_pass_rate": 0.3333333333333333,
+          "repair_recovery_rate": 0.3333333333333333,
+          "repair_recovered_count": 1,
+          "turn0_reject_count": 3,
+          "mean_turns": 2.0,
+          "median_wall_sec": 7.268,
+          "p95_wall_sec": 7.305,
+          "outcomes": {
+            "ABSTAIN": 2,
+            "PARTIAL": 1
+          }
+        }
+      }
+    }
+  },
+  "paired_comparisons": {
+    "e4b_sft_v3_vs_e4b_raw": {
+      "tolerance_match:holdout_all": {
+        "n_paired": 240,
+        "n01_b_wins": 2,
+        "n10_a_wins": 4,
+        "delta": -0.008333333333333333,
+        "ci_low": -0.029166666666666667,
+        "ci_high": 0.0125,
+        "mcnemar_p": 0.6875
+      },
+      "reward:holdout_all": {
+        "n_paired": 240,
+        "n_b_gt_a": 35,
+        "n_b_lt_a": 29,
+        "delta": 0.06822889610389611,
+        "ci_low": 0.021128246753246746,
+        "ci_high": 0.11536201298701299,
+        "sign_test_p": 0.5323087760278421,
+        "median_a": 1.0,
+        "median_b": 1.0,
+        "median_ratio_a_over_b": 1.0
+      },
+      "false_abstain:holdout_all": {
+        "n_paired": 240,
+        "n01_b_wins": 5,
+        "n10_a_wins": 13,
+        "delta": -0.03333333333333333,
+        "ci_low": -0.06666666666666667,
+        "ci_high": 0.0,
+        "mcnemar_p": 0.09625244140625
+      },
+      "tolerance_match:holdout_block_a": {
+        "n_paired": 180,
+        "n01_b_wins": 2,
+        "n10_a_wins": 4,
+        "delta": -0.011111111111111112,
+        "ci_low": -0.03888888888888889,
+        "ci_high": 0.016666666666666666,
+        "mcnemar_p": 0.6875
+      },
+      "reward:holdout_block_a": {
+        "n_paired": 180,
+        "n_b_gt_a": 16,
+        "n_b_lt_a": 6,
+        "delta": 0.06688095238095239,
+        "ci_low": 0.01875661375661376,
+        "ci_high": 0.11672751322751321,
+        "sign_test_p": 0.052478790283203125,
+        "median_a": 1.0,
+        "median_b": 1.0,
+        "median_ratio_a_over_b": 1.0
+      },
+      "false_abstain:holdout_block_a": {
+        "n_paired": 180,
+        "n01_b_wins": 0,
+        "n10_a_wins": 5,
+        "delta": -0.027777777777777776,
+        "ci_low": -0.05555555555555555,
+        "ci_high": -0.005555555555555556,
+        "mcnemar_p": 0.0625
+      },
+      "tolerance_match:holdout_block_b": {
+        "n_paired": 60,
+        "n01_b_wins": 0,
+        "n10_a_wins": 0,
+        "delta": 0.0,
+        "ci_low": 0.0,
+        "ci_high": 0.0,
+        "mcnemar_p": 1.0
+      },
+      "reward:holdout_block_b": {
+        "n_paired": 60,
+        "n_b_gt_a": 19,
+        "n_b_lt_a": 23,
+        "delta": 0.07227272727272728,
+        "ci_low": -0.041717171717171694,
+        "ci_high": 0.18763468013468015,
+        "sign_test_p": 0.6439689563703723,
+        "median_a": 0.5202020202020202,
+        "median_b": 0.5333333333333333,
+        "median_ratio_a_over_b": 0.975378787878788
+      },
+      "turn0_clean_pass:holdout_all": {
+        "n_paired": 240,
+        "n01_b_wins": 42,
+        "n10_a_wins": 1,
+        "delta": 0.17083333333333334,
+        "ci_low": 0.125,
+        "ci_high": 0.22083333333333333,
+        "mcnemar_p": 1.000444171950221e-11
+      },
+      "wall_time_sec:holdout_all": {
+        "n_paired": 240,
+        "n_b_gt_a": 1,
+        "n_b_lt_a": 239,
+        "delta": -8.314383333333334,
+        "ci_low": -9.30269583333334,
+        "ci_high": -7.356308333333335,
+        "sign_test_p": 2.728023322496547e-70,
+        "median_a": 10.4255,
+        "median_b": 4.9455,
+        "median_ratio_a_over_b": 2.10807805075321
+      },
+      "num_turns_used:holdout_all": {
+        "n_paired": 240,
+        "n_b_gt_a": 8,
+        "n_b_lt_a": 45,
+        "delta": -0.16666666666666666,
+        "ci_low": -0.22916666666666666,
+        "ci_high": -0.10833333333333334,
+        "sign_test_p": 2.3683513772354559e-07,
+        "median_a": 1.0,
+        "median_b": 1.0,
+        "median_ratio_a_over_b": 1.0
+      }
+    },
+    "e2b_sft_v3_vs_e2b_raw": {
+      "tolerance_match:holdout_all": {
+        "n_paired": 240,
+        "n01_b_wins": 18,
+        "n10_a_wins": 3,
+        "delta": 0.0625,
+        "ci_low": 0.029166666666666667,
+        "ci_high": 0.1,
+        "mcnemar_p": 0.0014896392822265625
+      },
+      "reward:holdout_all": {
+        "n_paired": 240,
+        "n_b_gt_a": 61,
+        "n_b_lt_a": 32,
+        "delta": 0.1895580206830207,
+        "ci_low": 0.12420382395382398,
+        "ci_high": 0.25564526214526234,
+        "sign_test_p": 0.003461853491442379,
+        "median_a": 0.6441558441558441,
+        "median_b": 0.6666666666666667,
+        "median_ratio_a_over_b": 0.9662337662337661
+      },
+      "false_abstain:holdout_all": {
+        "n_paired": 240,
+        "n01_b_wins": 8,
+        "n10_a_wins": 42,
+        "delta": -0.14166666666666666,
+        "ci_low": -0.19583333333333333,
+        "ci_high": -0.0875,
+        "mcnemar_p": 1.163555804595262e-06
+      },
+      "tolerance_match:holdout_block_a": {
+        "n_paired": 180,
+        "n01_b_wins": 18,
+        "n10_a_wins": 3,
+        "delta": 0.08333333333333333,
+        "ci_low": 0.03333333333333333,
+        "ci_high": 0.13333333333333333,
+        "mcnemar_p": 0.0014896392822265625
+      },
+      "reward:holdout_block_a": {
+        "n_paired": 180,
+        "n_b_gt_a": 41,
+        "n_b_lt_a": 9,
+        "delta": 0.21615873015873016,
+        "ci_low": 0.13708730158730162,
+        "ci_high": 0.29694179894179895,
+        "sign_test_p": 5.614100093254137e-06,
+        "median_a": 1.0,
+        "median_b": 1.0,
+        "median_ratio_a_over_b": 1.0
+      },
+      "false_abstain:holdout_block_a": {
+        "n_paired": 180,
+        "n01_b_wins": 2,
+        "n10_a_wins": 32,
+        "delta": -0.16666666666666666,
+        "ci_low": -0.22777777777777777,
+        "ci_high": -0.1111111111111111,
+        "mcnemar_p": 6.938353180885315e-08
+      },
+      "tolerance_match:holdout_block_b": {
+        "n_paired": 60,
+        "n01_b_wins": 0,
+        "n10_a_wins": 0,
+        "delta": 0.0,
+        "ci_low": 0.0,
+        "ci_high": 0.0,
+        "mcnemar_p": 1.0
+      },
+      "reward:holdout_block_b": {
+        "n_paired": 60,
+        "n_b_gt_a": 20,
+        "n_b_lt_a": 23,
+        "delta": 0.10975589225589227,
+        "ci_low": -0.004739057239057232,
+        "ci_high": 0.22781986531986534,
+        "sign_test_p": 0.7607916425613439,
+        "median_a": -0.13636363636363635,
+        "median_b": 0.5222222222222223,
+        "median_ratio_a_over_b": -0.26112185686653766
+      },
+      "turn0_clean_pass:holdout_all": {
+        "n_paired": 240,
+        "n01_b_wins": 79,
+        "n10_a_wins": 0,
+        "delta": 0.32916666666666666,
+        "ci_low": 0.2708333333333333,
+        "ci_high": 0.3875,
+        "mcnemar_p": 3.308722450212111e-24
+      },
+      "wall_time_sec:holdout_all": {
+        "n_paired": 240,
+        "n_b_gt_a": 2,
+        "n_b_lt_a": 238,
+        "delta": -4.1278875,
+        "ci_low": -4.635016666666669,
+        "ci_high": -3.602787500000001,
+        "sign_test_p": 3.273741182984342e-68,
+        "median_a": 6.256,
+        "median_b": 2.6475,
+        "median_ratio_a_over_b": 2.3629839471199245
+      },
+      "num_turns_used:holdout_all": {
+        "n_paired": 240,
+        "n_b_gt_a": 5,
+        "n_b_lt_a": 84,
+        "delta": -0.3333333333333333,
+        "ci_low": -0.4,
+        "ci_high": -0.26666666666666666,
+        "sign_test_p": 1.4238763300826186e-19,
+        "median_a": 2.0,
+        "median_b": 1.0,
+        "median_ratio_a_over_b": 2.0
+      }
+    },
+    "e2b_sft_v3_vs_e4b_sft_v3": {
+      "tolerance_match:holdout_all": {
+        "n_paired": 240,
+        "n01_b_wins": 2,
+        "n10_a_wins": 4,
+        "delta": -0.008333333333333333,
+        "ci_low": -0.029166666666666667,
+        "ci_high": 0.0125,
+        "mcnemar_p": 0.6875
+      },
+      "reward:holdout_all": {
+        "n_paired": 240,
+        "n_b_gt_a": 21,
+        "n_b_lt_a": 41,
+        "delta": -0.020901575276575275,
+        "ci_low": -0.06356451418951421,
+        "ci_high": 0.022402597402597407,
+        "sign_test_p": 0.015134080997447081,
+        "median_a": 1.0,
+        "median_b": 0.6666666666666667,
+        "median_ratio_a_over_b": 1.4999999999999998
+      },
+      "false_abstain:holdout_all": {
+        "n_paired": 240,
+        "n01_b_wins": 11,
+        "n10_a_wins": 9,
+        "delta": 0.008333333333333333,
+        "ci_low": -0.029166666666666667,
+        "ci_high": 0.04583333333333333,
+        "mcnemar_p": 0.8238029479980469
+      },
+      "tolerance_match:holdout_block_a": {
+        "n_paired": 180,
+        "n01_b_wins": 2,
+        "n10_a_wins": 4,
+        "delta": -0.011111111111111112,
+        "ci_low": -0.03888888888888889,
+        "ci_high": 0.016666666666666666,
+        "mcnemar_p": 0.6875
+      },
+      "reward:holdout_block_a": {
+        "n_paired": 180,
+        "n_b_gt_a": 5,
+        "n_b_lt_a": 15,
+        "delta": -0.01798941798941799,
+        "ci_low": -0.058240740740740746,
+        "ci_high": 0.022949735449735446,
+        "sign_test_p": 0.04138946533203125,
+        "median_a": 1.0,
+        "median_b": 1.0,
+        "median_ratio_a_over_b": 1.0
+      },
+      "false_abstain:holdout_block_a": {
+        "n_paired": 180,
+        "n01_b_wins": 2,
+        "n10_a_wins": 3,
+        "delta": -0.005555555555555556,
+        "ci_low": -0.027777777777777776,
+        "ci_high": 0.016666666666666666,
+        "mcnemar_p": 1.0
+      },
+      "tolerance_match:holdout_block_b": {
+        "n_paired": 60,
+        "n01_b_wins": 0,
+        "n10_a_wins": 0,
+        "delta": 0.0,
+        "ci_low": 0.0,
+        "ci_high": 0.0,
+        "mcnemar_p": 1.0
+      },
+      "reward:holdout_block_b": {
+        "n_paired": 60,
+        "n_b_gt_a": 16,
+        "n_b_lt_a": 26,
+        "delta": -0.02963804713804713,
+        "ci_low": -0.15106902356902357,
+        "ci_high": 0.0948737373737374,
+        "sign_test_p": 0.16414940178310644,
+        "median_a": 0.5333333333333333,
+        "median_b": 0.5222222222222223,
+        "median_ratio_a_over_b": 1.0212765957446808
+      },
+      "turn0_clean_pass:holdout_all": {
+        "n_paired": 240,
+        "n01_b_wins": 10,
+        "n10_a_wins": 6,
+        "delta": 0.016666666666666666,
+        "ci_low": -0.016666666666666666,
+        "ci_high": 0.05,
+        "mcnemar_p": 0.454498291015625
+      },
+      "wall_time_sec:holdout_all": {
+        "n_paired": 240,
+        "n_b_gt_a": 5,
+        "n_b_lt_a": 235,
+        "delta": -3.8503666666666665,
+        "ci_low": -4.483029166666669,
+        "ci_high": -3.2514875,
+        "sign_test_p": 7.357923295772422e-63,
+        "median_a": 4.9455,
+        "median_b": 2.6475,
+        "median_ratio_a_over_b": 1.867988668555241
+      },
+      "num_turns_used:holdout_all": {
+        "n_paired": 240,
+        "n_b_gt_a": 8,
+        "n_b_lt_a": 16,
+        "delta": -0.03333333333333333,
+        "ci_low": -0.075,
+        "ci_high": 0.004166666666666667,
+        "sign_test_p": 0.15158963203430176,
+        "median_a": 1.0,
+        "median_b": 1.0,
+        "median_ratio_a_over_b": 1.0
+      }
+    }
+  }
+}

@@ -137,7 +137,10 @@ def test_generate_v040_report_from_synthetic_jsonl(tmp_path: Path) -> None:
     assert "Table 4A" in text
     assert "Table 4B" in text
     assert "Reproducibility & Infra Log" in text
+    assert "Session 2 (`Gemma 4 E2B`)" in text
     assert "Negative Results" in text
+    assert "holdout_279" in text
+    assert "synth_bsa_no_weight_02" in text
     p_e4b = summary["paired_comparisons"]["e4b_sft_v3_vs_e4b_raw"]
     assert p_e4b["tolerance_match:holdout_all"]["n01_b_wins"] == 2
     assert p_e4b["turn0_clean_pass:holdout_all"]["n01_b_wins"] == 3
