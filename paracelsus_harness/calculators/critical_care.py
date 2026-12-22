@@ -9,12 +9,14 @@ from paracelsus_harness.calculators.base import (
     CalculationResult,
     CalculatorSpec,
     DomainCalculator,
+    FieldPolicy,
     ParamValue,
     make_crit,
     make_judg_bool,
     make_num,
     opt_bool,
     req_float,
+    req_str,
 )
 
 
@@ -197,6 +199,112 @@ def _run_parkland_burns(params: Mapping[str, ParamValue]) -> CalculationResult:
     )
 
 
+def sirs(
+    *,
+    temperature_c: float,
+    heart_rate_bpm: float,
+    respiratory_rate: float,
+    wbc_10e9_l: float,
+    paco2_mmhg: float | None = None,
+    bands_percent: float | None = None,
+) -> int:
+    """Compute Systemic Inflammatory Response Syndrome (SIRS) score (0..4)."""
+    score = 0
+    if temperature_c > 38.0 or temperature_c < 36.0:
+        score += 1
+    if heart_rate_bpm > 90.0:
+        score += 1
+    if respiratory_rate > 20.0 or (paco2_mmhg is not None and paco2_mmhg < 32.0):
+        score += 1
+    if (
+        wbc_10e9_l > 12.0
+        or wbc_10e9_l < 4.0
+        or (bands_percent is not None and bands_percent > 10.0)
+    ):
+        score += 1
+    return score
+
+
+def qsofa(
+    *,
+    respiratory_rate: float,
+    sbp_mmhg: float,
+    altered_mentation: bool = False,
+) -> int:
+    """Compute Quick SOFA (qSOFA) sepsis screening score (0..3)."""
+    score = 0
+    if respiratory_rate >= 22.0:
+        score += 1
+    if sbp_mmhg <= 100.0:
+        score += 1
+    if altered_mentation:
+        score += 1
+    return score
+
+
+_GCS_EYE_POINTS: dict[str, int] = {"1": 1, "2": 2, "3": 3, "4": 4}
+_GCS_VERBAL_POINTS: dict[str, int] = {"1": 1, "2": 2, "3": 3, "4": 4, "5": 5}
+_GCS_MOTOR_POINTS: dict[str, int] = {"1": 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6}
+
+
+def gcs(
+    *,
+    eye_opening: str,
+    verbal_response: str,
+    motor_response: str,
+) -> int:
+    """Compute Glasgow Coma Scale (GCS) total score (3..15)."""
+    if eye_opening not in _GCS_EYE_POINTS:
+        raise ValueError(f"Invalid eye_opening for GCS: {eye_opening!r}")
+    if verbal_response not in _GCS_VERBAL_POINTS:
+        raise ValueError(f"Invalid verbal_response for GCS: {verbal_response!r}")
+    if motor_response not in _GCS_MOTOR_POINTS:
+        raise ValueError(f"Invalid motor_response for GCS: {motor_response!r}")
+    return (
+        _GCS_EYE_POINTS[eye_opening]
+        + _GCS_VERBAL_POINTS[verbal_response]
+        + _GCS_MOTOR_POINTS[motor_response]
+    )
+
+
+def _run_sirs(params: Mapping[str, ParamValue]) -> CalculationResult:
+    paco2_val = req_float(params, "paco2") if "paco2" in params else None
+    bands_val = req_float(params, "bands_percent") if "bands_percent" in params else None
+    return (
+        sirs(
+            temperature_c=req_float(params, "temperature"),
+            heart_rate_bpm=req_float(params, "heart_rate"),
+            respiratory_rate=req_float(params, "respiratory_rate"),
+            wbc_10e9_l=req_float(params, "wbc"),
+            paco2_mmhg=paco2_val,
+            bands_percent=bands_val,
+        ),
+        [],
+    )
+
+
+def _run_qsofa(params: Mapping[str, ParamValue]) -> CalculationResult:
+    return (
+        qsofa(
+            respiratory_rate=req_float(params, "respiratory_rate"),
+            sbp_mmhg=req_float(params, "sbp"),
+            altered_mentation=opt_bool(params, "altered_mentation"),
+        ),
+        [],
+    )
+
+
+def _run_gcs(params: Mapping[str, ParamValue]) -> CalculationResult:
+    return (
+        gcs(
+            eye_opening=req_str(params, "eye_opening"),
+            verbal_response=req_str(params, "verbal_response"),
+            motor_response=req_str(params, "motor_response"),
+        ),
+        [],
+    )
+
+
 def _run_curb_65(params: Mapping[str, ParamValue]) -> CalculationResult:
     return (
         curb_65(
@@ -234,6 +342,25 @@ DOMAIN_ANALYTE_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r"\btbsa\b"),
         re.compile(r"\btotal\s+body\s+surface\s+area\b"),
         re.compile(r"\bburn(?:ed|s)?\s+(?:area|surface)\b"),
+    ),
+    "temperature": (
+        re.compile(r"\btemp(?:erature)?\b"),
+        re.compile(r"\btmax\b"),
+        re.compile(r"\bfever\b"),
+    ),
+    "paco2": (
+        re.compile(r"\bpaco2\b"),
+        re.compile(r"\bpa\s*co2\b"),
+        re.compile(r"\bpco2\b"),
+    ),
+    "wbc": (
+        re.compile(r"\bwbc\b"),
+        re.compile(r"\bwhite\s+blood\s+cell(?:s)?(?:\s+count)?\b"),
+        re.compile(r"\bleukocyte(?:s)?\b"),
+    ),
+    "bands_percent": (
+        re.compile(r"\bbands?\b"),
+        re.compile(r"\bbandemia\b"),
     ),
 }
 
@@ -421,5 +548,130 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
             ),
         ),
         handler=_run_parkland_burns,
+    ),
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="sirs",
+            medcalc_id=51,
+            display_name="SIRS Criteria (Systemic Inflammatory Response Syndrome)",
+            category="score",
+            adult_validated=True,
+            age_group_default="adult",
+            fields=(
+                make_num("temperature", "temperature", "degC", "Body temperature (°C or °F)."),
+                make_num("heart_rate", "heart_rate", "bpm", "Heart rate or pulse."),
+                make_num(
+                    "respiratory_rate",
+                    "respiratory_rate",
+                    "breaths/min",
+                    "Respiratory rate.",
+                ),
+                FieldPolicy(
+                    name="paco2",
+                    field_kind="numeric_measurement",
+                    value_type="float",
+                    description="Optional arterial PaCO2 (mmHg or kPa).",
+                    analyte_id="paco2",
+                    canonical_unit="mmHg",
+                    allow_not_mentioned=True,
+                ),
+                make_num("wbc", "wbc", "10^9/L", "White blood cell count (WBC)."),
+                FieldPolicy(
+                    name="bands_percent",
+                    field_kind="numeric_measurement",
+                    value_type="float",
+                    description="Optional immature neutrophils (bands %).",
+                    analyte_id="bands_percent",
+                    canonical_unit="%",
+                    allow_not_mentioned=True,
+                ),
+            ),
+        ),
+        handler=_run_sirs,
+    ),
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="qsofa",
+            medcalc_id=0,
+            display_name="qSOFA (Quick Sequential Organ Failure Assessment)",
+            category="score",
+            adult_validated=True,
+            age_group_default="adult",
+            fields=(
+                make_num(
+                    "respiratory_rate",
+                    "respiratory_rate",
+                    "breaths/min",
+                    "Respiratory rate.",
+                ),
+                make_num("sbp", "sbp", "mmHg", "Systolic blood pressure."),
+                make_crit(
+                    "altered_mentation",
+                    "Altered mentation (GCS < 15, confusion, or acute mental status change).",
+                    normal_antonym_patterns=(
+                        "alert",
+                        "a&o",
+                        "oriented",
+                        "gcs 15",
+                        "gcs of 15",
+                        "intact mental status",
+                    ),
+                ),
+            ),
+        ),
+        handler=_run_qsofa,
+    ),
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="gcs",
+            medcalc_id=21,
+            display_name="Glasgow Coma Scale (GCS)",
+            category="score",
+            adult_validated=False,
+            age_group_default="all_ages",
+            fields=(
+                FieldPolicy(
+                    name="eye_opening",
+                    field_kind="clinical_criterion",
+                    value_type="enum",
+                    description=(
+                        "Best eye opening response: '1' (none), '2' (to pain), "
+                        "'3' (to verbal), '4' (spontaneous)."
+                    ),
+                    enum_values=("1", "2", "3", "4"),
+                    allow_not_mentioned=True,
+                    default_value="1",
+                    strict_abstain_if_missing=False,
+                ),
+                FieldPolicy(
+                    name="verbal_response",
+                    field_kind="clinical_criterion",
+                    value_type="enum",
+                    description=(
+                        "Best verbal response: '1' (none), '2' (incomprehensible sounds), "
+                        "'3' (inappropriate words), '4' (confused), '5' (oriented)."
+                    ),
+                    enum_values=("1", "2", "3", "4", "5"),
+                    allow_not_mentioned=True,
+                    default_value="1",
+                    strict_abstain_if_missing=False,
+                ),
+                FieldPolicy(
+                    name="motor_response",
+                    field_kind="clinical_criterion",
+                    value_type="enum",
+                    description=(
+                        "Best motor response: '1' (none), '2' (extension), "
+                        "'3' (abnormal flexion), '4' (withdrawal), '5' (localizes pain), "
+                        "'6' (obeys commands)."
+                    ),
+                    enum_values=("1", "2", "3", "4", "5", "6"),
+                    allow_not_mentioned=True,
+                    default_value="1",
+                    strict_abstain_if_missing=False,
+                ),
+            ),
+        ),
+        handler=_run_gcs,
     ),
 )

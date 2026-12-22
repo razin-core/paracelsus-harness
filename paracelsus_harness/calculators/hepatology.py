@@ -11,10 +11,15 @@ from paracelsus_harness.calculators.base import (
     CalculatorSpec,
     DomainCalculator,
     ParamValue,
+    SexLiteral,
     make_crit,
+    make_judg_enum,
     make_num,
+    make_sex,
     opt_bool,
     req_float,
+    req_sex,
+    req_str,
 )
 
 
@@ -78,6 +83,176 @@ def _run_fib_4(params: Mapping[str, ParamValue]) -> CalculationResult:
     )
 
 
+def bisap(
+    *,
+    bun_mgdl: float,
+    age_years: float,
+    impaired_mental_status: bool = False,
+    sirs_criteria_met: bool = False,
+    pleural_effusion: bool = False,
+) -> int:
+    """Compute BISAP Score (0..5) for acute pancreatitis mortality."""
+    score = 0
+    if bun_mgdl > 25.0:
+        score += 1
+    if impaired_mental_status:
+        score += 1
+    if sirs_criteria_met:
+        score += 1
+    if age_years > 60.0:
+        score += 1
+    if pleural_effusion:
+        score += 1
+    return score
+
+
+_CHILD_PUGH_ASCITES: dict[str, int] = {"none": 1, "mild_moderate": 2, "severe": 3}
+_CHILD_PUGH_ENCEPH: dict[str, int] = {"none": 1, "grade_1_2": 2, "grade_3_4": 3}
+
+
+def child_pugh(
+    *,
+    bilirubin_mgdl: float,
+    albumin_gdl: float,
+    inr: float,
+    ascites: str,
+    encephalopathy: str,
+) -> int:
+    """Compute Child-Pugh Score (5..15) for cirrhosis mortality."""
+    if ascites not in _CHILD_PUGH_ASCITES:
+        raise ValueError(f"Invalid ascites value for Child-Pugh: {ascites!r}")
+    if encephalopathy not in _CHILD_PUGH_ENCEPH:
+        raise ValueError(f"Invalid encephalopathy value for Child-Pugh: {encephalopathy!r}")
+
+    score = 0
+    if bilirubin_mgdl < 2.0:
+        score += 1
+    elif bilirubin_mgdl <= 3.0:
+        score += 2
+    else:
+        score += 3
+
+    if albumin_gdl > 3.5:
+        score += 1
+    elif albumin_gdl >= 2.8:
+        score += 2
+    else:
+        score += 3
+
+    if inr < 1.7:
+        score += 1
+    elif inr <= 2.3:
+        score += 2
+    else:
+        score += 3
+
+    score += _CHILD_PUGH_ASCITES[ascites]
+    score += _CHILD_PUGH_ENCEPH[encephalopathy]
+    return score
+
+
+def glasgow_blatchford(
+    *,
+    bun_mgdl: float,
+    hemoglobin_gdl: float,
+    sex: SexLiteral,
+    sbp_mmhg: float,
+    heart_rate_bpm: float,
+    melena: bool = False,
+    syncope: bool = False,
+    hepatic_disease: bool = False,
+    cardiac_failure: bool = False,
+) -> int:
+    """Compute Glasgow-Blatchford Bleeding Score (GBS, 0..23) for upper GI bleeding."""
+    if sex not in ("Male", "Female"):
+        raise ValueError(f"Invalid sex for Glasgow-Blatchford: {sex!r}")
+
+    score = 0
+    if bun_mgdl >= 70.0:
+        score += 6
+    elif bun_mgdl >= 28.0:
+        score += 4
+    elif bun_mgdl >= 22.4:
+        score += 3
+    elif bun_mgdl >= 18.2:
+        score += 2
+
+    if sex == "Male":
+        if hemoglobin_gdl < 10.0:
+            score += 6
+        elif hemoglobin_gdl < 12.0:
+            score += 3
+        elif hemoglobin_gdl < 13.0:
+            score += 1
+    else:
+        if hemoglobin_gdl < 10.0:
+            score += 6
+        elif hemoglobin_gdl < 12.0:
+            score += 1
+
+    if sbp_mmhg < 90.0:
+        score += 3
+    elif sbp_mmhg < 100.0:
+        score += 2
+    elif sbp_mmhg < 110.0:
+        score += 1
+
+    if heart_rate_bpm >= 100.0:
+        score += 1
+    if melena:
+        score += 1
+    if syncope:
+        score += 2
+    if hepatic_disease:
+        score += 2
+    if cardiac_failure:
+        score += 2
+    return score
+
+
+def _run_bisap(params: Mapping[str, ParamValue]) -> CalculationResult:
+    return (
+        bisap(
+            bun_mgdl=req_float(params, "bun"),
+            age_years=req_float(params, "age"),
+            impaired_mental_status=opt_bool(params, "impaired_mental_status"),
+            sirs_criteria_met=opt_bool(params, "sirs_criteria_met"),
+            pleural_effusion=opt_bool(params, "pleural_effusion"),
+        ),
+        [],
+    )
+
+
+def _run_child_pugh(params: Mapping[str, ParamValue]) -> CalculationResult:
+    return (
+        child_pugh(
+            bilirubin_mgdl=req_float(params, "bilirubin"),
+            albumin_gdl=req_float(params, "albumin"),
+            inr=req_float(params, "inr"),
+            ascites=req_str(params, "ascites"),
+            encephalopathy=req_str(params, "encephalopathy"),
+        ),
+        [],
+    )
+
+
+def _run_glasgow_blatchford(params: Mapping[str, ParamValue]) -> CalculationResult:
+    return (
+        glasgow_blatchford(
+            bun_mgdl=req_float(params, "bun"),
+            hemoglobin_gdl=req_float(params, "hemoglobin"),
+            sex=req_sex(params, "sex"),
+            sbp_mmhg=req_float(params, "sbp"),
+            heart_rate_bpm=req_float(params, "heart_rate"),
+            melena=opt_bool(params, "melena"),
+            syncope=opt_bool(params, "syncope"),
+            hepatic_disease=opt_bool(params, "hepatic_disease"),
+            cardiac_failure=opt_bool(params, "cardiac_failure"),
+        ),
+        [],
+    )
+
+
 def _run_meld_na(params: Mapping[str, ParamValue]) -> CalculationResult:
     return (
         meld_na_2016(
@@ -117,6 +292,12 @@ DOMAIN_ANALYTE_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r"\bplatelets?\b"),
         re.compile(r"\bplt\b"),
         re.compile(r"\bthrombocytes?\b"),
+    ),
+    "hemoglobin": (
+        re.compile(r"\bhemoglobin\b"),
+        re.compile(r"\bhaemoglobin\b"),
+        re.compile(r"\bhgb\b"),
+        re.compile(r"\bhb\b(?=\s*(?:[:=\d/(-]|$))"),
     ),
 }
 
@@ -165,5 +346,86 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
             ),
         ),
         handler=_run_fib_4,
+    ),
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="bisap",
+            medcalc_id=0,
+            display_name="BISAP Score for Pancreatitis Mortality",
+            category="score",
+            adult_validated=True,
+            age_group_default="adult",
+            fields=(
+                make_num("bun", "bun", "mg/dL", "Blood Urea Nitrogen (BUN)."),
+                make_crit(
+                    "impaired_mental_status",
+                    "Impaired mental status (disorientation, lethargy, somnolence, coma, GCS <15).",
+                    normal_antonym_patterns=("alert", "a&o", "oriented", "gcs 15"),
+                ),
+                make_crit(
+                    "sirs_criteria_met",
+                    "SIRS criteria met (>=2 of 4 SIRS criteria).",
+                ),
+                make_num("age", "age", "years", "Patient age in years."),
+                make_crit(
+                    "pleural_effusion",
+                    "Pleural effusion present on imaging.",
+                    normal_antonym_patterns=("clear lungs", "no effusion"),
+                ),
+            ),
+        ),
+        handler=_run_bisap,
+    ),
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="child_pugh",
+            medcalc_id=15,
+            display_name="Child-Pugh Score for Cirrhosis Mortality",
+            category="score",
+            adult_validated=True,
+            age_group_default="adult",
+            fields=(
+                make_num("bilirubin", "bilirubin", "mg/dL", "Total serum bilirubin."),
+                make_num("albumin", "albumin", "g/dL", "Serum albumin."),
+                make_num("inr", "inr", "dimensionless", "International Normalized Ratio (INR)."),
+                make_judg_enum(
+                    "ascites",
+                    "Ascites severity: 'none', 'mild_moderate', or 'severe'.",
+                    ("none", "mild_moderate", "severe"),
+                    "none",
+                    strict_abstain_if_missing=False,
+                ),
+                make_judg_enum(
+                    "encephalopathy",
+                    "Hepatic encephalopathy grade: 'none', 'grade_1_2', or 'grade_3_4'.",
+                    ("none", "grade_1_2", "grade_3_4"),
+                    "none",
+                    strict_abstain_if_missing=False,
+                ),
+            ),
+        ),
+        handler=_run_child_pugh,
+    ),
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="glasgow_blatchford",
+            medcalc_id=27,
+            display_name="Glasgow-Blatchford Bleeding Score (GBS)",
+            category="score",
+            adult_validated=True,
+            age_group_default="adult",
+            fields=(
+                make_num("bun", "bun", "mg/dL", "Blood Urea Nitrogen (BUN)."),
+                make_num("hemoglobin", "hemoglobin", "g/dL", "Serum hemoglobin (g/dL or g/L)."),
+                make_sex(),
+                make_num("sbp", "sbp", "mmHg", "Systolic blood pressure."),
+                make_num("heart_rate", "heart_rate", "bpm", "Heart rate or pulse."),
+                make_crit("melena", "Presentation with melena."),
+                make_crit("syncope", "Presentation with syncope."),
+                make_crit("hepatic_disease", "History or clinical evidence of hepatic disease."),
+                make_crit("cardiac_failure", "History or clinical evidence of cardiac failure."),
+            ),
+        ),
+        handler=_run_glasgow_blatchford,
     ),
 )

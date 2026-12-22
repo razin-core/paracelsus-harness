@@ -382,6 +382,76 @@
           "critical_high": {"threshold": 20.0, "flag_code": "major_burn"}
         }
       }
+    },
+    "temperature": {
+      "unit": "degC",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [25.0, 44.0],
+          "critical_low": {"threshold": 35.0, "flag_code": "hypothermia"},
+          "critical_high": {"threshold": 40.0, "flag_code": "hyperpyrexia"}
+        }
+      }
+    },
+    "paco2": {
+      "unit": "mmHg",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [8.0, 150.0],
+          "critical_low": {"threshold": 20.0, "flag_code": "severe_hypocapnia"},
+          "critical_high": {"threshold": 70.0, "flag_code": "severe_hypercapnia"}
+        }
+      }
+    },
+    "wbc": {
+      "unit": "10^9/L",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [0.05, 500.0],
+          "critical_low": {"threshold": 1.0, "flag_code": "severe_leukopenia"},
+          "critical_high": {"threshold": 50.0, "flag_code": "extreme_leukocytosis"}
+        }
+      }
+    },
+    "bands_percent": {
+      "unit": "%",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [0.0, 100.0],
+          "critical_low": null,
+          "critical_high": {"threshold": 20.0, "flag_code": "severe_bandemia"}
+        }
+      }
+    },
+    "pt_prolongation": {
+      "unit": "sec",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [0.0, 120.0],
+          "critical_low": null,
+          "critical_high": {"threshold": 10.0, "flag_code": "severe_pt_prolongation"}
+        }
+      }
+    },
+    "fibrinogen": {
+      "unit": "mg/dL",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [10.0, 1500.0],
+          "critical_low": {"threshold": 100.0, "flag_code": "hypofibrinogenemia"},
+          "critical_high": null
+        }
+      }
+    },
+    "hemoglobin": {
+      "unit": "g/dL",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [2.0, 26.0],
+          "critical_low": {"threshold": 7.0, "flag_code": "critical_anemia"},
+          "critical_high": {"threshold": 20.0, "flag_code": "critical_polycythemia"}
+        }
+      }
     }
   }
 }
