@@ -123,7 +123,7 @@ export function LiveModeWorkspace({
     initialPrefsRef.current?.litertModelPath ?? ""
   );
   const [litertDevice, setLitertDevice] = useState<"cpu" | "gpu" | "npu">(
-    initialPrefsRef.current?.litertDevice ?? "gpu"
+    initialPrefsRef.current?.litertDevice ?? "cpu"
   );
 
   const [running, setRunning] = useState(false);
@@ -414,6 +414,7 @@ export function LiveModeWorkspace({
             </div>
             <EvidenceNoteViewer
               detail={liveDetail}
+              calculator={calculatorBySlug.get(liveDetail.calculator_id)}
               activeFields={activeFields}
               lockedFields={lockedFields}
               onHoverFields={setActiveFields}
@@ -807,6 +808,7 @@ export function LiveModeWorkspace({
             activeFields={activeFields}
             lockedFields={lockedFields}
             isOverridden={isOverridden}
+            onRerun={() => void handleRun()}
             submittingResume={submittingResume}
             resumeError={resumeError}
             onHoverFields={setActiveFields}

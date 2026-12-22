@@ -578,3 +578,103 @@ def test_suggest_calculators_supports_star_stem_boolean_anchors() -> None:
     )
     slugs = {s.calculator_id for s in suggestions}
     assert slugs & {"wells_dvt", "wells_pe"}
+
+
+@pytest.mark.parametrize(
+    "slug",
+    ["bmi", "cockcroft_gault_crcl", "cha2ds2_vasc", "meld_na_2016", "fena"],
+)
+def test_calculator_source_endpoint_allowlist_and_bounds(
+    client: TestClient, slug: str
+) -> None:
+    resp = client.get(f"/api/calculators/{slug}/source")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["slug"] == slug
+    assert body["guard_version"] == "0.3.2"
+    assert body["source_available"] is True
+    assert "def " in body["formula_source"]
+    assert "def " in body["dispatch_source"]
+    assert len(body["source_sha256"]) == 64
+    assert len(body["gate_snippets"]) == 3
+    if slug == "bmi":
+        weight_field = next(f for f in body["fields"] if f["name"] == "weight")
+        profiles = weight_field["bounds"]["profiles"]
+        assert profiles["adult"]["hard_impossible_bounds"] == [20.0, 450.0]
+        assert "all_ages" in profiles
+
+
+def test_calculator_source_rejects_unknown_and_traversal(client: TestClient) -> None:
+    assert client.get("/api/calculators/unknown_calc/source").status_code == 404
+    for bad in ("..%2Fetc%2Fpasswd", "../etc/passwd", "bmi%00", "BMI"):
+        resp = client.get(f"/api/calculators/{bad}/source")
+        assert resp.status_code in {400, 404}
+
+
+def test_case_detail_direct_model_answer_terminal_error_and_v040_compat(
+    tmp_path: Path,
+) -> None:
+    seed_app = create_app(runs_dir=tmp_path / "empty", data_dir=tmp_path / "empty_d")
+    seed_client = TestClient(seed_app)
+    base_detail = seed_client.get(f"/api/runs/{SYNTHETIC_DEMO_RUN_ID}/cases/ood_cg_01").json()
+
+    # 1. Old v0.4.0 JSONL without terminal_error_code key loads cleanly with None
+    v040_trace = dict(base_detail["output"])
+    v040_trace.pop("terminal_error_code", None)
+    v040_trace["case_id"] = "v040_legacy_01"
+    v040_trace["z_model_calculated_answer"] = 99.5
+
+    # 2. v0.4.1 trace with terminal_error_code + non_patient_target_value violation
+    v041_trace = dict(base_detail["output"])
+    v041_trace["case_id"] = "v041_term_01"
+    v041_trace["outcome"] = "ABSTAIN"
+    v041_trace["calculated_answer"] = None
+    v041_trace["terminal_error_code"] = "DEADLINE_EXCEEDED"
+    v041_trace["z_model_calculated_answer"] = None
+
+    v041_wt_trace = dict(base_detail["output"])
+    v041_wt_trace["case_id"] = "v041_wt_01"
+    v041_wt_trace["outcome"] = "ABSTAIN"
+    v041_wt_trace["calculated_answer"] = None
+    v041_wt_trace["terminal_error_code"] = None
+    turns_copy = json.loads(json.dumps(v041_wt_trace["turns"]))
+    turns_copy[-1]["guard_result"]["passed"] = False
+    turns_copy[-1]["guard_result"]["violations"] = [
+        {
+            "gate": "grounding_guard",
+            "field_name": "weight",
+            "code": "non_patient_target_value",
+            "message": "Quote refers to weight loss delta.",
+            "extracted_value": 5.0,
+            "extracted_unit": "kg",
+            "raw_quote": "5 kg",
+            "related_fields": [],
+        }
+    ]
+    v041_wt_trace["turns"] = turns_copy
+
+    sub = tmp_path / "runs" / "ablation_v0.2_strict_clinical"
+    sub.mkdir(parents=True)
+    (sub / "compat_test.jsonl").write_text(
+        "\n".join(json.dumps(x) for x in (v040_trace, v041_trace, v041_wt_trace)) + "\n",
+        encoding="utf-8",
+    )
+
+    app = create_app(
+        runs_dir=tmp_path / "runs",
+        data_dir=tmp_path / "empty_d",
+        static_dir=tmp_path / "no_static",
+    )
+    c = TestClient(app)
+    rid = "ablation_v0.2_strict_clinical__compat_test"
+
+    d0 = c.get(f"/api/runs/{rid}/cases/v040_legacy_01").json()
+    assert d0["terminal_error_code"] is None
+    assert d0["direct_model_answer"] == 99.5
+
+    d1 = c.get(f"/api/runs/{rid}/cases/v041_term_01").json()
+    assert d1["terminal_error_code"] == "DEADLINE_EXCEEDED"
+    assert d1["direct_model_answer"] is None
+
+    d2 = c.get(f"/api/runs/{rid}/cases/v041_wt_01").json()
+    assert any(v["code"] == "non_patient_target_value" for v in d2["violations"])

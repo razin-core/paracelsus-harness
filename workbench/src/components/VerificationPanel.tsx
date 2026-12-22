@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  AlertCircle,
   AlertTriangle,
   Check,
   CheckCircle2,
+  Code2,
   Pencil,
   RotateCcw,
   ShieldOff,
@@ -16,7 +16,10 @@ import type {
   CaseDetailResponse,
   ParameterSource,
 } from "../types/api";
+import { buildFieldNumberMap } from "../utils/fieldNumbers";
+import { FormulaGatesModal } from "./FormulaGatesModal";
 import { HarnessTraceAccordion } from "./HarnessTraceAccordion";
+import { OutcomeBanners } from "./OutcomeBanners";
 import { PartialResumeDrawer } from "./PartialResumeDrawer";
 
 interface VerificationPanelProps {
@@ -34,6 +37,7 @@ interface VerificationPanelProps {
     allowOverwriteGrounded: boolean
   ) => Promise<void>;
   onResetReplay: () => void;
+  onRerun?: () => void;
 }
 
 const COMPACT_FLAG_LABELS: Record<string, string> = {
@@ -78,9 +82,12 @@ export function VerificationPanel({
   onSelectFields,
   onResume,
   onResetReplay,
+  onRerun,
 }: VerificationPanelProps) {
   const { t, calcName } = useI18n();
   const tableRef = useRef<HTMLDivElement | null>(null);
+  const partialDrawerRef = useRef<HTMLDivElement | null>(null);
+  const [formulaModalOpen, setFormulaModalOpen] = useState(false);
   const [editingField, setEditingField] = useState<string | null>(null);
   const [editBool, setEditBool] = useState<boolean>(false);
   const [editEnum, setEditEnum] = useState<string>("");
@@ -201,8 +208,12 @@ export function VerificationPanel({
     return t("prov_missing");
   };
 
+  const fieldNumberMap = useMemo(
+    () => buildFieldNumberMap(detail, calculator),
+    [detail, calculator]
+  );
+
   const highlightedFields = activeFields.length > 0 ? activeFields : lockedFields;
-  const primaryViolation = detail.violations[0];
   const bounds = detail.answer_bounds;
   const provisionalPct =
     bounds && detail.provisional_answer !== null && bounds.max > bounds.min
@@ -255,6 +266,14 @@ export function VerificationPanel({
           </div>
 
           <div className="outcome-actions">
+            <button
+              type="button"
+              className="btn btn-ghost btn-xs"
+              onClick={() => setFormulaModalOpen(true)}
+            >
+              <Code2 size={12} aria-hidden="true" />
+              <span>{t("viewFormulaGatesBtn")}</span>
+            </button>
             {isOverridden && (
               <button
                 type="button"
@@ -319,18 +338,12 @@ export function VerificationPanel({
           )}
 
           {detail.outcome === "ABSTAIN" && (
-            <div className="abstain-readout">
-              <AlertCircle size={15} aria-hidden="true" />
-              <div>
-                <div className="mono abstain-gate">
-                  {primaryViolation
-                    ? `${primaryViolation.gate} · ${primaryViolation.field_name} · ${primaryViolation.code}`
-                    : "abstained"}
-                </div>
-                <div className="abstain-msg">
-                  {primaryViolation?.message ?? t("abstainFallbackMsg")}
-                </div>
-              </div>
+            <div className="abstain-readout-compact mono">
+              {detail.terminal_error_code
+                ? `${t("runtimeFailClosedBadge")} · ${detail.terminal_error_code}`
+                : detail.violations[0]
+                  ? `${detail.violations[0].gate} · ${detail.violations[0].field_name} · ${detail.violations[0].code}`
+                  : "ABSTAIN"}
             </div>
           )}
         </div>
@@ -359,15 +372,33 @@ export function VerificationPanel({
         )}
       </header>
 
+      {/* 4-State Inline Banners & Direct Model Contrast */}
+      <OutcomeBanners
+        detail={detail}
+        calculator={calculator}
+        submittingResume={submittingResume}
+        resumeError={resumeError}
+        onResume={onResume}
+        onRerun={onRerun}
+        onScrollToPartialDrawer={() =>
+          partialDrawerRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+        }
+        onScrollToParams={() =>
+          tableRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" })
+        }
+      />
+
       {/* Interactive PARTIAL Resume Drawer */}
       {detail.outcome === "PARTIAL" && detail.unmentioned_fields.length > 0 && (
-        <PartialResumeDrawer
-          unmentionedFields={detail.unmentioned_fields}
-          calculator={calculator}
-          submitting={submittingResume}
-          error={resumeError}
-          onSubmit={(inputs) => onResume(inputs, false)}
-        />
+        <div ref={partialDrawerRef}>
+          <PartialResumeDrawer
+            unmentionedFields={detail.unmentioned_fields}
+            calculator={calculator}
+            submitting={submittingResume}
+            error={resumeError}
+            onSubmit={(inputs) => onResume(inputs, false)}
+          />
+        </div>
       )}
 
       {/* Parameters & Provenance Table */}
@@ -425,7 +456,14 @@ export function VerificationPanel({
                   >
                     <th scope="row" className="param-name-cell">
                       <div className="param-name-stack">
-                        <span className="mono param-name">{name}</span>
+                        <span className="param-name-with-num">
+                          {fieldNumberMap.has(name) && (
+                            <span className="param-index-badge mono">
+                              [{fieldNumberMap.get(name)}]
+                            </span>
+                          )}
+                          <span className="mono param-name">{name}</span>
+                        </span>
                         <span className={`crit-pill crit-${critStatus} mono`}>
                           {critStatus}
                         </span>
@@ -595,7 +633,19 @@ export function VerificationPanel({
       </div>
 
       {/* Collapsed-by-default Harness Trace */}
-      <HarnessTraceAccordion turns={detail.turns} inferredMode={detail.inferred_mode} />
+      <HarnessTraceAccordion
+        turns={detail.turns}
+        inferredMode={detail.inferred_mode}
+        terminalErrorCode={detail.terminal_error_code}
+      />
+
+      {/* Auditability Modal: Formula & Gates */}
+      <FormulaGatesModal
+        open={formulaModalOpen}
+        slug={detail.calculator_id}
+        detail={detail}
+        onClose={() => setFormulaModalOpen(false)}
+      />
     </section>
   );
 }

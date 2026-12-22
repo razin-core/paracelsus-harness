@@ -56,6 +56,10 @@ from paracelsus_harness.ui.replay_store import (
     get_analyte_accepted_units,
     get_calculator_domains,
 )
+from paracelsus_harness.ui.source_inspector import (
+    CalculatorSourceResponse,
+    get_calculator_source_payload,
+)
 from paracelsus_harness.ui.suggest import suggest_calculators
 
 _DEFAULT_ALLOWED_ORIGINS = [
@@ -238,6 +242,8 @@ class CaseDetailResponse(BaseModel):
     provisional_answer: float | int | None = None
     answer_bounds: AnswerBounds | None = None
     z_model_calculated_answer: float | None = None
+    direct_model_answer: float | int | None = None
+    terminal_error_code: str | None = None
     ground_truth: float | None = None
     lower_limit: float | None = None
     upper_limit: float | None = None
@@ -329,7 +335,7 @@ class LiveRunRequest(BaseModel):
     endpoint_url: str | None = None
     model_id: str | None = None
     litert_model_path: str | None = None
-    litert_device: Literal["cpu", "gpu", "npu"] = "gpu"
+    litert_device: Literal["cpu", "gpu", "npu"] = "cpu"
     temporal_mode: TemporalMode = "admission_baseline"
 
 
@@ -604,6 +610,8 @@ def _to_case_detail(run_id: str, stored: StoredCase) -> CaseDetailResponse:
         provisional_answer=out.provisional_answer,
         answer_bounds=out.answer_bounds,
         z_model_calculated_answer=out.z_model_calculated_answer,
+        direct_model_answer=out.z_model_calculated_answer,
+        terminal_error_code=out.terminal_error_code,
         ground_truth=stored.ground_truth,
         lower_limit=stored.lower_limit,
         upper_limit=stored.upper_limit,
@@ -727,6 +735,24 @@ def create_app(
                 )
             )
         return CalculatorsResponse(total=len(items), calculators=items)
+
+    @app.get(
+        "/api/calculators/{slug}/source",
+        response_model=CalculatorSourceResponse,
+    )
+    def get_calculator_source(slug: str) -> CalculatorSourceResponse:
+        try:
+            return get_calculator_source_payload(slug)
+        except ValueError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=str(exc),
+            ) from exc
+        except KeyError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Unknown calculator slug: {slug!r}",
+            ) from exc
 
     @app.get("/api/runs", response_model=RunsResponse)
     def get_runs() -> RunsResponse:
@@ -1037,6 +1063,8 @@ def create_app(
             provisional_answer=out.provisional_answer,
             answer_bounds=out.answer_bounds,
             z_model_calculated_answer=out.z_model_calculated_answer,
+            direct_model_answer=out.z_model_calculated_answer,
+            terminal_error_code=out.terminal_error_code,
             ground_truth=None,
             lower_limit=None,
             upper_limit=None,

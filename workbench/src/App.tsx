@@ -736,6 +736,7 @@ export default function App() {
                     <div id="pane-source-note" className="note-anchor-wrap">
                       <EvidenceNoteViewer
                         detail={caseDetail}
+                        calculator={calculatorBySlug.get(caseDetail.calculator_id)}
                         activeFields={activeFields}
                         lockedFields={lockedFields}
                         onHoverFields={setActiveFields}

@@ -1,4 +1,5 @@
 import type {
+  CalculatorSourceResponse,
   CalculatorsResponse,
   CaseDetailResponse,
   CaseListResponse,
@@ -36,6 +37,14 @@ export async function fetchHealth(): Promise<HealthResponse> {
 
 export async function fetchCalculators(): Promise<CalculatorsResponse> {
   return parseJson<CalculatorsResponse>(await fetch("/api/calculators"));
+}
+
+export async function fetchCalculatorSource(
+  slug: string
+): Promise<CalculatorSourceResponse> {
+  return parseJson<CalculatorSourceResponse>(
+    await fetch(`/api/calculators/${encodeURIComponent(slug)}/source`)
+  );
 }
 
 export async function fetchRuns(): Promise<RunsResponse> {
