@@ -87,6 +87,50 @@ def anion_gap(*, sodium_meq: float, chloride_meq: float, bicarbonate_meq: float)
     return sodium_meq - (chloride_meq + bicarbonate_meq)
 
 
+def albumin_corrected_anion_gap(
+    *,
+    sodium_meq: float,
+    chloride_meq: float,
+    bicarbonate_meq: float,
+    albumin_gdl: float,
+) -> float:
+    """Compute Albumin-Corrected Anion Gap (mEq/L): (Na - (Cl + HCO3)) + 2.5 * (4.0 - Alb)."""
+    return anion_gap(
+        sodium_meq=sodium_meq,
+        chloride_meq=chloride_meq,
+        bicarbonate_meq=bicarbonate_meq,
+    ) + 2.5 * (4.0 - albumin_gdl)
+
+
+def delta_gap(
+    *,
+    sodium_meq: float,
+    chloride_meq: float,
+    bicarbonate_meq: float,
+) -> float:
+    """Compute standard Delta Gap (mEq/L) per MedCalc-Bench ID 63: (Na - (Cl + HCO3)) - 12.0.
+
+    Note: Distinct from Delta-Delta ((AG - 12) - (24 - HCO3)) and
+    Delta Ratio ((AG - 12) / (24 - HCO3)).
+    """
+    return anion_gap(
+        sodium_meq=sodium_meq,
+        chloride_meq=chloride_meq,
+        bicarbonate_meq=bicarbonate_meq,
+    ) - 12.0
+
+
+def maintenance_fluids_421(*, weight_kg: float) -> float:
+    """Compute Holliday-Segar 4-2-1 maintenance IV fluid rate (mL/hr) per MedCalc-Bench ID 22."""
+    if weight_kg <= 0.0:
+        raise ValueError(f"weight_kg must be positive, got {weight_kg}")
+    if weight_kg <= 10.0:
+        return 4.0 * weight_kg
+    if weight_kg <= 20.0:
+        return 40.0 + 2.0 * (weight_kg - 10.0)
+    return 60.0 + 1.0 * (weight_kg - 20.0)
+
+
 def corrected_sodium(*, sodium_meq: float, glucose_mgdl: float) -> float:
     """Compute hyperglycemia-corrected serum sodium (mEq/L) via the Katz (1973) formula.
 
@@ -228,6 +272,36 @@ def _run_fena(params: Mapping[str, ParamValue]) -> CalculationResult:
             serum_sodium_meq=req_float(params, "sodium"),
             urine_creatinine_mgdl=req_float(params, "urine_creatinine"),
         ),
+        [],
+    )
+
+
+def _run_albumin_corrected_anion_gap(params: Mapping[str, ParamValue]) -> CalculationResult:
+    return (
+        albumin_corrected_anion_gap(
+            sodium_meq=req_float(params, "sodium"),
+            chloride_meq=req_float(params, "chloride"),
+            bicarbonate_meq=req_float(params, "bicarbonate"),
+            albumin_gdl=req_float(params, "albumin"),
+        ),
+        [],
+    )
+
+
+def _run_delta_gap(params: Mapping[str, ParamValue]) -> CalculationResult:
+    return (
+        delta_gap(
+            sodium_meq=req_float(params, "sodium"),
+            chloride_meq=req_float(params, "chloride"),
+            bicarbonate_meq=req_float(params, "bicarbonate"),
+        ),
+        [],
+    )
+
+
+def _run_maintenance_fluids_421(params: Mapping[str, ParamValue]) -> CalculationResult:
+    return (
+        maintenance_fluids_421(weight_kg=req_float(params, "weight")),
         [],
     )
 
@@ -401,5 +475,52 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
             ),
         ),
         handler=_run_fena,
+    ),
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="albumin_corrected_anion_gap",
+            medcalc_id=65,
+            display_name="Albumin Corrected Anion Gap",
+            category="formula",
+            adult_validated=False,
+            age_group_default="all_ages",
+            fields=(
+                make_num("sodium", "sodium", "mEq/L", "Serum sodium."),
+                make_num("chloride", "chloride", "mEq/L", "Serum chloride."),
+                make_num("bicarbonate", "bicarbonate", "mEq/L", "Serum bicarbonate (HCO3-)."),
+                make_num("albumin", "albumin", "g/dL", "Serum albumin."),
+            ),
+        ),
+        handler=_run_albumin_corrected_anion_gap,
+    ),
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="delta_gap",
+            medcalc_id=63,
+            display_name="Delta Gap",
+            category="formula",
+            adult_validated=False,
+            age_group_default="all_ages",
+            fields=(
+                make_num("sodium", "sodium", "mEq/L", "Serum sodium."),
+                make_num("chloride", "chloride", "mEq/L", "Serum chloride."),
+                make_num("bicarbonate", "bicarbonate", "mEq/L", "Serum bicarbonate (HCO3-)."),
+            ),
+        ),
+        handler=_run_delta_gap,
+    ),
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="maintenance_fluids_421",
+            medcalc_id=22,
+            display_name="Maintenance Fluids (Holliday-Segar 4-2-1 Rule)",
+            category="formula",
+            adult_validated=False,
+            age_group_default="all_ages",
+            fields=(
+                make_num("weight", "weight", "kg", "Patient body weight."),
+            ),
+        ),
+        handler=_run_maintenance_fluids_421,
     ),
 )

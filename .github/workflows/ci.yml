@@ -54,3 +54,20 @@ jobs:
           assert specs and all(specs.values()), f'Missing packaged specs: {specs}'
           print('Wheel smoke OK:', specs)
           ")
+
+  workbench-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: workbench/package-lock.json
+
+      - name: Install & build workbench
+        working-directory: workbench
+        run: npm ci && npm run build

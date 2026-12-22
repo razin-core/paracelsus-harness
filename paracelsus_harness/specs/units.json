@@ -406,6 +406,181 @@
           "offset": 0.0
         }
       }
+    },
+    "pao2": {
+      "canonical_unit": "mmHg",
+      "conversions": {
+        "mmHg": {
+          "aliases": ["mmHg", "mmhg", "mm Hg", "mm hg", "torr"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "kPa": {
+          "aliases": ["kPa", "kpa"],
+          "scale": 7.50062,
+          "offset": 0.0
+        }
+      }
+    },
+    "fio2": {
+      "canonical_unit": "fraction",
+      "conversions": {
+        "fraction": {
+          "aliases": ["fraction", "", "dimensionless", "ratio"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "%": {
+          "aliases": ["%", "percent", "pct"],
+          "scale": 0.01,
+          "offset": 0.0
+        }
+      }
+    },
+    "mcv": {
+      "canonical_unit": "fL",
+      "conversions": {
+        "fL": {
+          "aliases": ["fL", "fl", "femtoliter", "femtoliters", "um^3", "µm^3"],
+          "scale": 1.0,
+          "offset": 0.0
+        }
+      }
+    },
+    "rbc": {
+      "canonical_unit": "10^6/uL",
+      "conversions": {
+        "10^6/uL": {
+          "aliases": ["10^6/uL", "10^6/ul", "x10^6/uL", "x10^6/ul", "M/uL", "M/ul", "million/uL", "10^12/L", "10^12/l", "x10^12/L", "x10^12/l"],
+          "scale": 1.0,
+          "offset": 0.0
+        }
+      }
+    },
+    "ast": {
+      "canonical_unit": "U/L",
+      "conversions": {
+        "U/L": {
+          "aliases": ["U/L", "u/l", "IU/L", "iu/l", "units/L"],
+          "scale": 1.0,
+          "offset": 0.0
+        }
+      }
+    },
+    "alt": {
+      "canonical_unit": "U/L",
+      "conversions": {
+        "U/L": {
+          "aliases": ["U/L", "u/l", "IU/L", "iu/l", "units/L"],
+          "scale": 1.0,
+          "offset": 0.0
+        }
+      }
+    },
+    "platelets": {
+      "canonical_unit": "10^9/L",
+      "conversions": {
+        "10^9/L": {
+          "aliases": ["10^9/L", "10^9/l", "x10^9/L", "x10^9/l", "10^3/uL", "10^3/ul", "x10^3/uL", "x10^3/ul", "K/uL", "k/ul", "thousand/uL", "G/L"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "/uL": {
+          "aliases": ["/uL", "/ul", "cells/uL", "/mm3", "/mm^3"],
+          "scale": 0.001,
+          "offset": 0.0
+        }
+      }
+    },
+    "tbsa": {
+      "canonical_unit": "%",
+      "conversions": {
+        "%": {
+          "aliases": ["%", "percent", "pct"],
+          "scale": 1.0,
+          "offset": 0.0
+        }
+      }
+    },
+    "paco2": {
+      "canonical_unit": "mmHg",
+      "conversions": {
+        "mmHg": {
+          "aliases": ["mmHg", "mmhg", "mm Hg", "mm hg", "torr"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "kPa": {
+          "aliases": ["kPa", "kpa"],
+          "scale": 7.50062,
+          "offset": 0.0
+        }
+      }
+    },
+    "wbc": {
+      "canonical_unit": "10^9/L",
+      "conversions": {
+        "10^9/L": {
+          "aliases": ["10^9/L", "10^9/l", "x10^9/L", "x10^9/l", "10^3/uL", "10^3/ul", "x10^3/uL", "x10^3/ul", "K/uL", "k/ul", "thousand/uL", "G/L"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "/uL": {
+          "aliases": ["/uL", "/ul", "cells/uL", "/mm3", "/mm^3"],
+          "scale": 0.001,
+          "offset": 0.0
+        }
+      }
+    },
+    "bands_percent": {
+      "canonical_unit": "%",
+      "conversions": {
+        "%": {
+          "aliases": ["%", "percent", "pct"],
+          "scale": 1.0,
+          "offset": 0.0
+        }
+      }
+    },
+    "pt_prolongation": {
+      "canonical_unit": "sec",
+      "conversions": {
+        "sec": {
+          "aliases": ["s", "sec", "secs", "second", "seconds", "с"],
+          "scale": 1.0,
+          "offset": 0.0
+        }
+      }
+    },
+    "fibrinogen": {
+      "canonical_unit": "mg/dL",
+      "conversions": {
+        "mg/dL": {
+          "aliases": ["mg/dL", "mg/dl"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "g/L": {
+          "aliases": ["g/L", "g/l", "г/л"],
+          "scale": 100.0,
+          "offset": 0.0
+        }
+      }
+    },
+    "hemoglobin": {
+      "canonical_unit": "g/dL",
+      "conversions": {
+        "g/dL": {
+          "aliases": ["g/dL", "g/dl", "gm/dL", "gm/dl"],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "g/L": {
+          "aliases": ["g/L", "g/l", "г/л"],
+          "scale": 0.1,
+          "offset": 0.0
+        }
+      }
     }
   }
 }

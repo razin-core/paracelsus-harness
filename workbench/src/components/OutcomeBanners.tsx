@@ -529,14 +529,12 @@ export function OutcomeBanners({
                   type="button"
                   className="btn btn-ghost btn-xs"
                   onClick={() => {
-                    setShowOverrideForm((prev) => {
-                      const next = !prev;
-                      if (next) {
-                        setOverrideVal("");
-                        setOverrideBool(null);
-                      }
-                      return next;
-                    });
+                    const next = !showOverrideForm;
+                    setShowOverrideForm(next);
+                    if (next) {
+                      setOverrideVal("");
+                      setOverrideBool(null);
+                    }
                     setSelectedOverrideField(activeOverrideField);
                     setOverrideUnit(targetInfo?.canonical_unit ?? targetUnits[0]);
                     setConfirmOverwrite(false);

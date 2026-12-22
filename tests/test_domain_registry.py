@@ -28,7 +28,7 @@ def test_domain_registry_and_dispatch_1_to_1_parity() -> None:
         hematology,
     }
     assert set(CALCULATOR_DISPATCH.keys()) == set(CALCULATOR_REGISTRY.keys())
-    assert len(CALCULATOR_REGISTRY) == 20
+    assert len(CALCULATOR_REGISTRY) == 35
     # Every domain analyte anchor is merged into ANALYTE_ANCHOR_PATTERNS
     for expected in (
         "creatinine",

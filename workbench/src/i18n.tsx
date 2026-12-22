@@ -119,6 +119,81 @@ const CALCULATOR_NAMES: Record<string, Record<Locale, string>> = {
     uk: "Площа поверхні тіла (Мостеллер / BSA)",
     ru: "Площадь поверхности тела (Мостеллер / BSA)",
   },
+  shock_index: {
+    en: "Shock Index (HR / SBP)",
+    uk: "Шоковий індекс (ЧСС / САТ)",
+    ru: "Шоковый индекс (ЧСС / САД)",
+  },
+  pao2_fio2: {
+    en: "PaO2/FiO2 Ratio (P/F Ratio)",
+    uk: "Індекс оксигенації PaO2/FiO2",
+    ru: "Индекс оксигенации PaO2/FiO2",
+  },
+  mentzer_index: {
+    en: "Mentzer Index (MCV / RBC)",
+    uk: "Індекс Менцера (MCV / RBC)",
+    ru: "Индекс Менцера (MCV / RBC)",
+  },
+  fib_4: {
+    en: "Fibrosis-4 (FIB-4) Index",
+    uk: "Індекс фіброзу печінки FIB-4",
+    ru: "Индекс фиброза печени FIB-4",
+  },
+  albumin_corrected_anion_gap: {
+    en: "Albumin-Corrected Anion Gap",
+    uk: "Аніонний інтервал із корекцією на альбумін",
+    ru: "Анионный интервал с коррекцией на альбумин",
+  },
+  delta_gap: {
+    en: "Delta Gap (AG − 12)",
+    uk: "Дельта-інтервал (Delta Gap)",
+    ru: "Дельта-интервал (Delta Gap)",
+  },
+  parkland_burns: {
+    en: "Parkland Formula for Burns (24h)",
+    uk: "Формула Паркланда при опіках (24 год)",
+    ru: "Формула Паркланда при ожогах (24 ч)",
+  },
+  maintenance_fluids_421: {
+    en: "Maintenance Fluids (Holliday–Segar 4-2-1)",
+    uk: "Базова інфузійна терапія (правило 4-2-1)",
+    ru: "Поддерживающая инфузия (правило 4-2-1)",
+  },
+  sirs: {
+    en: "SIRS Criteria (Sepsis Screening)",
+    uk: "Критерії SIRS",
+    ru: "Критерии SIRS",
+  },
+  qsofa: {
+    en: "qSOFA (Quick SOFA)",
+    uk: "Шкала qSOFA",
+    ru: "Шкала qSOFA",
+  },
+  gcs: {
+    en: "Glasgow Coma Scale (GCS)",
+    uk: "Шкала коми Глазго (GCS)",
+    ru: "Шкала комы Глазго (GCS)",
+  },
+  bisap: {
+    en: "BISAP Score (Pancreatitis)",
+    uk: "Шкала BISAP (гострий панкреатит)",
+    ru: "Шкала BISAP (острый панкреатит)",
+  },
+  isth_dic: {
+    en: "ISTH Criteria for Overt DIC",
+    uk: "Шкала ISTH (ДВЗ-синдром)",
+    ru: "Шкала ISTH (ДВС-синдром)",
+  },
+  child_pugh: {
+    en: "Child-Pugh Score (Cirrhosis)",
+    uk: "Шкала Чайлда–П'ю (цироз печінки)",
+    ru: "Шкала Чайлда–Пью (цирроз печени)",
+  },
+  glasgow_blatchford: {
+    en: "Glasgow-Blatchford Bleeding Score (GBS)",
+    uk: "Шкала Глазго–Блатчфорда (ШКК / GBS)",
+    ru: "Шкала Глазго–Блатчфорда (ЖКК / GBS)",
+  },
 };
 
 const TRANSLATIONS = {

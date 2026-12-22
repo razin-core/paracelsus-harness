@@ -428,6 +428,94 @@
       "a&o",
       "aaox*",
       "gcs"
+    ],
+    "altered_mentation": [
+      "confus*",
+      "disorient*",
+      "altered mental",
+      "altered mentation",
+      "altered consciousness",
+      "ams",
+      "deliri*",
+      "letharg*",
+      "obtund*",
+      "somnol*",
+      "encephalopath*",
+      "glasgow coma",
+      "gcs",
+      "alert",
+      "oriented",
+      "a&o"
+    ],
+    "impaired_mental_status": [
+      "confus*",
+      "disorient*",
+      "altered mental",
+      "altered mentation",
+      "impaired mental",
+      "ams",
+      "deliri*",
+      "letharg*",
+      "obtund*",
+      "somnol*",
+      "coma",
+      "gcs",
+      "alert",
+      "oriented",
+      "a&o"
+    ],
+    "sirs_criteria_met": [
+      "sirs",
+      "systemic inflammatory",
+      "fever",
+      "hypotherm*",
+      "tachycard*",
+      "tachypne*",
+      "leukocytos*",
+      "leukopen*"
+    ],
+    "pleural_effusion": [
+      "pleural effusion",
+      "effusion",
+      "blunting of costophrenic",
+      "costophrenic angle",
+      "chest x-ray",
+      "cxr",
+      "thoracic ct"
+    ],
+    "melena": [
+      "melena",
+      "melenic",
+      "tarry stool",
+      "black stool",
+      "dark stool",
+      "gi bleed"
+    ],
+    "syncope": [
+      "syncop*",
+      "faint*",
+      "passed out",
+      "loss of consciousness",
+      "loc"
+    ],
+    "hepatic_disease": [
+      "liver",
+      "hepatic",
+      "cirrhosis",
+      "hepatitis",
+      "portal hypertension",
+      "varices",
+      "ascites"
+    ],
+    "cardiac_failure": [
+      "heart failure",
+      "chf",
+      "hfref",
+      "hfpef",
+      "cardiac failure",
+      "ventricular dysfunction",
+      "ejection fraction",
+      "cardiomyopathy"
     ]
   }
 }
