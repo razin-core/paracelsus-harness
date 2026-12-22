@@ -41,6 +41,7 @@ ViolationCode = Literal[
     "cross_field_inconsistency",
     "population_mismatch_strict",
     "incomplete_criteria_strict",
+    "adapter_terminal_error",
 ]
 GateStatus = Literal["PASS", "PASS_WITH_FLAGS", "REJECT_REPAIRABLE", "ABSTAIN_MISSING"]
 
@@ -241,6 +242,7 @@ class EngineOutput(BaseModel):
     unmentioned_fields: list[str] = Field(default_factory=list)
     parameter_provenance: dict[str, ParameterSource] = Field(default_factory=dict)
     clinical_flags: list[ClinicalFlag] = Field(default_factory=list)
+    terminal_error_code: str | None = None
     turns: list[TurnTrace]
 
 

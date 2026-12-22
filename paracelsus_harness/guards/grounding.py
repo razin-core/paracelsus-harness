@@ -75,6 +75,49 @@ _TARGET_MARKERS: tuple[str, ...] = (
     "normal limit is",
 )
 
+_WEIGHT_DELTA_RIGHT_RE = re.compile(
+    r"^\s*(?:of\s+)?"
+    r"(?:(?:unintentional|intentional|recent|progressive|significant|marked|gradual|"
+    r"further|additional|documented|reported)\s+)*"
+    r"(?:weight[\s-]+)?(?:loss|gain|reduction|decrease|change)\b",
+    re.IGNORECASE,
+)
+_WEIGHT_DELTA_LEFT_RE = re.compile(
+    r"(?:"
+    r"\b(?:lost|gained|losing|gaining|down|dropped|"
+    r"decreased(?:\s+by)?|reduced(?:\s+by)?|increased(?:\s+by)?)\s+"
+    r"(?:about|approx\.?|approximately|nearly|almost|over|around|~)?\s*[-+]?\s*$"
+    r"|\b(?:weight[\s-]+(?:loss|gain|reduction|decrease|change)|delta[\s-]+weight|"
+    r"loss|gain|decrease|reduction|increase)\s+of\s*"
+    r"(?:about|approx\.?|approximately|nearly|almost|over|around|~)?\s*[-+]?\s*$"
+    r"|\b(?:delta[\s-]+weight|weight[\s-]+(?:loss|gain|reduction|decrease|change))\s*[:=]?\s*[-+]?\s*$"
+    r")",
+    re.IGNORECASE,
+)
+_WEIGHT_DELTA_IN_QUOTE_RE = re.compile(
+    r"\b(?:weight[\s-]+(?:loss|gain|reduction|decrease|change)|delta[\s-]+weight|"
+    r"lost\s+\d|gained\s+\d|down\s+\d|dropped\s+\d)\b",
+    re.IGNORECASE,
+)
+_BIRTH_WEIGHT_DIRECT_LEFT_RE = re.compile(
+    r"\bborn\s+at(?:\s+(?:a\s+)?weight\s+of)?\s*"
+    r"(?:about|approx\.?|approximately|~)?\s*$",
+    re.IGNORECASE,
+)
+_BIRTH_WEIGHT_LABEL_LEFT_RE = re.compile(
+    r"\b(?:birth\s*weight|birthweight|weight\s+at\s+birth)\b[^.;,]*$",
+    re.IGNORECASE,
+)
+_BIRTH_WEIGHT_CLAUSE_BREAK_RE = re.compile(
+    r"\b(?:and|but|now|current(?:ly)?)\b",
+    re.IGNORECASE,
+)
+_BIRTH_WEIGHT_RIGHT_RE = re.compile(r"^\s*at\s+birth\b", re.IGNORECASE)
+_BIRTH_WEIGHT_IN_QUOTE_RE = re.compile(
+    r"\b(?:birth\s*weight|birthweight|weight\s+at\s+birth|at\s+birth|born\s+at)\b",
+    re.IGNORECASE,
+)
+
 _POST_TREATMENT_MARKERS: tuple[str, ...] = (
     "at discharge",
     "on discharge",
@@ -158,22 +201,70 @@ def normalize_for_grounding(text: str) -> str:
     return normalized
 
 
+def _find_all_spans(
+    norm_note: str,
+    norm_to_orig: list[int],
+    raw_quote: str,
+) -> list[tuple[int, int, int, int]]:
+    """Find all occurrences of normalized quote in norm_note."""
+    norm_quote = normalize_for_grounding(raw_quote)
+    if not norm_quote:
+        return []
+    spans: list[tuple[int, int, int, int]] = []
+    start = 0
+    while True:
+        idx = norm_note.find(norm_quote, start)
+        if idx == -1:
+            break
+        norm_end = idx + len(norm_quote)
+        orig_start = norm_to_orig[idx]
+        orig_end = norm_to_orig[norm_end - 1] + 1
+        spans.append((idx, norm_end, orig_start, orig_end))
+        start = idx + 1
+    return spans
+
+
+def _is_disallowed_weight_context(
+    norm_note: str,
+    norm_start: int,
+    norm_end: int,
+) -> tuple[bool, str]:
+    """Return (True, reason) if weight span is a weight delta or birth-weight history."""
+    norm_quote = norm_note[norm_start:norm_end]
+    left_ctx = left_sentence_window(norm_note, norm_start, max_chars=55)
+    right_ctx = right_sentence_window(norm_note, norm_end, max_chars=55)
+
+    bw_label_match = _BIRTH_WEIGHT_LABEL_LEFT_RE.search(left_ctx)
+    has_bw_label_left = bool(
+        bw_label_match
+        and not _BIRTH_WEIGHT_CLAUSE_BREAK_RE.search(left_ctx[bw_label_match.end() :])
+    )
+    if (
+        _BIRTH_WEIGHT_IN_QUOTE_RE.search(norm_quote)
+        or _BIRTH_WEIGHT_DIRECT_LEFT_RE.search(left_ctx)
+        or has_bw_label_left
+        or _BIRTH_WEIGHT_RIGHT_RE.search(right_ctx)
+    ):
+        return True, "historical birth weight rather than current patient weight"
+
+    if (
+        _WEIGHT_DELTA_IN_QUOTE_RE.search(norm_quote)
+        or _WEIGHT_DELTA_RIGHT_RE.search(right_ctx)
+        or _WEIGHT_DELTA_LEFT_RE.search(left_ctx)
+    ):
+        return True, "weight change/loss/gain delta rather than current patient weight"
+
+    return False, ""
+
+
 def _find_span(
     norm_note: str,
     norm_to_orig: list[int],
     raw_quote: str,
 ) -> tuple[int, int, int, int] | None:
     """Find normalized quote in norm_note; return (norm_start, norm_end, orig_start, orig_end)."""
-    norm_quote = normalize_for_grounding(raw_quote)
-    if not norm_quote:
-        return None
-    idx = norm_note.find(norm_quote)
-    if idx == -1:
-        return None
-    norm_end = idx + len(norm_quote)
-    orig_start = norm_to_orig[idx]
-    orig_end = norm_to_orig[norm_end - 1] + 1
-    return idx, norm_end, orig_start, orig_end
+    spans = _find_all_spans(norm_note, norm_to_orig, raw_quote)
+    return spans[0] if spans else None
 
 
 def _alias_in_quote(norm_quote: str, alias: str) -> bool:
@@ -340,20 +431,64 @@ def _validate_numeric_field(
         )
         return
 
-    span = _find_span(norm_note, norm_to_orig, raw_quote)
-    if span is None:
-        violations.append(
-            GuardViolation(
-                gate="grounding_guard",
-                field_name=policy.name,
-                code="quote_not_found",
-                message=f"raw_quote for '{policy.name}' was not found verbatim in Patient Note.",
-                extracted_value=raw_value,
-                extracted_unit=raw_unit,
-                raw_quote=raw_quote,
+    if policy.analyte_id == "weight":
+        all_spans = _find_all_spans(norm_note, norm_to_orig, raw_quote)
+        if not all_spans:
+            violations.append(
+                GuardViolation(
+                    gate="grounding_guard",
+                    field_name=policy.name,
+                    code="quote_not_found",
+                    message=(
+                        f"raw_quote for '{policy.name}' was not found verbatim in Patient Note."
+                    ),
+                    extracted_value=raw_value,
+                    extracted_unit=raw_unit,
+                    raw_quote=raw_quote,
+                )
             )
-        )
-        return
+            return
+        span = None
+        disallowed_reason = ""
+        for candidate in all_spans:
+            bad, reason = _is_disallowed_weight_context(norm_note, candidate[0], candidate[1])
+            if not bad:
+                span = candidate
+                break
+            if not disallowed_reason:
+                disallowed_reason = reason
+        if span is None:
+            violations.append(
+                GuardViolation(
+                    gate="grounding_guard",
+                    field_name=policy.name,
+                    code="non_patient_target_value",
+                    message=(
+                        f"Quote for '{policy.name}' refers to {disallowed_reason}."
+                    ),
+                    extracted_value=raw_value,
+                    extracted_unit=raw_unit,
+                    raw_quote=raw_quote,
+                )
+            )
+            return
+    else:
+        span = _find_span(norm_note, norm_to_orig, raw_quote)
+        if span is None:
+            violations.append(
+                GuardViolation(
+                    gate="grounding_guard",
+                    field_name=policy.name,
+                    code="quote_not_found",
+                    message=(
+                        f"raw_quote for '{policy.name}' was not found verbatim in Patient Note."
+                    ),
+                    extracted_value=raw_value,
+                    extracted_unit=raw_unit,
+                    raw_quote=raw_quote,
+                )
+            )
+            return
 
     norm_start, norm_end, orig_start, orig_end = span
     norm_quote = norm_note[norm_start:norm_end]

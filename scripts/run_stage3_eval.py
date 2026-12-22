@@ -379,6 +379,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    def _pkg_ver(name: str) -> str | None:
+        import importlib.metadata
+
+        try:
+            return importlib.metadata.version(name)
+        except importlib.metadata.PackageNotFoundError:
+            return None
+
     args.output_dir.mkdir(parents=True, exist_ok=True)
     manifest = {
         "model_label": args.model_label,
@@ -392,6 +400,9 @@ def main(argv: list[str] | None = None) -> int:
             args.adapter_path / "adapter_model.safetensors" if args.adapter_path else None
         ),
         "llama_server_version": args.llama_server_version,
+        "transformers_version": _pkg_ver("transformers"),
+        "peft_version": _pkg_ver("peft"),
+        "torch_version": _pkg_ver("torch"),
         "max_repair_turns": args.max_repair_turns,
         "temperature_turn0": 0.0,
         "enable_thinking": False,

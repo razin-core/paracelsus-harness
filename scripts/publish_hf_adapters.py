@@ -112,7 +112,7 @@ Standalone PEFT LoRA adapter (`adapter_model.safetensors` only) trained on top o
 - **Base model:** `google/gemma-4-E2B-it` (`Apache-2.0`)
 - **Method:** Supervised Fine-Tuning (SFT) on `552` deterministically verified teacher/augmented traces (`sft_distill_v3.jsonl`, zero violations, zero overlap with `dev`, `holdout`, or `external_ood`)
 - **Precision:** `bf16` (`--no-use-4bit`)
-- **LoRA config:** `r=8`, `alpha=16`, `lr=2e-4`, `2` epochs
+- **LoRA config:** `r=8`, `alpha=16`, `lora_dropout=0.05`, `lr=2e-4`, `2` epochs (`peft_version: "0.22.0"`, vision/audio encoders frozen — LoRA targets `model.language_model.layers.*` only)
 - **Adapter SHA-256 (`adapter_model.safetensors`):** `{adapter_sha256}`
 - **Dev Quality Gate (`eval_dev`, n=50):** `92.0%` valid JSON, `80.0%` unanswerable abstain, `+0.5430` mean reward (`objective_core`: `100.0%` valid JSON, `73.1%` exact, `84.6%` abstain, `+0.7872` mean reward)
 
@@ -182,7 +182,7 @@ Use of this adapter with `google/medgemma-2-E4B-it` is governed by the [Google H
 - **Base model:** `google/medgemma-2-E4B-it` (`HAI-DEF`)
 - **Method:** Supervised Fine-Tuning (SFT) on `552` deterministically verified teacher/augmented traces (`sft_distill_v3.jsonl`, zero violations, zero overlap with `dev`, `holdout`, or `external_ood`)
 - **Precision:** `bf16` (`--no-use-4bit`)
-- **LoRA config:** `r=8`, `alpha=16`, `lr=2e-4`, `2` epochs
+- **LoRA config:** `r=8`, `alpha=16`, `lora_dropout=0.05`, `lr=2e-4`, `2` epochs (`peft_version: "0.22.0"`, vision/audio encoders frozen — LoRA targets `model.language_model.layers.*` only)
 - **Stage 2B On-Policy Audit (`SKIP_DPO`):** `0.00%` invalid JSON and `0.77%` (`4/520`) unanswerable hallucination across `1,380` unseen rollouts — confirming SFT alone suffices without RL/DPO.
 - **Adapter SHA-256 (`adapter_model.safetensors`):** `{adapter_sha256}`
 
@@ -191,11 +191,12 @@ Use of this adapter with `google/medgemma-2-E4B-it` is governed by the [Google H
 {STAGE3_TABLE_MD}
 
 - **vs `e4b_raw` (Holdout n=240):** `+17.08%` Turn-0 Clean Pass (`42` wins vs `1` loss, `p = 1e-11`), `2.11x` faster median latency (`10.4s -> 4.9s`, `p = 2.73e-70`), `+0.0682` Mean Reward (95% CI `[+0.0211, +0.1154]`), `-2.78%` False Abstain in Block A (`0` regressions), `0.0%` FAR on External OOD (`36`).
+- **vs `e2b_sft_v3` (Holdout n=240):** Retains a statistically significant `Mean Reward` advantage (`+0.670` vs `+0.649`, exact sign-test `p = 0.0151`) on multi-criteria scales (`meld_na_2016`, `wells_pe`) and half the FAR inside the unconditioned Gate 1/3 weight blind spot on `Synthetic Unans` (`8.3%` vs `16.7%`).
 
-## Quickstart (`peft` + `paracelsus-harness`, requires `transformers>=5.5.0`)
+## Quickstart (`peft` + `paracelsus-harness`, requires `transformers>=5.16.1`)
 
 ```python
-# Requires transformers>=5.5.0 and peft
+# Requires transformers>=5.16.1 and peft>=0.22.0
 from peft import PeftModel
 from transformers import AutoModelForMultimodalLM, AutoProcessor
 

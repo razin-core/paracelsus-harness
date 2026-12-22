@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import importlib.metadata
+import logging
 import time
+from pathlib import Path
 from types import ModuleType, TracebackType
 from typing import Any, Literal
 
 from paracelsus_harness.adapters.base import AdapterResponse
 from paracelsus_harness.models import TurnMetrics
 
+logger = logging.getLogger(__name__)
+
 LiteRTBackendName = Literal["cpu", "gpu", "npu"]
 _INSTALL_HINT = "LiteRT-LM support requires optional extra: uv sync --extra litert"
+_SHA256_CACHE: dict[tuple[str, int, int], str] = {}
 
 
 def _import_litert_lm() -> ModuleType:
@@ -24,18 +30,59 @@ def _import_litert_lm() -> ModuleType:
 
 
 def _resolve_litert_version(litert_mod: ModuleType | None = None) -> str:
+    """Resolve LiteRT-LM version, preferring module `__version__` before dist metadata."""
+    if litert_mod is not None:
+        mod_ver = getattr(litert_mod, "__version__", None)
+        if isinstance(mod_ver, str) and mod_ver.strip():
+            return f"litert-lm/{mod_ver.strip()}"
     for dist_name in ("litert-lm", "litert-lm-api"):
         try:
             return f"litert-lm/{importlib.metadata.version(dist_name)}"
         except importlib.metadata.PackageNotFoundError:
             continue
-    if litert_mod is not None and isinstance(getattr(litert_mod, "__version__", None), str):
-        return f"litert-lm/{litert_mod.__version__}"
     return "litert-lm/unknown"
 
 
+def _compute_cached_sha256(path: Path) -> str | None:
+    """Compute and cache SHA-256 by `(resolved_path, size, mtime_ns)` when file exists."""
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    cache_key = (str(path.resolve()), st.st_size, st.st_mtime_ns)
+    cached = _SHA256_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    h = hashlib.sha256()
+    try:
+        with path.open("rb") as f:
+            for chunk in iter(lambda: f.read(1 << 20), b""):
+                h.update(chunk)
+    except OSError as exc:
+        logger.debug("Skipping LiteRT model SHA-256 computation: %s", type(exc).__name__)
+        return None
+    digest = h.hexdigest()
+    _SHA256_CACHE[cache_key] = digest
+    return digest
+
+
+def _classify_terminal_runtime_error(exc: RuntimeError) -> str | None:
+    """Classify narrow fail-closed resource/deadline RuntimeErrors; return None to re-raise."""
+    err_msg = str(exc)
+    err_lower = err_msg.lower()
+    if "RESOURCE_EXHAUSTED" in err_msg or "context window is full" in err_lower:
+        return "RESOURCE_EXHAUSTED"
+    if "DEADLINE_EXCEEDED" in err_msg:
+        return "DEADLINE_EXCEEDED"
+    if "FAILED_PRECONDITION" in err_msg and (
+        "available state entries" in err_lower or "context window" in err_lower
+    ):
+        return "STATE_ENTRIES_EXHAUSTED"
+    return None
+
+
 def _extract_message_text(message: Any) -> str:
-    """Extract raw assistant text from a LiteRT-LM Message or mapping."""
+    """Extract raw assistant text from a LiteRT-LM Message or mapping without repr fallbacks."""
     if isinstance(message, str):
         return message
     content: Any = None
@@ -48,6 +95,7 @@ def _extract_message_text(message: Any) -> str:
         return content
     if isinstance(content, list):
         parts: list[str] = []
+        unexpected_count = 0
         for item in content:
             if isinstance(item, str):
                 parts.append(item)
@@ -56,11 +104,31 @@ def _extract_message_text(message: Any) -> str:
             elif hasattr(item, "text") and isinstance(item.text, str):
                 parts.append(item.text)
             else:
-                parts.append(str(item))
+                unexpected_count += 1
+        if unexpected_count:
+            logger.warning(
+                "LiteRT message contained %d non-text content block(s); ignoring them.",
+                unexpected_count,
+            )
         return "".join(parts)
-    if content is not None:
-        return str(content)
-    return str(message)
+
+    logger.warning(
+        "LiteRT message had unexpected structure (%s); returning empty text.",
+        type(message).__name__,
+    )
+    return ""
+
+
+def _zero_metrics(total_latency_ms: float) -> TurnMetrics:
+    return TurnMetrics(
+        prompt_tokens=0,
+        completion_tokens=0,
+        cached_tokens=0,
+        prefill_ms=0.0,
+        decode_ms=0.0,
+        total_latency_ms=total_latency_ms,
+        decode_tok_s=0.0,
+    )
 
 
 def _extract_turn_metrics(conversation: Any, total_latency_ms: float) -> TurnMetrics:
@@ -88,8 +156,8 @@ def _extract_turn_metrics(conversation: Any, total_latency_ms: float) -> TurnMet
 
             if completion_tokens > 0 and decode_tok_s > 0.0:
                 decode_ms = (completion_tokens / decode_tok_s) * 1000.0
-        except Exception:
-            pass
+        except (AttributeError, TypeError, ValueError, RuntimeError) as exc:
+            logger.debug("Failed to read LiteRT benchmark metrics: %s", type(exc).__name__)
 
     return TurnMetrics(
         prompt_tokens=prompt_tokens,
@@ -107,19 +175,18 @@ class LiteRTAdapter:
 
     def __init__(
         self,
-        model_path: str | Any,
+        model_path: str | Path,
         *,
-        backend: LiteRTBackendName = "gpu",
+        backend: LiteRTBackendName = "cpu",
         max_num_tokens: int = 8192,
         enable_thinking: bool = False,
-        cache_dir: str | Any | None = None,
+        cache_dir: str | Path | None = None,
         no_repeat_ngram_size: int | None = 6,
         no_repeat_ngram_window: int = 16,
+        compute_sha256: bool = True,
         engine: Any | None = None,
         litert_module: ModuleType | None = None,
     ) -> None:
-        from pathlib import Path
-
         if backend not in {"cpu", "gpu", "npu"}:
             raise ValueError(f"Unsupported LiteRT backend: {backend!r}")
         if max_num_tokens <= 0:
@@ -130,7 +197,7 @@ class LiteRTAdapter:
             raise ValueError("no_repeat_ngram_window must be strictly positive.")
 
         resolved_path = Path(model_path)
-        if resolved_path.suffix != ".litertlm":
+        if resolved_path.suffix.lower() != ".litertlm":
             raise ValueError(
                 f"LiteRT model_path must have '.litertlm' extension, got: {resolved_path.name!r}"
             )
@@ -144,6 +211,9 @@ class LiteRTAdapter:
         self.cache_dir = Path(cache_dir) if cache_dir is not None else None
         self.no_repeat_ngram_size = no_repeat_ngram_size
         self.no_repeat_ngram_window = no_repeat_ngram_window
+        self.model_sha256: str | None = (
+            _compute_cached_sha256(resolved_path) if compute_sha256 else None
+        )
 
         self._owns_engine = engine is None
         self._litert_mod = litert_module
@@ -152,19 +222,37 @@ class LiteRTAdapter:
         else:
             mod = self._get_litert_module()
             backend_cls = getattr(mod.Backend, backend.upper())
-            self._engine = mod.Engine(
-                model_path=str(resolved_path),
-                backend=backend_cls(),
-                max_num_tokens=max_num_tokens,
-                cache_dir=str(self.cache_dir) if self.cache_dir is not None else None,
-                enable_benchmark=True,
-            )
+            try:
+                self._engine = mod.Engine(
+                    model_path=str(resolved_path),
+                    backend=backend_cls(),
+                    max_num_tokens=max_num_tokens,
+                    cache_dir=str(self.cache_dir) if self.cache_dir is not None else None,
+                    enable_benchmark=True,
+                )
+            except RuntimeError as exc:
+                if backend in {"gpu", "npu"}:
+                    raise RuntimeError(
+                        f"Failed to initialize LiteRT-LM on backend={backend!r}. "
+                        "Retry with --litert-device cpu."
+                    ) from exc
+                raise
 
-        self._runtime_version = _resolve_litert_version(self._litert_mod)
+        base_ver = _resolve_litert_version(self._litert_mod)
+        ngram_tag = (
+            f"ngram={self.no_repeat_ngram_size}x{self.no_repeat_ngram_window}"
+            if self.no_repeat_ngram_size is not None
+            else "ngram=off"
+        )
+        self._runtime_version = f"{base_ver} ({ngram_tag})"
+
         self._conversation: Any | None = None
         self._active_case_id: str | None = None
         self._active_system_prompt: str | None = None
         self._active_constrained: bool | None = None
+        self._active_temperature: float | None = None
+        self._active_max_tokens: int | None = None
+        self._active_history: list[tuple[str, str]] = []
         self._pending_case_id: str | None = None
         self._pending_turn_index: int = 0
 
@@ -184,24 +272,36 @@ class LiteRTAdapter:
     ) -> None:
         self.close()
 
-    def _close_conversation(self) -> None:
-        if self._conversation is not None:
-            close_fn = getattr(self._conversation, "close", None)
-            if callable(close_fn):
-                close_fn()
-            self._conversation = None
+    def _reset_conversation_state(self) -> None:
+        self._conversation = None
         self._active_case_id = None
         self._active_system_prompt = None
         self._active_constrained = None
+        self._active_temperature = None
+        self._active_max_tokens = None
+        self._active_history = []
+
+    def _close_conversation(self) -> None:
+        conv = self._conversation
+        try:
+            if conv is not None:
+                close_fn = getattr(conv, "close", None)
+                if callable(close_fn):
+                    close_fn()
+        finally:
+            self._reset_conversation_state()
 
     def close(self) -> None:
         """Close active conversation and underlying LiteRT-LM Engine if owned."""
-        self._close_conversation()
-        if self._owns_engine and self._engine is not None:
-            close_fn = getattr(self._engine, "close", None)
-            if callable(close_fn):
-                close_fn()
-            self._engine = None
+        try:
+            self._close_conversation()
+        finally:
+            if self._owns_engine and self._engine is not None:
+                eng = self._engine
+                self._engine = None
+                close_fn = getattr(eng, "close", None)
+                if callable(close_fn):
+                    close_fn()
 
     def set_context(self, case_id: str, turn_index: int = 0) -> None:
         """Track case/turn boundaries to isolate cases and reuse KV cache on repair turns."""
@@ -209,6 +309,25 @@ class LiteRTAdapter:
             self._close_conversation()
         self._pending_case_id = case_id
         self._pending_turn_index = turn_index
+
+    def _validate_messages(
+        self, messages: list[dict[str, str]]
+    ) -> tuple[str | None, list[tuple[str, str]], str]:
+        if not messages:
+            raise ValueError("messages must be non-empty.")
+        if messages[-1].get("role") != "user":
+            raise ValueError("Last message in messages must have role='user'.")
+        for idx, msg in enumerate(messages):
+            if idx > 0 and msg.get("role") == "system":
+                raise ValueError("role='system' is only allowed at index 0.")
+        has_system = messages[0].get("role") == "system"
+        system_prompt: str | None = messages[0]["content"] if has_system else None
+        prefix_start = 1 if has_system else 0
+        history_prefix = [
+            (m.get("role", ""), m.get("content", "")) for m in messages[prefix_start:-1]
+        ]
+        user_payload = messages[-1]["content"]
+        return system_prompt, history_prefix, user_payload
 
     def complete(
         self,
@@ -221,95 +340,139 @@ class LiteRTAdapter:
     ) -> AdapterResponse:
         """Execute a turn via LiteRT-LM Conversation with optional LLGuidance JSON schema."""
         del schema_name  # Not required by LiteRT-LM ResponseFormat.json()
-        if not messages:
-            raise ValueError("messages must be non-empty.")
-
-        mod = self._get_litert_module()
-        system_prompt: str | None = (
-            messages[0]["content"] if messages[0].get("role") == "system" else None
-        )
-        user_payload = messages[-1]["content"]
-        wants_constrained = json_schema is not None
-
-        thinking_cfg = mod.ThinkingConfig(
-            enable_thinking=self.enable_thinking,
-            thinking_token_budget=0 if not self.enable_thinking else -1,
-        )
-        sampler_cfg = mod.SamplerConfig(temperature=temperature)
-        constrained_cfg = (
-            mod.ConstrainedDecodingConfig(
-                enable=True,
-                provider=mod.LiteRtLmConstraintProviderType.LL_GUIDANCE,
-            )
-            if wants_constrained
-            else None
-        )
-
-        need_new_conv = (
-            self._conversation is None
-            or self._pending_turn_index == 0
-            or self._pending_case_id != self._active_case_id
-            or system_prompt != self._active_system_prompt
-            or wants_constrained != self._active_constrained
-        )
-
-        if need_new_conv:
-            self._close_conversation()
-            create_kwargs: dict[str, Any] = {
-                "system_message": system_prompt,
-                "thinking_config": thinking_cfg,
-                "sampler_config": sampler_cfg,
-                "max_output_tokens": max_tokens,
-            }
-            if constrained_cfg is not None:
-                create_kwargs["constrained_decoding_config"] = constrained_cfg
-            self._conversation = self._engine.create_conversation(**create_kwargs)
-            self._active_case_id = self._pending_case_id
-            self._active_system_prompt = system_prompt
-            self._active_constrained = wants_constrained
-
-        assert self._conversation is not None
-        send_kwargs: dict[str, Any] = {
-            "max_output_tokens": max_tokens,
-            "thinking_config": thinking_cfg,
-        }
-        if json_schema is not None:
-            send_kwargs["response_format"] = mod.ResponseFormat.json(json_schema)
-            if self.no_repeat_ngram_size is not None and hasattr(mod, "NoRepeatNgramConfig"):
-                send_kwargs["no_repeat_ngram_config"] = mod.NoRepeatNgramConfig(
-                    no_repeat_ngram_size=self.no_repeat_ngram_size,
-                    window_size=self.no_repeat_ngram_window,
-                )
-
-        t0 = time.perf_counter()
         try:
-            raw_message = self._conversation.send_message(user_payload, **send_kwargs)
-        except RuntimeError as exc:
-            elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            err_msg = str(exc)
-            err_lower = err_msg.lower()
-            if (
-                "RESOURCE_EXHAUSTED" in err_msg
-                or "DEADLINE_EXCEEDED" in err_msg
-                or "FAILED_PRECONDITION" in err_msg
-                or "context window is full" in err_lower
-                or "available state entries" in err_lower
-                or "timeout" in err_lower
-            ):
-                metrics = _extract_turn_metrics(self._conversation, elapsed_ms)
-                self._close_conversation()
-                return AdapterResponse(
-                    raw_text="",
-                    metrics=metrics,
-                    llama_server_version=self._runtime_version,
+            if max_tokens <= 0:
+                raise ValueError(f"max_tokens must be strictly positive, got {max_tokens}.")
+            if max_tokens > self.max_num_tokens:
+                raise ValueError(
+                    f"max_tokens ({max_tokens}) cannot exceed max_num_tokens "
+                    f"({self.max_num_tokens})."
                 )
-            raise
-        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            if self.enable_thinking and json_schema is not None:
+                raise ValueError(
+                    "enable_thinking=True cannot be combined with constrained JSON schema "
+                    "decoding in LiteRTAdapter."
+                )
 
-        raw_text = _extract_message_text(raw_message)
-        metrics = _extract_turn_metrics(self._conversation, elapsed_ms)
-        return AdapterResponse(
-            raw_text=raw_text,
-            metrics=metrics,
-            llama_server_version=self._runtime_version,
-        )
+            system_prompt, history_prefix, user_payload = self._validate_messages(messages)
+            mod = self._get_litert_module()
+            wants_constrained = json_schema is not None
+
+            if (
+                wants_constrained
+                and self.no_repeat_ngram_size is not None
+                and not hasattr(mod, "NoRepeatNgramConfig")
+            ):
+                raise RuntimeError(
+                    "LiteRT-LM module does not expose NoRepeatNgramConfig while "
+                    f"no_repeat_ngram_size={self.no_repeat_ngram_size} is enabled. "
+                    "Upgrade litert-lm or explicitly pass no_repeat_ngram_size=None."
+                )
+
+            thinking_cfg = mod.ThinkingConfig(
+                enable_thinking=self.enable_thinking,
+                thinking_token_budget=0 if not self.enable_thinking else -1,
+            )
+            sampler_cfg = mod.SamplerConfig(temperature=temperature)
+            constrained_cfg = (
+                mod.ConstrainedDecodingConfig(
+                    enable=True,
+                    provider=mod.LiteRtLmConstraintProviderType.LL_GUIDANCE,
+                )
+                if wants_constrained
+                else None
+            )
+
+            need_new_conv = (
+                self._conversation is None
+                or self._pending_turn_index == 0
+                or self._pending_case_id is None
+                or self._pending_case_id != self._active_case_id
+                or system_prompt != self._active_system_prompt
+                or wants_constrained != self._active_constrained
+                or temperature != self._active_temperature
+                or max_tokens != self._active_max_tokens
+                or history_prefix != self._active_history
+            )
+
+            t0 = time.perf_counter()
+            if need_new_conv:
+                self._close_conversation()
+                create_kwargs: dict[str, Any] = {
+                    "system_message": system_prompt,
+                    "thinking_config": thinking_cfg,
+                    "sampler_config": sampler_cfg,
+                    "max_output_tokens": max_tokens,
+                }
+                if constrained_cfg is not None:
+                    create_kwargs["constrained_decoding_config"] = constrained_cfg
+                try:
+                    self._conversation = self._engine.create_conversation(**create_kwargs)
+                except RuntimeError as exc:
+                    code = _classify_terminal_runtime_error(exc)
+                    if code is not None:
+                        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+                        logger.warning(
+                            "LiteRT create_conversation failed fail-closed (%s).", code
+                        )
+                        self._reset_conversation_state()
+                        return AdapterResponse(
+                            raw_text="",
+                            metrics=_zero_metrics(elapsed_ms),
+                            llama_server_version=self._runtime_version,
+                            terminal_error_code=code,
+                            model_sha256=self.model_sha256,
+                        )
+                    raise
+                self._active_case_id = self._pending_case_id
+                self._active_system_prompt = system_prompt
+                self._active_constrained = wants_constrained
+                self._active_temperature = temperature
+                self._active_max_tokens = max_tokens
+                self._active_history = list(history_prefix)
+
+            assert self._conversation is not None
+            send_kwargs: dict[str, Any] = {
+                "max_output_tokens": max_tokens,
+                "thinking_config": thinking_cfg,
+            }
+            if json_schema is not None:
+                send_kwargs["response_format"] = mod.ResponseFormat.json(json_schema)
+                if self.no_repeat_ngram_size is not None:
+                    send_kwargs["no_repeat_ngram_config"] = mod.NoRepeatNgramConfig(
+                        no_repeat_ngram_size=self.no_repeat_ngram_size,
+                        window_size=self.no_repeat_ngram_window,
+                    )
+
+            t_send = time.perf_counter()
+            try:
+                raw_message = self._conversation.send_message(user_payload, **send_kwargs)
+            except RuntimeError as exc:
+                code = _classify_terminal_runtime_error(exc)
+                if code is not None:
+                    elapsed_ms = (time.perf_counter() - t_send) * 1000.0
+                    logger.warning("LiteRT send_message failed fail-closed (%s).", code)
+                    self._close_conversation()
+                    return AdapterResponse(
+                        raw_text="",
+                        metrics=_zero_metrics(elapsed_ms),
+                        llama_server_version=self._runtime_version,
+                        terminal_error_code=code,
+                        model_sha256=self.model_sha256,
+                    )
+                raise
+            elapsed_ms = (time.perf_counter() - t_send) * 1000.0
+
+            raw_text = _extract_message_text(raw_message)
+            metrics = _extract_turn_metrics(self._conversation, elapsed_ms)
+            self._active_history.append(("user", user_payload))
+            self._active_history.append(("assistant", raw_text))
+            return AdapterResponse(
+                raw_text=raw_text,
+                metrics=metrics,
+                llama_server_version=self._runtime_version,
+                model_sha256=self.model_sha256,
+            )
+        finally:
+            self._pending_case_id = None
+            self._pending_turn_index = 0

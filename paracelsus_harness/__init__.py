@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-__version__ = "0.4.0"
+__version__ = "0.4.1"
 CALCULATOR_VERSION = "0.1.0"
-GUARD_VERSION = "0.3.1"
+GUARD_VERSION = "0.3.2"
 PROMPT_VERSION = "0.2.0"
 REGULATORY_DISCLAIMER = (
     "NON-DIAGNOSTIC / RESEARCH-ONLY (HAI-DEF): Not for clinical decision-making; "

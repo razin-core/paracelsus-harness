@@ -83,6 +83,21 @@ def _extract_z_answer(parsed: dict[str, Any] | None, mode: SchemaMode) -> float 
     return None
 
 
+def _adapter_terminal_guard_result(error_code: str) -> GuardResult:
+    return GuardResult(
+        status="ABSTAIN_MISSING",
+        passed=False,
+        violations=[
+            GuardViolation(
+                gate="grounding_guard",
+                field_name="__root__",
+                code="adapter_terminal_error",
+                message=f"Adapter terminated fail-closed with terminal error: {error_code}.",
+            )
+        ],
+    )
+
+
 def _invalid_json_guard_result(message: str) -> GuardResult:
     return GuardResult(
         status="REJECT_REPAIRABLE",
@@ -378,6 +393,8 @@ class ParacelsusEngine:
         turns: list[TurnTrace] = []
         last_guard: GuardResult | None = None
         last_server_version: str | None = None
+        effective_model_sha256: str | None = self.gguf_sha256
+        terminal_error_code: str | None = None
         turn0_z_answer: float | None = None
         prev_parameters: dict[str, Any] | None = None
         frozen_raw_fields: dict[str, Any] = {}
@@ -399,6 +416,12 @@ class ParacelsusEngine:
             )
             if response.llama_server_version is not None:
                 last_server_version = response.llama_server_version
+            if effective_model_sha256 is None and response.model_sha256 is not None:
+                effective_model_sha256 = response.model_sha256
+
+            is_terminal_adapter_error = response.terminal_error_code is not None
+            if is_terminal_adapter_error:
+                terminal_error_code = response.terminal_error_code
 
             valid_json, parsed = _parse_model_json(response.raw_text)
             if turn_index == 0:
@@ -407,7 +430,9 @@ class ParacelsusEngine:
             overwrites_blocked = 0
             effective_parameters: dict[str, Any] | None = None
 
-            if not valid_json or parsed is None:
+            if is_terminal_adapter_error and response.terminal_error_code is not None:
+                guard_result = _adapter_terminal_guard_result(response.terminal_error_code)
+            elif not valid_json or parsed is None:
                 guard_result = _invalid_json_guard_result(
                     "Model output is not a valid JSON object."
                 )
@@ -506,6 +531,7 @@ class ParacelsusEngine:
             feedback: str | None = None
             if (
                 not guard_result.passed
+                and not is_terminal_adapter_error
                 and not is_confirmed_missing
                 and not is_terminal_applicability
                 and not is_stalled_repeat
@@ -579,7 +605,7 @@ class ParacelsusEngine:
                         guard_version=GUARD_VERSION,
                         input_hash=compute_input_hash(spec.slug, patient_note),
                         llama_server_version=last_server_version,
-                        gguf_sha256=self.gguf_sha256,
+                        gguf_sha256=effective_model_sha256,
                         research_only=True,
                     ),
                     case_id=case_id,
@@ -600,7 +626,8 @@ class ParacelsusEngine:
                 )
 
             if (
-                is_confirmed_missing
+                is_terminal_adapter_error
+                or is_confirmed_missing
                 or is_stalled_repeat
                 or is_repeated_violation
                 or feedback is None
@@ -641,6 +668,7 @@ class ParacelsusEngine:
                 final_unmentioned,
             ),
             clinical_flags=final_flags,
+            terminal_error_code=terminal_error_code,
             turns=turns,
         )
 

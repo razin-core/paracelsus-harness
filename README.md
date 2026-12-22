@@ -15,7 +15,7 @@
 
 Deterministic clinical parameter extraction and verification harness for evaluating open-weight medical LLMs (`Gemma 4` vs `MedGemma 2`) across **20 versioned clinical calculators** (12 Tier-1 + 8 `v0.2.1` cardiology/nephrology calculators from `nsk7153/MedCalc-Bench-Verified`, plus a 36-case curated synthetic OOD & adversarial regression suite).
 
-## Architecture (`v0.3.0`, `GUARD_VERSION = 0.3.0`)
+## Architecture (`v0.4.1`, `GUARD_VERSION = 0.3.2`)
 
 1. **LLM Extraction Only:** The model extracts verbatim quotes (`raw_quote` / `raw_quotes`) and raw values/units via GBNF / `LL_GUIDANCE` constrained JSON Schema (`extraction_notes -> parameters -> [z_model_calculated_answer in eval mode]`). The model never performs final arithmetic or unit conversion.
 2. **Three Deterministic Gates:**
@@ -62,7 +62,7 @@ uv run paracelsus ui --host 127.0.0.1 --port 8080
 
 ## v0.4.0 — Stage 3 Evaluation (2×2 Scaling & Distillation)
 
-Evaluated on frozen core `edb5843` (`llama-server b13043`, `Q8_0` GGUF, `--reasoning-budget 0`, strict GBNF JSON Schema, `temp=0.0`, `K=2` repair loop, `strict_clinical`). Full 2×2 report, paired McNemar/bootstrap tests (`B=10000`, `seed=42`), and per-calculator breakdowns: [docs/ablation_v0.4/report.md](docs/ablation_v0.4/report.md).
+Evaluated on frozen core `edb5843` (`llama-server b13043`, `Q8_0` GGUF, `--reasoning-budget 0`, strict GBNF JSON Schema, `temp=0.0`, `K=2` repair loop, `strict_clinical`). Full 2×2 report, paired McNemar/bootstrap tests (`B=10000`, `seed=42`), and per-calculator breakdowns: [docs/ablation_v0.4/report.md](docs/ablation_v0.4/report.md) · [GitHub Release `v0.4.0`](https://github.com/razin-core/paracelsus-harness/releases/tag/v0.4.0).
 
 | Arm | Holdout Tol Match (All / Block A) | False Abstain (All / Block A) | Mean Reward | Turn-0 Clean Pass | Median / P95 Latency | OOD Ans Tol / FAR (`n=36`) | Synth Unans FAR (`n=12`) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |

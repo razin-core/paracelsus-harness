@@ -107,7 +107,23 @@ class _FakeEngine:
         self.conversations: list[_FakeConversation] = []
         self.closed = False
 
-    def create_conversation(self, **kwargs: Any) -> _FakeConversation:
+    def create_conversation(
+        self,
+        *,
+        system_message: str | None = None,
+        thinking_config: Any = None,
+        sampler_config: Any = None,
+        constrained_decoding_config: Any = None,
+        max_output_tokens: int | None = None,
+    ) -> _FakeConversation:
+        kwargs: dict[str, Any] = {
+            "system_message": system_message,
+            "thinking_config": thinking_config,
+            "sampler_config": sampler_config,
+            "max_output_tokens": max_output_tokens,
+        }
+        if constrained_decoding_config is not None:
+            kwargs["constrained_decoding_config"] = constrained_decoding_config
         conv = _FakeConversation(self._responses, kwargs)
         self.conversations.append(conv)
         return conv
@@ -188,7 +204,7 @@ def test_litert_adapter_reuses_conversation_on_repair_and_isolates_cases() -> No
         assert "repetition_penalty_config" not in conv1.sent_messages[0][1]
         assert out1.turns[0].metrics.prompt_tokens == 200
         assert out1.turns[0].metrics.decode_tok_s == 80.0
-        assert out1.provenance.llama_server_version == "litert-lm/0.20.1"
+        assert out1.provenance.llama_server_version == "litert-lm/0.20.1 (ngram=6x16)"
 
         out2 = engine.run_case(
             case_id="case_2",
@@ -330,6 +346,181 @@ def test_cli_doctor_reports_litert_availability() -> None:
     payload = json.loads(res.stdout)
     assert "litert_lm_available" in payload
     assert payload["litert_lm_available"] is (importlib.util.find_spec("litert_lm") is not None)
+    assert "litert_lm_probe" in payload
+    assert "compatibility_profiles" in payload
+
+
+def test_litert_l02_narrow_runtime_error_and_single_turn_abstain() -> None:
+    fake_mod = _make_fake_litert_module()
+
+    class _ErrorConv:
+        def __init__(self, exc_msg: str) -> None:
+            self._exc_msg = exc_msg
+            self.closed = False
+            self.bench_calls = 0
+
+        def send_message(self, _message: str, **_kwargs: Any) -> dict[str, Any]:
+            raise RuntimeError(self._exc_msg)
+
+        def get_benchmark_info(self) -> _FakeBenchmarkInfo:
+            self.bench_calls += 1
+            return _FakeBenchmarkInfo()
+
+        def close(self) -> None:
+            self.closed = True
+
+    class _ErrorEngine:
+        def __init__(self, exc_msg: str) -> None:
+            self._exc_msg = exc_msg
+            self.conversations: list[_ErrorConv] = []
+
+        def create_conversation(self, **_kwargs: Any) -> _ErrorConv:
+            conv = _ErrorConv(self._exc_msg)
+            self.conversations.append(conv)
+            return conv
+
+    # Unrelated FAILED_PRECONDITION / generic timeout MUST propagate (fail-fast)
+    for unrelated in (
+        "FAILED_PRECONDITION: Invalid LL_GUIDANCE schema syntax",
+        "Socket timeout while reading cache_dir",
+    ):
+        with LiteRTAdapter(
+            "medgemma-2-e4b-it.litertlm",
+            engine=_ErrorEngine(unrelated),
+            litert_module=fake_mod,
+        ) as adapter:
+            with pytest.raises(RuntimeError):
+                adapter.complete(
+                    [{"role": "system", "content": "sys"}, {"role": "user", "content": "note"}],
+                    json_schema={"type": "object"},
+                )
+
+    # Terminal DEADLINE_EXCEEDED -> ParacelsusEngine(max_repair_turns=2) exits in 1 turn (no Turn 1)
+    eng_timeout = _ErrorEngine("DEADLINE_EXCEEDED: Session 0 did not complete within 10m.")
+    with LiteRTAdapter(
+        "medgemma-2-e4b-it.litertlm",
+        engine=eng_timeout,
+        litert_module=fake_mod,
+    ) as adapter:
+        engine = ParacelsusEngine(
+            adapter, model_id="medgemma-2-e4b-it.litertlm", max_repair_turns=2
+        )
+        out = engine.run_case(
+            case_id="deadline_case",
+            calculator_id="bmi",
+            patient_note="Weight 80 kg, height 180 cm.",
+            max_tokens=512,
+        )
+        assert out.outcome == "ABSTAIN"
+        assert out.terminal_error_code == "DEADLINE_EXCEEDED"
+        assert len(out.turns) == 1
+        assert out.turns[0].guard_result.violations[0].code == "adapter_terminal_error"
+        assert out.turns[0].metrics.prompt_tokens == 0
+        assert out.turns[0].metrics.completion_tokens == 0
+        assert eng_timeout.conversations[0].bench_calls == 0
+        assert eng_timeout.conversations[0].closed is True
+
+
+def test_litert_l03_l04_state_isolation_and_close_exception_safety() -> None:
+    fake_mod = _make_fake_litert_module()
+
+    class _ThrowingCloseConv(_FakeConversation):
+        def close(self) -> None:
+            self.closed = True
+            raise RuntimeError("native conversation close crash")
+
+    class _OwnedEngine(_FakeEngine):
+        def create_conversation(self, **kwargs: Any) -> _ThrowingCloseConv:
+            conv = _ThrowingCloseConv(self._responses, kwargs)
+            self.conversations.append(conv)
+            return conv
+
+    fake_engine = _OwnedEngine([_bmi_json(1.80, "m"), _bmi_json(1.80, "m"), _bmi_json(1.80, "m")])
+    adapter = LiteRTAdapter(
+        "MEDGEMMA-2-E4B-IT.LITERTLM",
+        engine=fake_engine,
+        litert_module=fake_mod,
+    )
+    adapter._owns_engine = True  # simulate owned engine for close() guarantee test
+
+    # Direct complete() without set_context must NOT reuse conversation across calls
+    msgs = [{"role": "system", "content": "sys"}, {"role": "user", "content": "note"}]
+    adapter.complete(msgs, json_schema={"type": "object"}, temperature=0.0, max_tokens=512)
+    with pytest.raises(RuntimeError, match="native conversation close crash"):
+        adapter.complete(msgs, json_schema={"type": "object"}, temperature=0.2, max_tokens=512)
+    # State was reset despite close() throwing
+    assert adapter._conversation is None
+    assert adapter._active_case_id is None
+
+    # Re-open then close(): engine.close() MUST still run even if conversation.close() raises
+    adapter.complete(msgs, json_schema={"type": "object"}, temperature=0.0, max_tokens=256)
+    with pytest.raises(RuntimeError, match="native conversation close crash"):
+        adapter.close()
+    assert fake_engine.closed is True
+    assert adapter._engine is None
+
+
+def test_litert_l06_l07_l08_l09_hardening(tmp_path: Any) -> None:
+    fake_mod = _make_fake_litert_module()
+
+    # L-06: Missing NoRepeatNgramConfig raises explicit RuntimeError when enabled
+    mod_no_ngram = _make_fake_litert_module()
+    delattr(mod_no_ngram, "NoRepeatNgramConfig")
+    with LiteRTAdapter(
+        "medgemma-2-e4b-it.litertlm",
+        no_repeat_ngram_size=6,
+        engine=_FakeEngine([_bmi_json(1.80, "m")]),
+        litert_module=mod_no_ngram,
+    ) as adapter:
+        with pytest.raises(RuntimeError, match="NoRepeatNgramConfig"):
+            adapter.complete(
+                [{"role": "system", "content": "sys"}, {"role": "user", "content": "note"}],
+                json_schema={"type": "object"},
+            )
+
+    # L-07: Non-text content blocks do not leak Python dict reprs
+    from paracelsus_harness.adapters.litert_lm import _extract_message_text
+
+    assert _extract_message_text({"content": [{"type": "image", "data": b"xyz"}]}) == ""
+    assert _extract_message_text({"unexpected": 123}) == ""
+
+    # L-08: Cached SHA-256 populated into ProvenanceMeta.gguf_sha256
+    bundle = tmp_path / "demo.litertlm"
+    bundle.write_bytes(b"fake-litert-weights")
+    with LiteRTAdapter(
+        bundle,
+        engine=_FakeEngine([_bmi_json(1.80, "m")]),
+        litert_module=fake_mod,
+    ) as adapter:
+        assert adapter.model_sha256 is not None
+        engine = ParacelsusEngine(adapter, model_id="demo.litertlm")
+        out = engine.run_case(
+            case_id="sha_case",
+            calculator_id="bmi",
+            patient_note="Weight 80 kg, height 1.80 m.",
+        )
+        assert out.provenance.gguf_sha256 == adapter.model_sha256
+
+    # L-09: enable_thinking + json_schema and max_tokens > max_num_tokens raise ValueError
+    with LiteRTAdapter(
+        "medgemma-2-e4b-it.litertlm",
+        enable_thinking=True,
+        max_num_tokens=512,
+        engine=_FakeEngine([]),
+        litert_module=fake_mod,
+    ) as adapter:
+        with pytest.raises(ValueError, match="enable_thinking"):
+            adapter.complete(
+                [{"role": "user", "content": "hi"}],
+                json_schema={"type": "object"},
+                max_tokens=256,
+            )
+        with pytest.raises(ValueError, match="max_num_tokens"):
+            adapter.complete(
+                [{"role": "user", "content": "hi"}],
+                json_schema=None,
+                max_tokens=1024,
+            )
 
 
 @pytest.mark.litert_live

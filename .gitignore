@@ -10,7 +10,10 @@ build/
 data/
 runs/
 .env
-.agents/
+.agents/*
+!.agents/skills/
+.agents/skills/*
+!.agents/skills/paracelsus-harness/
 .specify/
 workbench/node_modules/
 workbench/dist/
