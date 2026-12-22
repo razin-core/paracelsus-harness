@@ -461,7 +461,12 @@ def test_fix2_grounding_born_at_term_and_weight_delta_variants() -> None:
             note,
             {
                 "weight": {"status": "present", "raw_quote": quote, "value": val, "unit": "kg"},
-                "height": {"status": "present", "raw_quote": "175 cm", "value": 175.0, "unit": "cm"},
+                "height": {
+                    "status": "present",
+                    "raw_quote": "175 cm",
+                    "value": 175.0,
+                    "unit": "cm",
+                },
             },
         )
         assert g.passed is False, f"Expected reject for: {phrase}"
