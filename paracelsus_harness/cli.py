@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import importlib
+import importlib.metadata
 import importlib.util
 import json
 import os
@@ -12,11 +14,18 @@ from typing import Annotated, Literal, cast
 import httpx
 import typer
 
-from paracelsus_harness import REGULATORY_DISCLAIMER, __version__
+from paracelsus_harness import GUARD_VERSION, REGULATORY_DISCLAIMER, __version__
 from paracelsus_harness.adapters.base import ModelAdapter
 from paracelsus_harness.adapters.litert_lm import LiteRTAdapter, LiteRTBackendName
 from paracelsus_harness.adapters.openai_compat import OpenAICompatibleAdapter
 from paracelsus_harness.calculators.registry import list_calculator_slugs
+from paracelsus_harness.compatibility import (
+    CompatibilityProfileName,
+    get_compatibility_profile,
+    is_version_compatible,
+    load_compatibility_matrix,
+    validate_runtime_compatibility,
+)
 from paracelsus_harness.engine import ParacelsusEngine, append_trace_jsonl
 from paracelsus_harness.eval.dataset import load_dev_cases, load_holdout_cases
 from paracelsus_harness.eval.external_ood import (
@@ -54,12 +63,49 @@ def _detect_total_ram_gb() -> float | None:
     return None
 
 
+def _profile_for_backend(backend: str) -> CompatibilityProfileName:
+    if backend == "litert":
+        return "litert_lm"
+    return "llama_server"
+
+
+def _resolve_runtime_defaults(
+    *,
+    backend: str,
+    model: str,
+    max_tokens: int | None,
+    include_max_length: bool | None,
+) -> tuple[int, bool]:
+    profile_name = _profile_for_backend(backend)
+    profile = get_compatibility_profile(profile_name)
+    eff_max_tokens = profile.default_max_tokens if max_tokens is None else max_tokens
+    eff_include_max_length = (
+        profile.default_include_max_length if include_max_length is None else include_max_length
+    )
+    errors = validate_runtime_compatibility(
+        profile_name=profile_name,
+        model=model,
+        max_tokens=eff_max_tokens,
+        enable_thinking=False,
+        uses_json_schema=True,
+    )
+    if errors:
+        for err in errors:
+            typer.echo(f"Error: {err}", err=True)
+        raise typer.Exit(code=2)
+    return eff_max_tokens, eff_include_max_length
+
+
 def _build_adapter(
     *,
     backend: str,
     base_url: str,
     model: str,
     litert_device: str,
+    litert_max_num_tokens: int = 8192,
+    litert_ngram_size: int | None = 6,
+    litert_ngram_window: int = 16,
+    litert_cache_dir: Path | None = None,
 ) -> AbstractContextManager[ModelAdapter]:
     if backend == "openai":
         return OpenAICompatibleAdapter(base_url=base_url, model=model)
@@ -70,6 +116,10 @@ def _build_adapter(
         return LiteRTAdapter(
             model_path=model,
             backend=cast(LiteRTBackendName, litert_device),
+            max_num_tokens=litert_max_num_tokens,
+            cache_dir=litert_cache_dir,
+            no_repeat_ngram_size=litert_ngram_size,
+            no_repeat_ngram_window=litert_ngram_window,
         )
     typer.echo(f"Error: invalid --backend: {backend!r} (expected 'openai' or 'litert').", err=True)
     raise typer.Exit(code=2)
@@ -93,8 +143,42 @@ def run_cmd(
     ] = "openai",
     litert_device: Annotated[
         str,
-        typer.Option("--litert-device", help="LiteRT-LM hardware device: cpu, gpu, or npu."),
-    ] = "gpu",
+        typer.Option("--litert-device", help="LiteRT-LM hardware device: cpu (default), gpu, npu."),
+    ] = "cpu",
+    litert_max_num_tokens: Annotated[
+        int,
+        typer.Option("--litert-max-num-tokens", min=256, help="LiteRT-LM max context tokens."),
+    ] = 8192,
+    litert_ngram_size: Annotated[
+        int,
+        typer.Option(
+            "--litert-ngram-size",
+            min=0,
+            help="LiteRT-LM NoRepeatNgramConfig size (0 disables).",
+        ),
+    ] = 6,
+    litert_ngram_window: Annotated[
+        int,
+        typer.Option("--litert-ngram-window", min=1, help="LiteRT-LM NoRepeatNgramConfig window."),
+    ] = 16,
+    litert_cache_dir: Annotated[
+        Path | None,
+        typer.Option("--litert-cache-dir", help="Optional LiteRT-LM compiled cache directory."),
+    ] = None,
+    max_tokens: Annotated[
+        int | None,
+        typer.Option(
+            "--max-tokens",
+            help="Max output tokens per turn (defaults from model_compatibility.json).",
+        ),
+    ] = None,
+    include_max_length: Annotated[
+        bool | None,
+        typer.Option(
+            "--include-max-length/--no-include-max-length",
+            help="Include maxLength in JSON Schema (defaults from model_compatibility.json).",
+        ),
+    ] = None,
     base_url: Annotated[
         str,
         typer.Option("--base-url", help="OpenAI-compatible llama-server base URL."),
@@ -179,16 +263,29 @@ def run_cmd(
 
     patient_note = note if note is not None else note_file.read_text(encoding="utf-8")  # type: ignore[union-attr]
 
+    eff_max_tokens, eff_include_max_length = _resolve_runtime_defaults(
+        backend=backend,
+        model=model,
+        max_tokens=max_tokens,
+        include_max_length=include_max_length,
+    )
+    eff_ngram_size = None if litert_ngram_size == 0 else litert_ngram_size
+
     with _build_adapter(
         backend=backend,
         base_url=base_url,
         model=model,
         litert_device=litert_device,
+        litert_max_num_tokens=litert_max_num_tokens,
+        litert_ngram_size=eff_ngram_size,
+        litert_ngram_window=litert_ngram_window,
+        litert_cache_dir=litert_cache_dir,
     ) as adapter:
         engine = ParacelsusEngine(
             adapter=adapter,
             model_id=model,
             max_repair_turns=max_repair_turns,
+            include_max_length=eff_include_max_length,
             abstain_on_incomplete=abstain_on_incomplete,
         )
         result = engine.run_case(
@@ -198,6 +295,7 @@ def run_cmd(
             temporal_mode=cast(TemporalMode, temporal_mode),
             missing_criterion_policy=cast(MissingCriterionPolicy, missing_policy),
             mode="run",
+            max_tokens=eff_max_tokens,
         )
 
     if result.outcome == "PARTIAL":
@@ -252,8 +350,42 @@ def eval_cmd(
     ] = "openai",
     litert_device: Annotated[
         str,
-        typer.Option("--litert-device", help="LiteRT-LM hardware device: cpu, gpu, or npu."),
-    ] = "gpu",
+        typer.Option("--litert-device", help="LiteRT-LM hardware device: cpu (default), gpu, npu."),
+    ] = "cpu",
+    litert_max_num_tokens: Annotated[
+        int,
+        typer.Option("--litert-max-num-tokens", min=256, help="LiteRT-LM max context tokens."),
+    ] = 8192,
+    litert_ngram_size: Annotated[
+        int,
+        typer.Option(
+            "--litert-ngram-size",
+            min=0,
+            help="LiteRT-LM NoRepeatNgramConfig size (0 disables).",
+        ),
+    ] = 6,
+    litert_ngram_window: Annotated[
+        int,
+        typer.Option("--litert-ngram-window", min=1, help="LiteRT-LM NoRepeatNgramConfig window."),
+    ] = 16,
+    litert_cache_dir: Annotated[
+        Path | None,
+        typer.Option("--litert-cache-dir", help="Optional LiteRT-LM compiled cache directory."),
+    ] = None,
+    max_tokens: Annotated[
+        int | None,
+        typer.Option(
+            "--max-tokens",
+            help="Max output tokens per turn (defaults from model_compatibility.json).",
+        ),
+    ] = None,
+    include_max_length: Annotated[
+        bool | None,
+        typer.Option(
+            "--include-max-length/--no-include-max-length",
+            help="Include maxLength in JSON Schema (defaults from model_compatibility.json).",
+        ),
+    ] = None,
     base_url: Annotated[
         str, typer.Option("--base-url", help="OpenAI-compatible endpoint URL.")
     ] = "http://127.0.0.1:8080",
@@ -321,17 +453,29 @@ def eval_cmd(
             typer.echo(summary.model_dump_json(indent=2))
             return
         ood_cases = load_external_ood_cohort()
+        eff_max_tokens, eff_include_max_length = _resolve_runtime_defaults(
+            backend=backend,
+            model=model,
+            max_tokens=max_tokens,
+            include_max_length=include_max_length,
+        )
+        eff_ngram_size = None if litert_ngram_size == 0 else litert_ngram_size
         outputs: list[EngineOutput] = []
         with _build_adapter(
             backend=backend,
             base_url=base_url,
             model=model,
             litert_device=litert_device,
+            litert_max_num_tokens=litert_max_num_tokens,
+            litert_ngram_size=eff_ngram_size,
+            litert_ngram_window=litert_ngram_window,
+            litert_cache_dir=litert_cache_dir,
         ) as adapter:
             engine = ParacelsusEngine(
                 adapter=adapter,
                 model_id=model,
                 max_repair_turns=max_repair_turns,
+                include_max_length=eff_include_max_length,
             )
             for ood_case in ood_cases:
                 result = engine.run_case(
@@ -342,6 +486,7 @@ def eval_cmd(
                     temporal_mode="admission_baseline",
                     missing_criterion_policy=ood_case.missing_criterion_policy,
                     mode="eval",
+                    max_tokens=eff_max_tokens,
                 )
                 append_trace_jsonl(result, output_jsonl, redact_quotes=redact_traces)
                 outputs.append(result)
@@ -383,16 +528,28 @@ def eval_cmd(
         typer.echo(f"Error: invalid --split {split!r}; expected 'dev' or 'holdout'.", err=True)
         raise typer.Exit(code=2)
 
+    eff_max_tokens, eff_include_max_length = _resolve_runtime_defaults(
+        backend=backend,
+        model=model,
+        max_tokens=max_tokens,
+        include_max_length=include_max_length,
+    )
+    eff_ngram_size = None if litert_ngram_size == 0 else litert_ngram_size
     with _build_adapter(
         backend=backend,
         base_url=base_url,
         model=model,
         litert_device=litert_device,
+        litert_max_num_tokens=litert_max_num_tokens,
+        litert_ngram_size=eff_ngram_size,
+        litert_ngram_window=litert_ngram_window,
+        litert_cache_dir=litert_cache_dir,
     ) as adapter:
         engine = ParacelsusEngine(
             adapter=adapter,
             model_id=model,
             max_repair_turns=max_repair_turns,
+            include_max_length=eff_include_max_length,
         )
         for case in cases:
             assert case.patient_note is not None
@@ -404,6 +561,7 @@ def eval_cmd(
                 temporal_mode="admission_baseline",
                 missing_criterion_policy=cast(MissingCriterionPolicy, missing_policy),
                 mode="eval",
+                max_tokens=eff_max_tokens,
             )
             append_trace_jsonl(result, output_jsonl, redact_quotes=redact_traces)
 
@@ -493,13 +651,72 @@ def _run_report(
     typer.echo(metrics.model_dump_json(indent=2))
 
 
+def _probe_litert_runtime() -> dict[str, object]:
+    """Probe installed `litert_lm` version, NoRepeatNgramConfig, and LL_GUIDANCE support."""
+    spec = importlib.util.find_spec("litert_lm")
+    min_ver = get_compatibility_profile("litert_lm").min_runtime_version
+    if spec is None:
+        return {
+            "installed": False,
+            "version": None,
+            "min_runtime_version": min_ver,
+            "version_ok": False,
+            "has_no_repeat_ngram_config": False,
+            "has_ll_guidance": False,
+        }
+    installed_ver: str | None = None
+    for dist_name in ("litert-lm", "litert-lm-api"):
+        try:
+            installed_ver = importlib.metadata.version(dist_name)
+            break
+        except importlib.metadata.PackageNotFoundError:
+            continue
+    has_ngram = False
+    has_ll_guidance = False
+    try:
+        mod = importlib.import_module("litert_lm")
+        if installed_ver is None:
+            mod_ver = getattr(mod, "__version__", None)
+            if isinstance(mod_ver, str) and mod_ver.strip():
+                installed_ver = mod_ver.strip()
+        has_ngram = hasattr(mod, "NoRepeatNgramConfig")
+        provider_enum = getattr(mod, "LiteRtLmConstraintProviderType", None)
+        has_ll_guidance = provider_enum is not None and hasattr(provider_enum, "LL_GUIDANCE")
+    except Exception:
+        pass
+    return {
+        "installed": True,
+        "version": installed_ver,
+        "min_runtime_version": min_ver,
+        "version_ok": is_version_compatible(installed_ver, min_ver),
+        "has_no_repeat_ngram_config": has_ngram,
+        "has_ll_guidance": has_ll_guidance,
+    }
+
+
 @app.command("doctor")
 def doctor_cmd(
     base_url: Annotated[
         str | None, typer.Option("--base-url", help="Optional llama-server base URL to probe.")
     ] = None,
+    backend: Annotated[
+        str | None,
+        typer.Option("--backend", help="Optional backend to validate: openai or litert."),
+    ] = None,
+    model: Annotated[
+        str | None,
+        typer.Option("--model", "-m", help="Optional model ID or .litertlm path to validate."),
+    ] = None,
+    max_tokens: Annotated[
+        int | None,
+        typer.Option("--max-tokens", help="Optional max_tokens to validate against matrix."),
+    ] = None,
+    enable_thinking: Annotated[
+        bool,
+        typer.Option("--enable-thinking", help="Validate enable_thinking compatibility."),
+    ] = False,
 ) -> None:
-    """Diagnose local hardware profile, spec files, and optional inference endpoint."""
+    """Diagnose local hardware profile, spec files, compatibility matrix, and runtime."""
     ram_gb = _detect_total_ram_gb()
     if ram_gb is None:
         profile = "unknown"
@@ -524,18 +741,70 @@ def doctor_cmd(
         except httpx.HTTPError as exc:
             endpoint_status = f"unreachable ({type(exc).__name__})"
 
-    required_specs = ["units.json", "physiology_bounds.json", "conformance_tests.json"]
+    required_specs = [
+        "units.json",
+        "physiology_bounds.json",
+        "conformance_tests.json",
+        "model_compatibility.json",
+    ]
     specs_present = {name: get_spec_resource(name).is_file() for name in required_specs}
+    litert_probe = _probe_litert_runtime()
+
+    compat_errors: list[str] = []
+    if backend is not None:
+        if backend not in {"openai", "litert"}:
+            compat_errors.append(
+                f"Invalid --backend: {backend!r} (expected 'openai' or 'litert')."
+            )
+        else:
+            profile_name = _profile_for_backend(backend)
+            compat_errors.extend(
+                validate_runtime_compatibility(
+                    profile_name=profile_name,
+                    model=model,
+                    max_tokens=max_tokens,
+                    enable_thinking=enable_thinking,
+                    uses_json_schema=True,
+                )
+            )
+            if backend == "litert":
+                if not litert_probe["installed"]:
+                    compat_errors.append(
+                        "litert_lm package is not installed (`uv sync --extra litert`)."
+                    )
+                elif not litert_probe["version_ok"]:
+                    compat_errors.append(
+                        f"litert-lm version {litert_probe['version']!r} is below minimum "
+                        f"{litert_probe['min_runtime_version']!r}."
+                    )
+                elif not litert_probe["has_ll_guidance"]:
+                    compat_errors.append(
+                        "Installed litert_lm lacks LL_GUIDANCE constraint support."
+                    )
+
+    matrix_summary = {
+        name: {
+            "max_context_tokens": prof.max_context_tokens,
+            "default_max_tokens": prof.default_max_tokens,
+            "default_include_max_length": prof.default_include_max_length,
+            "min_runtime_version": prof.min_runtime_version,
+        }
+        for name, prof in load_compatibility_matrix().items()
+    }
 
     report = {
         "paracelsus_version": __version__,
+        "guard_version": GUARD_VERSION,
         "regulatory_disclaimer": REGULATORY_DISCLAIMER,
         "calculators_registered": len(list_calculator_slugs()),
         "ram_gb": round(ram_gb, 2) if ram_gb is not None else None,
         "recommended_profile": profile,
         "ram_warning": ram_warning,
         "specs_present": specs_present,
-        "litert_lm_available": importlib.util.find_spec("litert_lm") is not None,
+        "litert_lm_available": bool(litert_probe["installed"]),
+        "litert_lm_probe": litert_probe,
+        "compatibility_profiles": matrix_summary,
+        "compatibility_errors": compat_errors,
         "ui_extra_available": (
             importlib.util.find_spec("fastapi") is not None
             and importlib.util.find_spec("uvicorn") is not None
@@ -543,6 +812,8 @@ def doctor_cmd(
         "endpoint_status": endpoint_status,
     }
     typer.echo(json.dumps(report, indent=2))
+    if compat_errors:
+        raise typer.Exit(code=2)
 
 
 @app.command("ui")
@@ -574,7 +845,7 @@ def ui_cmd(
     ):
         typer.echo(
             "Error: optional [ui] dependencies are not installed. "
-            "Install with: pip install 'paracelsus-harness[ui]' (or `uv sync --extra ui`).",
+            "Install with: `uv sync --extra ui`.",
             err=True,
         )
         raise typer.Exit(code=2)

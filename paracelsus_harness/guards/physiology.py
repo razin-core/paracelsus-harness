@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import re
 from typing import Any
 
 from paracelsus_harness.calculators.registry import CalculatorSpec
@@ -24,14 +25,52 @@ def load_physiology_bounds() -> dict[str, Any]:
     return data
 
 
+_PEDIATRIC_NOTE_RE = re.compile(
+    r"\b(?:"
+    r"newborn|neonate|neonatal|infant|toddler|pediatric|"
+    r"\d+(?:\.\d+)?\s*(?:-|\s)?\s*(?:day|days|week|weeks|wk|wks|month|months|mo|mos)\s*(?:-|\s)?\s*old|"
+    r"aged?\s+\d+(?:\.\d+)?\s*(?:day|days|week|weeks|wk|wks|month|months|mo|mos)"
+    r")\b",
+    re.IGNORECASE,
+)
+_NOTE_AGE_YEARS_RE = re.compile(
+    r"(?:"
+    r"\b(?P<y1>\d{1,3})\s*(?:-|\s)?\s*(?:yo|y/o|y\.o\.|year-old|years-old|year\s+old|years\s+old)\b"
+    r"|\baged?\s+(?P<y2>\d{1,3})\s*(?:years?|yrs?|yo|y/o)\b"
+    r")(?!\s+(?:mother|father|parent|maternal|paternal)\b)",
+    re.IGNORECASE,
+)
+
+
+def _infer_note_age_group(patient_note: str | None) -> AgeGroup | None:
+    """Infer adult vs pediatric age profile from clinical note text when age is not a field."""
+    if not patient_note:
+        return None
+    if _PEDIATRIC_NOTE_RE.search(patient_note):
+        return "pediatric"
+    for match in _NOTE_AGE_YEARS_RE.finditer(patient_note):
+        raw = match.group("y1") or match.group("y2")
+        if raw is None:
+            continue
+        age_years = int(raw)
+        if 0 <= age_years <= 125:
+            return "adult" if age_years >= 18 else "pediatric"
+    return None
+
+
 def _select_age_profile(
     spec: CalculatorSpec,
     normalized_params: dict[str, float | int | bool | str],
+    patient_note: str | None = None,
 ) -> tuple[AgeGroup, float | None]:
     age_raw = normalized_params.get("age")
     if isinstance(age_raw, (int, float)) and not isinstance(age_raw, bool):
         age_val = float(age_raw)
         return ("adult" if age_val >= 18.0 else "pediatric"), age_val
+    if spec.age_group_default == "all_ages":
+        inferred = _infer_note_age_group(patient_note)
+        if inferred == "adult":
+            return "adult", None
     return spec.age_group_default, None
 
 
@@ -40,6 +79,7 @@ def run_physiology_guard(
     unit_result: GuardResult,
     *,
     missing_criterion_policy: MissingCriterionPolicy = "strict_clinical",
+    patient_note: str | None = None,
 ) -> GuardResult:
     """Run Gate 3 (Two-Tier Physiology Guard) on canonically converted parameters."""
     bounds_root = load_physiology_bounds().get("analytes", {})
@@ -47,7 +87,7 @@ def run_physiology_guard(
     violations = list(unit_result.violations)
     clinical_flags = list(unit_result.clinical_flags)
 
-    profile_name, age_val = _select_age_profile(spec, normalized_params)
+    profile_name, age_val = _select_age_profile(spec, normalized_params, patient_note=patient_note)
 
     if spec.adult_validated and age_val is not None and age_val < 18.0:
         if missing_criterion_policy == "strict_clinical":

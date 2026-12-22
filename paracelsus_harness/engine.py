@@ -378,6 +378,7 @@ class ParacelsusEngine:
         turns: list[TurnTrace] = []
         last_guard: GuardResult | None = None
         last_server_version: str | None = None
+        effective_model_sha256: str | None = self.gguf_sha256
         turn0_z_answer: float | None = None
         prev_parameters: dict[str, Any] | None = None
         frozen_raw_fields: dict[str, Any] = {}
@@ -399,6 +400,10 @@ class ParacelsusEngine:
             )
             if response.llama_server_version is not None:
                 last_server_version = response.llama_server_version
+            if effective_model_sha256 is None and response.model_sha256 is not None:
+                effective_model_sha256 = response.model_sha256
+
+            is_terminal_adapter_error = response.terminal_error_code is not None
 
             valid_json, parsed = _parse_model_json(response.raw_text)
             if turn_index == 0:
@@ -506,6 +511,7 @@ class ParacelsusEngine:
             feedback: str | None = None
             if (
                 not guard_result.passed
+                and not is_terminal_adapter_error
                 and not is_confirmed_missing
                 and not is_terminal_applicability
                 and not is_stalled_repeat
@@ -579,7 +585,7 @@ class ParacelsusEngine:
                         guard_version=GUARD_VERSION,
                         input_hash=compute_input_hash(spec.slug, patient_note),
                         llama_server_version=last_server_version,
-                        gguf_sha256=self.gguf_sha256,
+                        gguf_sha256=effective_model_sha256,
                         research_only=True,
                     ),
                     case_id=case_id,
@@ -600,7 +606,8 @@ class ParacelsusEngine:
                 )
 
             if (
-                is_confirmed_missing
+                is_terminal_adapter_error
+                or is_confirmed_missing
                 or is_stalled_repeat
                 or is_repeated_violation
                 or feedback is None

@@ -64,12 +64,18 @@ def _criterion_field_schema(policy: FieldPolicy) -> dict[str, Any]:
     }
 
 
+_RAW_QUOTES_MAX_ITEMS = 8
+_RAW_QUOTES_ITEM_MAX_LENGTH = 300
+
+
 def _judgment_field_schema(
     policy: FieldPolicy, *, include_max_length: bool = True
 ) -> dict[str, Any]:
     rationale_schema: dict[str, Any] = {"type": "string"}
+    raw_quote_item_schema: dict[str, Any] = {"type": "string"}
     if include_max_length:
         rationale_schema["maxLength"] = 200
+        raw_quote_item_schema["maxLength"] = _RAW_QUOTES_ITEM_MAX_LENGTH
     return {
         "type": "object",
         "additionalProperties": False,
@@ -81,7 +87,8 @@ def _judgment_field_schema(
             },
             "raw_quotes": {
                 "type": "array",
-                "items": {"type": "string"},
+                "maxItems": _RAW_QUOTES_MAX_ITEMS,
+                "items": raw_quote_item_schema,
             },
             "rationale": rationale_schema,
             "value": _value_schema(policy),

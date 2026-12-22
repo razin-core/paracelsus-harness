@@ -36,7 +36,6 @@ def _build_adapter(args: argparse.Namespace) -> AbstractContextManager[ModelAdap
         return LiteRTAdapter(
             model_path=args.model,
             backend=cast(LiteRTBackendName, args.litert_device),
-            model_id=args.model_id or Path(args.model).name,
         )
     raise ValueError(f"Unsupported backend: {args.backend!r}")
 

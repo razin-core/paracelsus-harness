@@ -2137,12 +2137,23 @@ def run_dpo(args: argparse.Namespace) -> dict[str, Any]:
     else:
         trainer.save_model(output_dir=str(args.output_dir))
 
+    import importlib.metadata as _ilm
+
+    def _safe_ver(pkg: str) -> str | None:
+        try:
+            return _ilm.version(pkg)
+        except _ilm.PackageNotFoundError:
+            return None
+
     origin = {
         "strategy": strategy,
         "requires_merge_sft": requires_merge_sft,
         "base_model_id": args.model_id,
         "init_sft_adapter": str(args.init_adapter),
         "trl_capabilities": caps,
+        "transformers_version": _safe_ver("transformers"),
+        "peft_version": _safe_ver("peft"),
+        "torch_version": torch.__version__,
         "dpo_pairs_count": len(formatted_rows),
         "beta": float(args.dpo_beta),
         "rpo_alpha": float(args.dpo_rpo_alpha) if caps["supports_rpo_alpha"] else None,

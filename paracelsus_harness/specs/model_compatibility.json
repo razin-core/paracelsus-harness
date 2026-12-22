@@ -1,0 +1,35 @@
+{
+  "version": "0.1.0",
+  "profiles": {
+    "llama_server": {
+      "supports_json_schema": true,
+      "supports_ll_guidance": false,
+      "supports_thinking_budget": true,
+      "supports_multimodal": true,
+      "max_context_tokens": 8192,
+      "default_include_max_length": true,
+      "default_max_tokens": 2048,
+      "min_runtime_version": null
+    },
+    "openai_strict": {
+      "supports_json_schema": true,
+      "supports_ll_guidance": false,
+      "supports_thinking_budget": false,
+      "supports_multimodal": true,
+      "max_context_tokens": 8192,
+      "default_include_max_length": true,
+      "default_max_tokens": 2048,
+      "min_runtime_version": null
+    },
+    "litert_lm": {
+      "supports_json_schema": true,
+      "supports_ll_guidance": true,
+      "supports_thinking_budget": true,
+      "supports_multimodal": false,
+      "max_context_tokens": 8192,
+      "default_include_max_length": false,
+      "default_max_tokens": 1024,
+      "min_runtime_version": "0.20.0"
+    }
+  }
+}

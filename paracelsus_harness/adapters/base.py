@@ -15,6 +15,8 @@ class AdapterResponse:
     raw_text: str
     metrics: TurnMetrics
     llama_server_version: str | None = None
+    terminal_error_code: str | None = None
+    model_sha256: str | None = None
 
 
 @runtime_checkable

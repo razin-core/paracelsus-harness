@@ -37,5 +37,6 @@ def run_all_guards(
         spec,
         g2,
         missing_criterion_policy=missing_criterion_policy,
+        patient_note=patient_note,
     )
     return g3
