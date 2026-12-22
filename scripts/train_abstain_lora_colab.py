@@ -916,6 +916,23 @@ def run_rft_collect(args: argparse.Namespace) -> dict[str, Any]:
     return summary
 
 
+def _collect_runtime_versions() -> dict[str, str | None]:
+    """Collect installed transformers/peft/torch versions without forcing heavy imports."""
+    import importlib.metadata as _ilm
+
+    def _safe_ver(pkg: str) -> str | None:
+        try:
+            return _ilm.version(pkg)
+        except _ilm.PackageNotFoundError:
+            return None
+
+    return {
+        "transformers_version": _safe_ver("transformers"),
+        "peft_version": _safe_ver("peft"),
+        "torch_version": _safe_ver("torch"),
+    }
+
+
 def run_sft(args: argparse.Namespace) -> dict[str, Any]:
     """Run TRL SFTTrainer (LoRA r=8, alpha=16) on clean RFT traces."""
     _apply_colab_runtime_guards()
@@ -1081,6 +1098,8 @@ def run_sft(args: argparse.Namespace) -> dict[str, Any]:
     processor.save_pretrained(str(args.output_dir))
     summary = {
         "mode": "sft",
+        "base_model_id": args.model_id,
+        **_collect_runtime_versions(),
         "train_examples": len(filtered_rows),
         "dropped_truncated_examples": dropped_truncated_examples,
         "sft_max_length": args.sft_max_length,
@@ -1092,6 +1111,9 @@ def run_sft(args: argparse.Namespace) -> dict[str, Any]:
         if torch.cuda.is_available()
         else 0.0,
     }
+    (args.output_dir / "sft_train_summary.json").write_text(
+        json.dumps(summary, indent=2) + "\n", encoding="utf-8"
+    )
     print(json.dumps(summary, indent=2))
     return summary
 
@@ -2137,13 +2159,9 @@ def run_dpo(args: argparse.Namespace) -> dict[str, Any]:
     else:
         trainer.save_model(output_dir=str(args.output_dir))
 
-    import importlib.metadata as _ilm
-
-    def _safe_ver(pkg: str) -> str | None:
-        try:
-            return _ilm.version(pkg)
-        except _ilm.PackageNotFoundError:
-            return None
+    runtime_versions = _collect_runtime_versions()
+    if runtime_versions["torch_version"] is None:
+        runtime_versions["torch_version"] = torch.__version__
 
     origin = {
         "strategy": strategy,
@@ -2151,9 +2169,7 @@ def run_dpo(args: argparse.Namespace) -> dict[str, Any]:
         "base_model_id": args.model_id,
         "init_sft_adapter": str(args.init_adapter),
         "trl_capabilities": caps,
-        "transformers_version": _safe_ver("transformers"),
-        "peft_version": _safe_ver("peft"),
-        "torch_version": torch.__version__,
+        **runtime_versions,
         "dpo_pairs_count": len(formatted_rows),
         "beta": float(args.dpo_beta),
         "rpo_alpha": float(args.dpo_rpo_alpha) if caps["supports_rpo_alpha"] else None,

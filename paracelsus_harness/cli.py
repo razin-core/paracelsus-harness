@@ -75,6 +75,7 @@ def _resolve_runtime_defaults(
     model: str,
     max_tokens: int | None,
     include_max_length: bool | None,
+    litert_max_num_tokens: int = 8192,
 ) -> tuple[int, bool]:
     profile_name = _profile_for_backend(backend)
     profile = get_compatibility_profile(profile_name)
@@ -89,6 +90,11 @@ def _resolve_runtime_defaults(
         enable_thinking=False,
         uses_json_schema=True,
     )
+    if backend == "litert" and eff_max_tokens > litert_max_num_tokens:
+        errors.append(
+            f"max_tokens ({eff_max_tokens}) exceeds --litert-max-num-tokens "
+            f"({litert_max_num_tokens})."
+        )
     if errors:
         for err in errors:
             typer.echo(f"Error: {err}", err=True)
@@ -106,6 +112,7 @@ def _build_adapter(
     litert_ngram_size: int | None = 6,
     litert_ngram_window: int = 16,
     litert_cache_dir: Path | None = None,
+    skip_model_sha256: bool = False,
 ) -> AbstractContextManager[ModelAdapter]:
     if backend == "openai":
         return OpenAICompatibleAdapter(base_url=base_url, model=model)
@@ -120,6 +127,7 @@ def _build_adapter(
             cache_dir=litert_cache_dir,
             no_repeat_ngram_size=litert_ngram_size,
             no_repeat_ngram_window=litert_ngram_window,
+            compute_sha256=not skip_model_sha256,
         )
     typer.echo(f"Error: invalid --backend: {backend!r} (expected 'openai' or 'litert').", err=True)
     raise typer.Exit(code=2)
@@ -179,6 +187,13 @@ def run_cmd(
             help="Include maxLength in JSON Schema (defaults from model_compatibility.json).",
         ),
     ] = None,
+    skip_model_sha256: Annotated[
+        bool,
+        typer.Option(
+            "--skip-model-sha256",
+            help="Skip SHA-256 hashing of large .litertlm files for faster single-case runs.",
+        ),
+    ] = False,
     base_url: Annotated[
         str,
         typer.Option("--base-url", help="OpenAI-compatible llama-server base URL."),
@@ -268,6 +283,7 @@ def run_cmd(
         model=model,
         max_tokens=max_tokens,
         include_max_length=include_max_length,
+        litert_max_num_tokens=litert_max_num_tokens,
     )
     eff_ngram_size = None if litert_ngram_size == 0 else litert_ngram_size
 
@@ -280,6 +296,7 @@ def run_cmd(
         litert_ngram_size=eff_ngram_size,
         litert_ngram_window=litert_ngram_window,
         litert_cache_dir=litert_cache_dir,
+        skip_model_sha256=skip_model_sha256,
     ) as adapter:
         engine = ParacelsusEngine(
             adapter=adapter,
@@ -386,6 +403,13 @@ def eval_cmd(
             help="Include maxLength in JSON Schema (defaults from model_compatibility.json).",
         ),
     ] = None,
+    skip_model_sha256: Annotated[
+        bool,
+        typer.Option(
+            "--skip-model-sha256",
+            help="Skip SHA-256 hashing of large .litertlm files for faster single-case runs.",
+        ),
+    ] = False,
     base_url: Annotated[
         str, typer.Option("--base-url", help="OpenAI-compatible endpoint URL.")
     ] = "http://127.0.0.1:8080",
@@ -533,6 +557,7 @@ def eval_cmd(
         model=model,
         max_tokens=max_tokens,
         include_max_length=include_max_length,
+        litert_max_num_tokens=litert_max_num_tokens,
     )
     eff_ngram_size = None if litert_ngram_size == 0 else litert_ngram_size
     with _build_adapter(
@@ -544,6 +569,7 @@ def eval_cmd(
         litert_ngram_size=eff_ngram_size,
         litert_ngram_window=litert_ngram_window,
         litert_cache_dir=litert_cache_dir,
+        skip_model_sha256=skip_model_sha256,
     ) as adapter:
         engine = ParacelsusEngine(
             adapter=adapter,
@@ -673,6 +699,7 @@ def _probe_litert_runtime() -> dict[str, object]:
             continue
     has_ngram = False
     has_ll_guidance = False
+    import_error: str | None = None
     try:
         mod = importlib.import_module("litert_lm")
         if installed_ver is None:
@@ -682,8 +709,8 @@ def _probe_litert_runtime() -> dict[str, object]:
         has_ngram = hasattr(mod, "NoRepeatNgramConfig")
         provider_enum = getattr(mod, "LiteRtLmConstraintProviderType", None)
         has_ll_guidance = provider_enum is not None and hasattr(provider_enum, "LL_GUIDANCE")
-    except Exception:
-        pass
+    except Exception as exc:
+        import_error = f"{type(exc).__name__}: {str(exc)[:200]}"
     return {
         "installed": True,
         "version": installed_ver,
@@ -691,6 +718,7 @@ def _probe_litert_runtime() -> dict[str, object]:
         "version_ok": is_version_compatible(installed_ver, min_ver),
         "has_no_repeat_ngram_config": has_ngram,
         "has_ll_guidance": has_ll_guidance,
+        "import_error": import_error,
     }
 
 

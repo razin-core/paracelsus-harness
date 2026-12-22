@@ -216,26 +216,291 @@ def test_issue2a_weight_positive_and_duplicate_context_cases() -> None:
     assert any(v.code == "hard_impossible_bound" for v in g_adult_tiny.violations)
 
 
+def _validate_against_schema(
+    instance: Any, schema: dict[str, Any], root_schema: dict[str, Any] | None = None
+) -> None:
+    """Minimal strict JSON Schema validator covering Paracelsus GBNF schema constructs."""
+    root = schema if root_schema is None else root_schema
+    if "$ref" in schema:
+        ref = schema["$ref"]
+        assert ref.startswith("#/$defs/")
+        target = root["$defs"][ref.split("/")[-1]]
+        _validate_against_schema(instance, target, root)
+        return
+    if "anyOf" in schema:
+        last_err: Exception | None = None
+        for sub in schema["anyOf"]:
+            try:
+                _validate_against_schema(instance, sub, root)
+                return
+            except ValueError as exc:
+                last_err = exc
+        raise ValueError(f"Value {instance!r} did not match anyOf: {last_err}")
+
+    stype = schema.get("type")
+    if stype == "null":
+        if instance is not None:
+            raise ValueError(f"Expected null, got {type(instance).__name__}")
+        return
+    if stype == "string":
+        if not isinstance(instance, str):
+            raise ValueError(f"Expected string, got {type(instance).__name__}")
+        if "enum" in schema and instance not in schema["enum"]:
+            raise ValueError(f"String {instance!r} not in enum {schema['enum']}")
+        if "minLength" in schema and len(instance) < schema["minLength"]:
+            raise ValueError(f"String length {len(instance)} < minLength {schema['minLength']}")
+        if "maxLength" in schema and len(instance) > schema["maxLength"]:
+            raise ValueError(f"String length {len(instance)} > maxLength {schema['maxLength']}")
+        return
+    if stype == "number":
+        if isinstance(instance, bool) or not isinstance(instance, (int, float)):
+            raise ValueError(f"Expected number, got {type(instance).__name__}")
+        return
+    if stype == "boolean":
+        if not isinstance(instance, bool):
+            raise ValueError(f"Expected boolean, got {type(instance).__name__}")
+        return
+    if stype == "array":
+        if not isinstance(instance, list):
+            raise ValueError(f"Expected array, got {type(instance).__name__}")
+        if "maxItems" in schema and len(instance) > schema["maxItems"]:
+            raise ValueError(f"Array length {len(instance)} > maxItems {schema['maxItems']}")
+        item_schema = schema.get("items")
+        if isinstance(item_schema, dict):
+            for elem in instance:
+                _validate_against_schema(elem, item_schema, root)
+        return
+    if stype == "object":
+        if not isinstance(instance, dict):
+            raise ValueError(f"Expected object, got {type(instance).__name__}")
+        for req in schema.get("required", []):
+            if req not in instance:
+                raise ValueError(f"Missing required property {req!r}")
+        props = schema.get("properties", {})
+        if schema.get("additionalProperties") is False:
+            extra = set(instance.keys()) - set(props.keys())
+            if extra:
+                raise ValueError(f"Unexpected properties: {sorted(extra)}")
+        for k, v in instance.items():
+            if k in props:
+                _validate_against_schema(v, props[k], root)
+
+
+def _heart_payload(raw_quotes: list[str]) -> dict[str, Any]:
+    spec = get_calculator_spec("heart_score")
+    params: dict[str, Any] = {}
+    for policy in spec.fields:
+        if policy.name == "suspicion_history":
+            params[policy.name] = {
+                "status": "present",
+                "raw_quotes": raw_quotes,
+                "rationale": "Substernal chest pain.",
+                "value": "Moderately suspicious",
+            }
+        elif policy.field_kind == "clinical_judgment":
+            params[policy.name] = {
+                "status": "not_mentioned",
+                "raw_quotes": [],
+                "rationale": "Not documented.",
+                "value": None,
+            }
+        elif policy.field_kind == "numeric_measurement":
+            params[policy.name] = {
+                "status": "not_mentioned",
+                "raw_quote": None,
+                "value": None,
+                "unit": None,
+            }
+        else:
+            params[policy.name] = {
+                "status": "not_mentioned",
+                "raw_quote": None,
+                "value": None,
+            }
+    return {
+        "extraction_notes": "HEART score extraction.",
+        "parameters": params,
+    }
+
+
 def test_issue2b_raw_quotes_schema_bounds_and_holdout279_loop_guard() -> None:
     schema_full = build_extraction_schema("heart_score", include_max_length=True)
-    rq_full = schema_full["properties"]["parameters"]["properties"]["suspicion_history"][
-        "properties"
-    ]["raw_quotes"]
-    assert rq_full["maxItems"] == 8
-    assert rq_full["items"]["maxLength"] == 300
-
     schema_litert = build_extraction_schema("heart_score", include_max_length=False)
-    rq_litert = schema_litert["properties"]["parameters"]["properties"]["suspicion_history"][
-        "properties"
-    ]["raw_quotes"]
-    assert rq_litert["maxItems"] == 8
-    assert "maxLength" not in rq_litert["items"]
 
-    # Simulate holdout_279 repetition loop (>8 repeated quotes) -> exceeds schema maxItems
-    loop_quotes = [
-        "triage comprehensive metabolic panel drawn prior to any treatment today shows glucose 96"
-    ] * 12
-    assert len(loop_quotes) > rq_full["maxItems"]
+    # Valid <= 8 quotes (<= 300 chars) passes on both schemas
+    valid_payload = _heart_payload(["Substernal chest pain radiating to left arm."])
+    _validate_against_schema(valid_payload, schema_full)
+    _validate_against_schema(valid_payload, schema_litert)
+
+    # 12 repeated quotes (holdout_279 loop) FAILS validation on BOTH schemas
+    loop_payload = _heart_payload(
+        ["triage comprehensive metabolic panel shows glucose 96 mg/dL"] * 12
+    )
+    with pytest.raises(ValueError, match="maxItems"):
+        _validate_against_schema(loop_payload, schema_full)
+    with pytest.raises(ValueError, match="maxItems"):
+        _validate_against_schema(loop_payload, schema_litert)
+
+    # 350-char quote FAILS when include_max_length=True, PASSES when include_max_length=False
+    long_quote_payload = _heart_payload(["x" * 350])
+    with pytest.raises(ValueError, match="maxLength"):
+        _validate_against_schema(long_quote_payload, schema_full)
+    _validate_against_schema(long_quote_payload, schema_litert)
+
+
+def test_fix2_physiology_age_priority_and_relative_exclusions() -> None:
+    from paracelsus_harness.guards.physiology import _infer_note_age_group
+
+    bmi_spec = get_calculator_spec("bmi")
+
+    # Postpartum adult mentioning infant -> stays adult -> 4 kg ABSTAIN (hard_impossible_bound)
+    g_postpartum = run_all_guards(
+        bmi_spec,
+        "34-year-old woman postpartum, delivered a 2-week-old infant. Height 165 cm, weight 4 kg.",
+        {
+            "weight": {"status": "present", "raw_quote": "4 kg", "value": 4.0, "unit": "kg"},
+            "height": {"status": "present", "raw_quote": "165 cm", "value": 165.0, "unit": "cm"},
+        },
+    )
+    assert g_postpartum.passed is False
+    assert any(v.code == "hard_impossible_bound" for v in g_postpartum.violations)
+
+    # Adult with history of neonatal surgery -> stays adult -> 4 kg ABSTAIN
+    g_neo_hx = run_all_guards(
+        bmi_spec,
+        "29-year-old male with history of neonatal surgery, height 178 cm, weight 4 kg.",
+        {
+            "weight": {"status": "present", "raw_quote": "4 kg", "value": 4.0, "unit": "kg"},
+            "height": {"status": "present", "raw_quote": "178 cm", "value": 178.0, "unit": "cm"},
+        },
+    )
+    assert g_neo_hx.passed is False
+    assert any(v.code == "hard_impossible_bound" for v in g_neo_hx.violations)
+
+    # Adult in 'yr-old' format -> adult -> 4 kg ABSTAIN
+    g_yrold = run_all_guards(
+        bmi_spec,
+        "62 yr-old male, weight 4 kg, height 172 cm.",
+        {
+            "weight": {"status": "present", "raw_quote": "4 kg", "value": 4.0, "unit": "kg"},
+            "height": {"status": "present", "raw_quote": "172 cm", "value": 172.0, "unit": "cm"},
+        },
+    )
+    assert g_yrold.passed is False
+    assert any(v.code == "hard_impossible_bound" for v in g_yrold.violations)
+
+    # Real infant brought by 30-year-old mother -> pediatric -> 3.4 kg PASS
+    g_infant_mom = run_all_guards(
+        bmi_spec,
+        "2-week-old infant brought by 30-year-old mother, weight 3.4 kg, length 51 cm.",
+        {
+            "weight": {"status": "present", "raw_quote": "3.4 kg", "value": 3.4, "unit": "kg"},
+            "height": {"status": "present", "raw_quote": "51 cm", "value": 51.0, "unit": "cm"},
+        },
+    )
+    assert g_infant_mom.passed is True
+
+    # Relative-only age (no patient age) -> None (must not infer adult)
+    assert (
+        _infer_note_age_group(
+            "Patient's 45-year-old daughter reports weight 3.4 kg, height 51 cm."
+        )
+        is None
+    )
+
+
+def test_fix2_grounding_born_at_term_and_weight_delta_variants() -> None:
+    bmi_spec = get_calculator_spec("bmi")
+
+    # Positive (FP fix): "born at term and current weight is 3.4 kg" -> PASS
+    g_term = run_all_guards(
+        bmi_spec,
+        "Infant born at term and current weight is 3.4 kg, length 51 cm.",
+        {
+            "weight": {"status": "present", "raw_quote": "3.4 kg", "value": 3.4, "unit": "kg"},
+            "height": {"status": "present", "raw_quote": "51 cm", "value": 51.0, "unit": "cm"},
+        },
+    )
+    assert g_term.passed is True
+
+    # Negative: "born at 3200 g" rejected, "current weight 3.4 kg" passes
+    born_note = "Infant born at 3200 g, current weight 3.4 kg, length 51 cm."
+    g_born_bad = run_all_guards(
+        bmi_spec,
+        born_note,
+        {
+            "weight": {"status": "present", "raw_quote": "3200 g", "value": 3200.0, "unit": "g"},
+            "height": {"status": "present", "raw_quote": "51 cm", "value": 51.0, "unit": "cm"},
+        },
+    )
+    assert g_born_bad.passed is False
+    assert any(v.code == "non_patient_target_value" for v in g_born_bad.violations)
+
+    g_born_ok = run_all_guards(
+        bmi_spec,
+        born_note,
+        {
+            "weight": {"status": "present", "raw_quote": "3.4 kg", "value": 3.4, "unit": "kg"},
+            "height": {"status": "present", "raw_quote": "51 cm", "value": 51.0, "unit": "cm"},
+        },
+    )
+    assert g_born_ok.passed is True
+
+    # Negative (FN fixes): hyphenated and shorthand weight deltas -> non_patient_target_value
+    for phrase, quote, val in (
+        ("4 kg weight-loss over 3 weeks", "4 kg", 4.0),
+        ("reported a 5 kg loss since last visit", "5 kg", 5.0),
+        ("patient is down 5 kg from baseline", "5 kg", 5.0),
+        ("weight dropped 5 kg recently", "5 kg", 5.0),
+        ("documented decrease of 5 kg", "5 kg", 5.0),
+        ("weight change: -5 kg over 2 months", "5 kg", 5.0),
+    ):
+        note = f"55-year-old male, {phrase}. Height 175 cm."
+        g = run_all_guards(
+            bmi_spec,
+            note,
+            {
+                "weight": {"status": "present", "raw_quote": quote, "value": val, "unit": "kg"},
+                "height": {"status": "present", "raw_quote": "175 cm", "value": 175.0, "unit": "cm"},
+            },
+        )
+        assert g.passed is False, f"Expected reject for: {phrase}"
+        assert any(v.code == "non_patient_target_value" for v in g.violations), phrase
+
+
+def test_fix2_sft_runtime_versions_helper_and_cli_max_tokens_guard() -> None:
+    import inspect
+
+    import scripts.train_abstain_lora_colab as train_mod
+
+    vers = train_mod._collect_runtime_versions()
+    assert set(vers.keys()) == {"transformers_version", "peft_version", "torch_version"}
+    sft_src = inspect.getsource(train_mod.run_sft)
+    assert "_collect_runtime_versions" in sft_src
+    assert "sft_train_summary.json" in sft_src
+
+    # CLI fail-fast: --max-tokens > --litert-max-num-tokens exits 2 before loading model
+    runner = CliRunner()
+    res = runner.invoke(
+        app,
+        [
+            "run",
+            "-c",
+            "bmi",
+            "--note",
+            "Weight 80 kg, height 180 cm.",
+            "--backend",
+            "litert",
+            "--model",
+            "missing.litertlm",
+            "--litert-max-num-tokens",
+            "512",
+            "--max-tokens",
+            "1024",
+        ],
+    )
+    assert res.exit_code == 2
+    assert "litert-max-num-tokens" in res.stderr or "litert-max-num-tokens" in res.output
 
 
 def test_model_compatibility_matrix_and_doctor_fail_fast() -> None:

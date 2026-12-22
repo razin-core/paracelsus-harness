@@ -107,7 +107,23 @@ class _FakeEngine:
         self.conversations: list[_FakeConversation] = []
         self.closed = False
 
-    def create_conversation(self, **kwargs: Any) -> _FakeConversation:
+    def create_conversation(
+        self,
+        *,
+        system_message: str | None = None,
+        thinking_config: Any = None,
+        sampler_config: Any = None,
+        constrained_decoding_config: Any = None,
+        max_output_tokens: int | None = None,
+    ) -> _FakeConversation:
+        kwargs: dict[str, Any] = {
+            "system_message": system_message,
+            "thinking_config": thinking_config,
+            "sampler_config": sampler_config,
+            "max_output_tokens": max_output_tokens,
+        }
+        if constrained_decoding_config is not None:
+            kwargs["constrained_decoding_config"] = constrained_decoding_config
         conv = _FakeConversation(self._responses, kwargs)
         self.conversations.append(conv)
         return conv
@@ -396,7 +412,9 @@ def test_litert_l02_narrow_runtime_error_and_single_turn_abstain() -> None:
             max_tokens=512,
         )
         assert out.outcome == "ABSTAIN"
+        assert out.terminal_error_code == "DEADLINE_EXCEEDED"
         assert len(out.turns) == 1
+        assert out.turns[0].guard_result.violations[0].code == "adapter_terminal_error"
         assert out.turns[0].metrics.prompt_tokens == 0
         assert out.turns[0].metrics.completion_tokens == 0
         assert eng_timeout.conversations[0].bench_calls == 0

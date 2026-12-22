@@ -25,6 +25,10 @@ def load_physiology_bounds() -> dict[str, Any]:
     return data
 
 
+_RELATIVE_SUFFIX = (
+    r"(?:mother|father|parent|maternal|paternal|daughter|son|child|"
+    r"sibling|brother|sister|wife|husband|spouse|partner)"
+)
 _PEDIATRIC_NOTE_RE = re.compile(
     r"\b(?:"
     r"newborn|neonate|neonatal|infant|toddler|pediatric|"
@@ -33,29 +37,53 @@ _PEDIATRIC_NOTE_RE = re.compile(
     r")\b",
     re.IGNORECASE,
 )
+_PEDIATRIC_NON_PATIENT_PREFIX_RE = re.compile(
+    r"(?:"
+    r"\b(?:history\s+of(?:\s+a)?|hx\s+of|prior|previous|past)\s+$"
+    r"|\b(?:delivered|gave\s+birth\s+to|postpartum(?:\s+after)?)\s+(?:a\s+|an\s+|her\s+)?"
+    r"(?:healthy\s+|term\s+|preterm\s+)?$"
+    r")",
+    re.IGNORECASE,
+)
 _NOTE_AGE_YEARS_RE = re.compile(
     r"(?:"
-    r"\b(?P<y1>\d{1,3})\s*(?:-|\s)?\s*(?:yo|y/o|y\.o\.|year-old|years-old|year\s+old|years\s+old)\b"
+    r"\b(?P<y1>\d{1,3})\s*(?:-|\s)?\s*"
+    r"(?:yo|y/o|y\.o\.|yr-old|yrs-old|yr\s+old|yrs\s+old|year-old|years-old|year\s+old|years\s+old)\b"
     r"|\baged?\s+(?P<y2>\d{1,3})\s*(?:years?|yrs?|yo|y/o)\b"
-    r")(?!\s+(?:mother|father|parent|maternal|paternal)\b)",
+    r")(?!\s+" + _RELATIVE_SUFFIX + r"\b)",
     re.IGNORECASE,
 )
 
 
 def _infer_note_age_group(patient_note: str | None) -> AgeGroup | None:
-    """Infer adult vs pediatric age profile from clinical note text when age is not a field."""
+    """Infer adult vs pediatric age profile from clinical note text when age is not a field.
+
+    Compares earliest valid patient-age match positions so adult notes mentioning
+    neonatal history or delivery of an infant keep the adult profile.
+    """
     if not patient_note:
         return None
-    if _PEDIATRIC_NOTE_RE.search(patient_note):
-        return "pediatric"
+
+    candidates: list[tuple[int, AgeGroup]] = []
+
+    for match in _PEDIATRIC_NOTE_RE.finditer(patient_note):
+        left = patient_note[max(0, match.start() - 45) : match.start()]
+        if _PEDIATRIC_NON_PATIENT_PREFIX_RE.search(left):
+            continue
+        candidates.append((match.start(), "pediatric"))
+
     for match in _NOTE_AGE_YEARS_RE.finditer(patient_note):
         raw = match.group("y1") or match.group("y2")
         if raw is None:
             continue
         age_years = int(raw)
         if 0 <= age_years <= 125:
-            return "adult" if age_years >= 18 else "pediatric"
-    return None
+            candidates.append((match.start(), "adult" if age_years >= 18 else "pediatric"))
+
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0])
+    return candidates[0][1]
 
 
 def _select_age_profile(

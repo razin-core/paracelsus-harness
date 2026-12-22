@@ -77,25 +77,39 @@ _TARGET_MARKERS: tuple[str, ...] = (
 
 _WEIGHT_DELTA_RIGHT_RE = re.compile(
     r"^\s*(?:of\s+)?"
-    r"(?:(?:unintentional|intentional|recent|progressive|significant|marked|gradual|further|additional|documented|reported)\s+)*"
-    r"weight\s+(?:loss|gain|reduction|decrease|change)\b",
+    r"(?:(?:unintentional|intentional|recent|progressive|significant|marked|gradual|"
+    r"further|additional|documented|reported)\s+)*"
+    r"(?:weight[\s-]+)?(?:loss|gain|reduction|decrease|change)\b",
     re.IGNORECASE,
 )
 _WEIGHT_DELTA_LEFT_RE = re.compile(
     r"(?:"
-    r"\b(?:lost|gained|losing|gaining)\s+(?:about|approx\.?|approximately|nearly|almost|over|around|~)?\s*$"
-    r"|\b(?:weight\s+(?:loss|gain|reduction|decrease|change)|delta\s+weight|loss|gain)\s+of\s*"
-    r"(?:about|approx\.?|approximately|nearly|almost|over|around|~)?\s*$"
-    r"|\bdelta\s+weight\s*[:=]?\s*$"
+    r"\b(?:lost|gained|losing|gaining|down|dropped|"
+    r"decreased(?:\s+by)?|reduced(?:\s+by)?|increased(?:\s+by)?)\s+"
+    r"(?:about|approx\.?|approximately|nearly|almost|over|around|~)?\s*[-+]?\s*$"
+    r"|\b(?:weight[\s-]+(?:loss|gain|reduction|decrease|change)|delta[\s-]+weight|"
+    r"loss|gain|decrease|reduction|increase)\s+of\s*"
+    r"(?:about|approx\.?|approximately|nearly|almost|over|around|~)?\s*[-+]?\s*$"
+    r"|\b(?:delta[\s-]+weight|weight[\s-]+(?:loss|gain|reduction|decrease|change))\s*[:=]?\s*[-+]?\s*$"
     r")",
     re.IGNORECASE,
 )
 _WEIGHT_DELTA_IN_QUOTE_RE = re.compile(
-    r"\b(?:weight\s+(?:loss|gain|reduction|decrease|change)|delta\s+weight|lost\s+\d|gained\s+\d)\b",
+    r"\b(?:weight[\s-]+(?:loss|gain|reduction|decrease|change)|delta[\s-]+weight|"
+    r"lost\s+\d|gained\s+\d|down\s+\d|dropped\s+\d)\b",
     re.IGNORECASE,
 )
-_BIRTH_WEIGHT_LEFT_RE = re.compile(
-    r"\b(?:birth\s*weight|birthweight|weight\s+at\s+birth|born\s+at(?:\s+a\s+weight\s+of)?)\b[^.;,]*$",
+_BIRTH_WEIGHT_DIRECT_LEFT_RE = re.compile(
+    r"\bborn\s+at(?:\s+(?:a\s+)?weight\s+of)?\s*"
+    r"(?:about|approx\.?|approximately|~)?\s*$",
+    re.IGNORECASE,
+)
+_BIRTH_WEIGHT_LABEL_LEFT_RE = re.compile(
+    r"\b(?:birth\s*weight|birthweight|weight\s+at\s+birth)\b[^.;,]*$",
+    re.IGNORECASE,
+)
+_BIRTH_WEIGHT_CLAUSE_BREAK_RE = re.compile(
+    r"\b(?:and|but|now|current(?:ly)?)\b",
     re.IGNORECASE,
 )
 _BIRTH_WEIGHT_RIGHT_RE = re.compile(r"^\s*at\s+birth\b", re.IGNORECASE)
@@ -220,9 +234,15 @@ def _is_disallowed_weight_context(
     left_ctx = left_sentence_window(norm_note, norm_start, max_chars=55)
     right_ctx = right_sentence_window(norm_note, norm_end, max_chars=55)
 
+    bw_label_match = _BIRTH_WEIGHT_LABEL_LEFT_RE.search(left_ctx)
+    has_bw_label_left = bool(
+        bw_label_match
+        and not _BIRTH_WEIGHT_CLAUSE_BREAK_RE.search(left_ctx[bw_label_match.end() :])
+    )
     if (
         _BIRTH_WEIGHT_IN_QUOTE_RE.search(norm_quote)
-        or _BIRTH_WEIGHT_LEFT_RE.search(left_ctx)
+        or _BIRTH_WEIGHT_DIRECT_LEFT_RE.search(left_ctx)
+        or has_bw_label_left
         or _BIRTH_WEIGHT_RIGHT_RE.search(right_ctx)
     ):
         return True, "historical birth weight rather than current patient weight"
