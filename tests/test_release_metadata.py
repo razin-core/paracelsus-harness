@@ -53,10 +53,21 @@ def _parse_simple_cff(text: str) -> dict[str, object]:
     return top
 
 
+def _load_cff(text: str) -> dict[str, object]:
+    """Load CITATION.cff via PyYAML if installed, falling back to simple parser."""
+    try:
+        import yaml  # type: ignore[import-untyped]
+    except ModuleNotFoundError:
+        return _parse_simple_cff(text)
+    loaded = yaml.safe_load(text)
+    assert isinstance(loaded, dict)
+    return loaded
+
+
 def test_release_version_parity_and_cff_validity() -> None:
     pyproject = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     pyproject_ver = pyproject["project"]["version"]
-    cff = _parse_simple_cff((REPO_ROOT / "CITATION.cff").read_text(encoding="utf-8"))
+    cff = _load_cff((REPO_ROOT / "CITATION.cff").read_text(encoding="utf-8"))
 
     # 1. Exact version parity across pyproject.toml, __init__.py, and CITATION.cff
     assert pyproject_ver == __version__

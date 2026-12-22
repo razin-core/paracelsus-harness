@@ -3081,6 +3081,16 @@ code {
   color: var(--text-muted, #94a3b8);
 }
 
+.secondary-violations-block {
+  margin-top: 6px;
+}
+
+.secondary-violations-heading {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted, #94a3b8);
+}
+
 .secondary-violations-list {
   margin: 4px 0 0;
   padding-left: 16px;

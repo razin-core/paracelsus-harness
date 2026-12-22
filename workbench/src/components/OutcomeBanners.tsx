@@ -145,7 +145,7 @@ export function OutcomeBanners({
   const divergesFromAnswered = (() => {
     if (directAnswer === null || directAnswer === undefined) return false;
     if (detail.outcome !== "ANSWERED" || detail.calculated_answer === null) return true;
-    if (detail.lower_limit !== null && detail.upper_limit !== null) {
+    if (detail.lower_limit != null && detail.upper_limit != null) {
       return directAnswer < detail.lower_limit || directAnswer > detail.upper_limit;
     }
     const tol =
@@ -246,6 +246,8 @@ export function OutcomeBanners({
     if (ok) {
       setShowOverrideForm(false);
       setConfirmOverwrite(false);
+      setOverrideVal("");
+      setOverrideBool(null);
     }
   };
 
@@ -489,13 +491,18 @@ export function OutcomeBanners({
             <p className="state-banner-detail mono">{primaryViolation.message}</p>
           )}
           {secondaryViolations.length > 0 && (
-            <ul className="secondary-violations-list mono">
-              {secondaryViolations.map((sv, idx) => (
-                <li key={`${sv.field_name}-${sv.code}-${idx}`}>
-                  {gateLabel(sv.gate, t)} · {sv.field_name} · {sv.code}
-                </li>
-              ))}
-            </ul>
+            <div className="secondary-violations-block">
+              <div className="secondary-violations-heading">
+                {t("additionalViolationsLabel")}
+              </div>
+              <ul className="secondary-violations-list mono">
+                {secondaryViolations.map((sv, idx) => (
+                  <li key={`${sv.field_name}-${sv.code}-${idx}`}>
+                    {gateLabel(sv.gate, t)} · {sv.field_name} · {sv.code}
+                  </li>
+                ))}
+              </ul>
+            </div>
           )}
 
           <div className="state-banner-actions">
@@ -522,7 +529,14 @@ export function OutcomeBanners({
                   type="button"
                   className="btn btn-ghost btn-xs"
                   onClick={() => {
-                    setShowOverrideForm((prev) => !prev);
+                    setShowOverrideForm((prev) => {
+                      const next = !prev;
+                      if (next) {
+                        setOverrideVal("");
+                        setOverrideBool(null);
+                      }
+                      return next;
+                    });
                     setSelectedOverrideField(activeOverrideField);
                     setOverrideUnit(targetInfo?.canonical_unit ?? targetUnits[0]);
                     setConfirmOverwrite(false);
