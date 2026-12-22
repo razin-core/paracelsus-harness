@@ -33,7 +33,9 @@
 | Synthetic Unans (`n=12`, **live `v0.4.0`**, `GUARD 0.3.1`) | `e4b_*` / `e2b_*` | n/a | n/a | — | — | `8.3% [0.0, 25.0]` (`1/12`) / `16.7% [0.0, 41.7]` (`2/12`) | — |
 | Synthetic Unans (`n=12`, **`v0.4.1` `0 CU` offline rescore** of saved `v0.4.0` traces, `GUARD 0.3.2`) | **All 4 arms** | n/a | n/a | — | — | **`0.0%` (`0/12`)** (`non_patient_target_value`; `0` Holdout/OOD regressions) | n/a (`offline`) |
 
-- **Deferred Live Checks (explicit disclosure):** Live GPU `AutoModelForMultimodalLM + PeftModel` loading (`transformers>=5.16.1`) and live `.litertlm` decoding with `LL_GUIDANCE + maxItems: 8 + NoRepeatNgramConfig(6, 16)` remain scheduled for the next live runtime pass.
+- **Live Runtime Checks Status (`2026-12-22`):**
+  - **Verified:** Live ARM64 CPU `.litertlm` decoding (`medgemma-2-e4b-it.litertlm`, `litert-lm/0.20.1 (ngram=6x16)`) with `LL_GUIDANCE + raw_quotes maxItems: 8 + NoRepeatNgramConfig(6, 16)` passed on `ood_cha2ds2_01` (`ABSTAIN`, `turn0_valid_json=true`, `0` runtime errors) and `ood_wellsdvt_01` (`ANSWERED 4 == GT 4.0` on Turn-0, `0` runtime errors).
+  - **Deferred:** Live GPU `AutoModelForMultimodalLM + PeftModel` loading (`transformers>=5.16.1`) was blocked by transient Colab GPU HTTP 503 capacity errors on both `L4` and `T4` (`0 CU` spent) and remains pending for the next available GPU window.
 - **Closing card:** `NON-DIAGNOSTIC / RESEARCH-ONLY (HAI-DEF)` · Apache-2.0 core · GitHub + Hugging Face standalone LoRA links.
 
 ---
