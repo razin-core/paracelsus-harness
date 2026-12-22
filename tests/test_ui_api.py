@@ -12,6 +12,7 @@ pytest.importorskip("fastapi")
 from fastapi.testclient import TestClient  # noqa: E402
 
 from paracelsus_harness import GUARD_VERSION, __version__
+from paracelsus_harness.calculators.dispatch import CALCULATOR_DISPATCH
 from paracelsus_harness.ui.replay_store import SYNTHETIC_DEMO_RUN_ID
 from paracelsus_harness.ui.server import create_app
 
@@ -580,10 +581,7 @@ def test_suggest_calculators_supports_star_stem_boolean_anchors() -> None:
     assert slugs & {"wells_dvt", "wells_pe"}
 
 
-@pytest.mark.parametrize(
-    "slug",
-    ["bmi", "cockcroft_gault_crcl", "cha2ds2_vasc", "meld_na_2016", "fena"],
-)
+@pytest.mark.parametrize("slug", sorted(CALCULATOR_DISPATCH.keys()))
 def test_calculator_source_endpoint_allowlist_and_bounds(
     client: TestClient, slug: str
 ) -> None:
@@ -595,8 +593,12 @@ def test_calculator_source_endpoint_allowlist_and_bounds(
     assert body["source_available"] is True
     assert "def " in body["formula_source"]
     assert "def " in body["dispatch_source"]
+    assert body["formula_source"] != body["dispatch_source"]
     assert len(body["source_sha256"]) == 64
     assert len(body["gate_snippets"]) == 3
+    if slug == "map":
+        assert "def mean_arterial_pressure" in body["formula_source"]
+        assert "def _run_map" in body["dispatch_source"]
     if slug == "bmi":
         weight_field = next(f for f in body["fields"] if f["name"] == "weight")
         profiles = weight_field["bounds"]["profiles"]
@@ -609,6 +611,9 @@ def test_calculator_source_rejects_unknown_and_traversal(client: TestClient) -> 
     for bad in ("..%2Fetc%2Fpasswd", "../etc/passwd", "bmi%00", "BMI"):
         resp = client.get(f"/api/calculators/{bad}/source")
         assert resp.status_code in {400, 404}
+    # TrustedHostMiddleware blocks foreign Host header (DNS rebinding guard)
+    evil_host = client.get("/api/calculators/bmi/source", headers={"Host": "evil.example"})
+    assert evil_host.status_code == 400
 
 
 def test_case_detail_direct_model_answer_terminal_error_and_v040_compat(

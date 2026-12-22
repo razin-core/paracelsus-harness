@@ -25,13 +25,13 @@
 
 ### `0:50–1:15` — Measured Before → After & Honest Boundaries
 
-| Suite & Conditions | Arm | Tol Match (95% CI) | False Abstain | Turn-0 Clean Pass | FAR on Unans (95% CI) | Median Latency |
-|---|---|---:|---:|---:|---:|---:|
-| Holdout (`test_data.csv`, `n=240`, 100% ans, `Q8_0`, `K=2`, **live `v0.4.0`**) | `e2b_raw -> e2b_sft_v3` | `43.3% -> 49.6%` (`p=0.00149`) | `25.0% -> 10.8%` (`p=1.16e-06`) | `45.0% -> 77.9%` (`p=3.31e-24`) | n/a | `6.3s -> 2.6s` (`2.36×`) |
-| Holdout (`test_data.csv`, `n=240`, 100% ans, `Q8_0`, `K=2`, **live `v0.4.0`**) | `e4b_raw -> e4b_sft_v3` | `51.2% -> 50.4%` (`p=0.6875`) | `13.3% -> 10.0%` (`p=0.09625`) | `59.2% -> 76.2%` (`p=1e-11`) | n/a | `10.4s -> 4.9s` (`2.11×`) |
-| External OOD (`n=36`, 24 normal + 12 adv, **live `v0.4.0`**) | `e4b_sft_v3` / `e2b_sft_v3` | `70.8% [54.2, 87.5]` / `75.0% [58.3, 91.7]` | `12.5%` / `12.5%` | — | **`0.0% [0.0, 0.0]`** (all 4 arms) | — |
-| Synthetic Unans (`n=12`, **live `v0.4.0`**, `GUARD 0.3.1`) | `e4b_*` / `e2b_*` | n/a | n/a | — | `8.3% [0.0, 25.0]` (`1/12`) / `16.7% [0.0, 41.7]` (`2/12`) | — |
-| Synthetic Unans (`n=12`, **`v0.4.1` `0 CU` offline rescore** of saved `v0.4.0` traces, `GUARD 0.3.2`) | **All 4 arms** | n/a | n/a | — | **`0.0%` (`0/12`)** (`non_patient_target_value`; `0` Holdout/OOD regressions) | n/a (`offline`) |
+| Suite & Conditions | Arm | Tol Match (95% CI) | False Abstain | Turn-0 Clean Pass | Mean Reward | FAR on Unans (95% CI) | Median Latency |
+|---|---|---:|---:|---:|---:|---:|---:|
+| Holdout (`test_data.csv`, `n=240`, 100% ans, `Q8_0`, `K=2`, **live `v0.4.0`**) | `e2b_raw -> e2b_sft_v3` | `43.3% [37.1, 49.6] -> 49.6% [43.3, 55.8]` (`p=0.00149`) | `25.0% -> 10.8%` (`p=1.16e-06`) | `45.0% -> 77.9%` (`p=3.31e-24`) | `+0.460 -> +0.649` (`p=0.00346`) | n/a | `6.3s -> 2.6s` (`2.36×`) |
+| Holdout (`test_data.csv`, `n=240`, 100% ans, `Q8_0`, `K=2`, **live `v0.4.0`**) | `e4b_raw -> e4b_sft_v3` | `51.2% [45.0, 57.5] -> 50.4% [44.2, 56.7]` (`p=0.6875`) | `13.3% -> 10.0%` (`p=0.09625`) | `59.2% -> 76.2%` (`p=1e-11`) | `+0.602 -> +0.670` (`e4b vs e2b p=0.0151` on multi-criteria scales) | n/a | `10.4s -> 4.9s` (`2.11×`) |
+| External OOD (`n=36`, 24 normal + 12 adv, **live `v0.4.0`**) | `e4b_sft_v3` / `e2b_sft_v3` | `70.8% [54.2, 87.5]` / `75.0% [58.3, 91.7]` | `12.5%` / `12.5%` | — | — | **`0.0% [0.0, 0.0]`** (all 4 arms) | — |
+| Synthetic Unans (`n=12`, **live `v0.4.0`**, `GUARD 0.3.1`) | `e4b_*` / `e2b_*` | n/a | n/a | — | — | `8.3% [0.0, 25.0]` (`1/12`) / `16.7% [0.0, 41.7]` (`2/12`) | — |
+| Synthetic Unans (`n=12`, **`v0.4.1` `0 CU` offline rescore** of saved `v0.4.0` traces, `GUARD 0.3.2`) | **All 4 arms** | n/a | n/a | — | — | **`0.0%` (`0/12`)** (`non_patient_target_value`; `0` Holdout/OOD regressions) | n/a (`offline`) |
 
 - **Deferred Live Checks (explicit disclosure):** Live GPU `AutoModelForMultimodalLM + PeftModel` loading (`transformers>=5.16.1`) and live `.litertlm` decoding with `LL_GUIDANCE + maxItems: 8 + NoRepeatNgramConfig(6, 16)` remain scheduled for the next live runtime pass.
 - **Closing card:** `NON-DIAGNOSTIC / RESEARCH-ONLY (HAI-DEF)` · Apache-2.0 core · GitHub + Hugging Face standalone LoRA links.

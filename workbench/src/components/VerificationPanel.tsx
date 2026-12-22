@@ -16,7 +16,7 @@ import type {
   CaseDetailResponse,
   ParameterSource,
 } from "../types/api";
-import { buildFieldNumberMap } from "../utils/fieldNumbers";
+import { buildFieldNumberMap, getTerminalErrorCode } from "../utils/fieldNumbers";
 import { FormulaGatesModal } from "./FormulaGatesModal";
 import { HarnessTraceAccordion } from "./HarnessTraceAccordion";
 import { OutcomeBanners } from "./OutcomeBanners";
@@ -35,7 +35,7 @@ interface VerificationPanelProps {
   onResume: (
     operatorInputs: Record<string, unknown>,
     allowOverwriteGrounded: boolean
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   onResetReplay: () => void;
   onRerun?: () => void;
 }
@@ -197,8 +197,10 @@ export function VerificationPanel({
       }
       valuePayload = { value: parsed, unit: editUnit };
     }
-    await onResume({ [name]: valuePayload }, true);
-    setEditingField(null);
+    const ok = await onResume({ [name]: valuePayload }, true);
+    if (ok) {
+      setEditingField(null);
+    }
   };
 
   const provLabel = (prov: ParameterSource | "missing"): string => {
@@ -212,6 +214,7 @@ export function VerificationPanel({
     () => buildFieldNumberMap(detail, calculator),
     [detail, calculator]
   );
+  const terminalCode = getTerminalErrorCode(detail);
 
   const highlightedFields = activeFields.length > 0 ? activeFields : lockedFields;
   const bounds = detail.answer_bounds;
@@ -339,8 +342,8 @@ export function VerificationPanel({
 
           {detail.outcome === "ABSTAIN" && (
             <div className="abstain-readout-compact mono">
-              {detail.terminal_error_code
-                ? `${t("runtimeFailClosedBadge")} · ${detail.terminal_error_code}`
+              {terminalCode
+                ? `${t("runtimeFailClosedBadge")} · ${terminalCode}`
                 : detail.violations[0]
                   ? `${detail.violations[0].gate} · ${detail.violations[0].field_name} · ${detail.violations[0].code}`
                   : "ABSTAIN"}
@@ -374,6 +377,7 @@ export function VerificationPanel({
 
       {/* 4-State Inline Banners & Direct Model Contrast */}
       <OutcomeBanners
+        key={`${detail.run_id}:${detail.case_id}:${detail.calculator_id}`}
         detail={detail}
         calculator={calculator}
         submittingResume={submittingResume}
@@ -396,7 +400,9 @@ export function VerificationPanel({
             calculator={calculator}
             submitting={submittingResume}
             error={resumeError}
-            onSubmit={(inputs) => onResume(inputs, false)}
+            onSubmit={async (inputs) => {
+              await onResume(inputs, false);
+            }}
           />
         </div>
       )}
@@ -636,7 +642,7 @@ export function VerificationPanel({
       <HarnessTraceAccordion
         turns={detail.turns}
         inferredMode={detail.inferred_mode}
-        terminalErrorCode={detail.terminal_error_code}
+        terminalErrorCode={terminalCode}
       />
 
       {/* Auditability Modal: Formula & Gates */}

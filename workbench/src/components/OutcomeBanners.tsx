@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertCircle,
   AlertTriangle,
@@ -14,6 +14,7 @@ import type {
   CaseDetailResponse,
   GuardViolation,
 } from "../types/api";
+import { getTerminalErrorCode } from "../utils/fieldNumbers";
 
 interface OutcomeBannersProps {
   detail: CaseDetailResponse;
@@ -23,7 +24,7 @@ interface OutcomeBannersProps {
   onResume: (
     operatorInputs: Record<string, unknown>,
     allowOverwriteGrounded: boolean
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   onRerun?: () => void;
   onScrollToPartialDrawer: () => void;
   onScrollToParams: () => void;
@@ -35,10 +36,10 @@ function formatNum(val: number | null | undefined): string {
   return Number(val.toFixed(2)).toString();
 }
 
-function gateLabel(gate: string): string {
-  if (gate === "grounding_guard") return "Gate 1 (Grounding)";
-  if (gate === "unit_guard") return "Gate 2 (Units)";
-  if (gate === "physiology_guard") return "Gate 3 (Physiology)";
+function gateLabel(gate: string, t: (key: TranslationKey) => string): string {
+  if (gate === "grounding_guard") return t("gate1Label");
+  if (gate === "unit_guard") return t("gate2Label");
+  if (gate === "physiology_guard") return t("gate3Label");
   return gate;
 }
 
@@ -81,10 +82,18 @@ export function OutcomeBanners({
   const [localError, setLocalError] = useState<string | null>(null);
 
   const [showOverrideForm, setShowOverrideForm] = useState(false);
+  const [selectedOverrideField, setSelectedOverrideField] = useState<string>("");
   const [overrideVal, setOverrideVal] = useState<string>("");
   const [overrideBool, setOverrideBool] = useState<boolean | null>(null);
   const [overrideUnit, setOverrideUnit] = useState<string>("");
   const [confirmOverwrite, setConfirmOverwrite] = useState(false);
+
+  // Reset override form and confirmation checkbox whenever outcome changes
+  useEffect(() => {
+    setShowOverrideForm(false);
+    setConfirmOverwrite(false);
+    setLocalError(null);
+  }, [detail.outcome]);
 
   const fieldMap = useMemo(() => {
     const map = new Map<string, CalculatorFieldInfo>();
@@ -93,11 +102,7 @@ export function OutcomeBanners({
   }, [calculator]);
 
   // 1. PRIORITY CHECK: Runtime fail-closed (NEVER map to Gate 1)
-  const terminalCode =
-    detail.terminal_error_code ??
-    (detail.violations.some((v) => v.code === "adapter_terminal_error")
-      ? "adapter_terminal_error"
-      : null);
+  const terminalCode = getTerminalErrorCode(detail);
 
   const missingViolations = useMemo(
     () =>
@@ -115,18 +120,42 @@ export function OutcomeBanners({
   );
 
   const primaryViolation: GuardViolation | undefined = detail.violations[0];
+  const secondaryViolations: GuardViolation[] = detail.violations.slice(1);
+  const overridableFields = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          detail.violations
+            .map((v) => v.field_name)
+            .filter((f) => f && f !== "__root__")
+        )
+      ),
+    [detail.violations]
+  );
+  const activeOverrideField =
+    selectedOverrideField && overridableFields.includes(selectedOverrideField)
+      ? selectedOverrideField
+      : (overridableFields[0] ?? "");
 
   // Direct unverified model output contrast block (strictly from real trace fields)
   const directAnswer =
     detail.direct_model_answer !== undefined
       ? detail.direct_model_answer
       : detail.z_model_calculated_answer;
+  const divergesFromAnswered = (() => {
+    if (directAnswer === null || directAnswer === undefined) return false;
+    if (detail.outcome !== "ANSWERED" || detail.calculated_answer === null) return true;
+    if (detail.lower_limit !== null && detail.upper_limit !== null) {
+      return directAnswer < detail.lower_limit || directAnswer > detail.upper_limit;
+    }
+    const tol =
+      calculator?.category === "score"
+        ? 0.01
+        : Math.max(0.05, 0.05 * Math.abs(detail.calculated_answer));
+    return Math.abs(directAnswer - detail.calculated_answer) > tol;
+  })();
   const showDirectContrast =
-    directAnswer !== null &&
-    directAnswer !== undefined &&
-    (detail.outcome !== "ANSWERED" ||
-      detail.calculated_answer === null ||
-      Math.abs(directAnswer - detail.calculated_answer) > 0.01);
+    directAnswer !== null && directAnswer !== undefined && divergesFromAnswered;
 
   const renderDirectContrast = () => {
     if (!showDirectContrast || directAnswer === null || directAnswer === undefined) return null;
@@ -186,9 +215,9 @@ export function OutcomeBanners({
 
   const handleSubmitOverride = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!primaryViolation || primaryViolation.field_name === "__root__") return;
+    if (!activeOverrideField) return;
     setLocalError(null);
-    const fname = primaryViolation.field_name;
+    const fname = activeOverrideField;
     const info = fieldMap.get(fname);
     let payloadVal: unknown;
     if (info?.value_type === "bool") {
@@ -213,9 +242,11 @@ export function OutcomeBanners({
         overrideUnit || info?.canonical_unit || info?.accepted_units[0] || "dimensionless";
       payloadVal = { value: parsed, unit };
     }
-    await onResume({ [fname]: payloadVal }, confirmOverwrite);
-    setShowOverrideForm(false);
-    setConfirmOverwrite(false);
+    const ok = await onResume({ [fname]: payloadVal }, confirmOverwrite);
+    if (ok) {
+      setShowOverrideForm(false);
+      setConfirmOverwrite(false);
+    }
   };
 
   const activeError = localError || resumeError;
@@ -350,7 +381,7 @@ export function OutcomeBanners({
                           }))
                         }
                       >
-                        False
+                        {t("boolFalse")}
                       </button>
                       <button
                         type="button"
@@ -362,7 +393,7 @@ export function OutcomeBanners({
                           }))
                         }
                       >
-                        True
+                        {t("boolTrue")}
                       </button>
                     </div>
                   ) : info?.value_type === "enum" ? (
@@ -437,8 +468,7 @@ export function OutcomeBanners({
     const reasonText = reasonKey
       ? t(reasonKey)
       : (primaryViolation?.message ?? t("abstainFallbackMsg"));
-    const targetInfo =
-      primaryViolation && !isRootJson ? fieldMap.get(primaryViolation.field_name) : undefined;
+    const targetInfo = activeOverrideField ? fieldMap.get(activeOverrideField) : undefined;
     const targetUnits = targetInfo?.accepted_units.length
       ? targetInfo.accepted_units
       : [targetInfo?.canonical_unit ?? "dimensionless"];
@@ -450,13 +480,22 @@ export function OutcomeBanners({
             <ShieldOff size={15} aria-hidden="true" />
             <strong>
               {t("gateBlockedBannerTitle")}{" "}
-              {primaryViolation ? gateLabel(primaryViolation.gate) : "Harness"} —{" "}
+              {primaryViolation ? gateLabel(primaryViolation.gate, t) : "Harness"} —{" "}
               <span className="mono">{primaryViolation?.code ?? "abstained"}</span>
             </strong>
           </div>
           <p className="state-banner-body">{reasonText}</p>
           {primaryViolation?.message && reasonKey && (
             <p className="state-banner-detail mono">{primaryViolation.message}</p>
+          )}
+          {secondaryViolations.length > 0 && (
+            <ul className="secondary-violations-list mono">
+              {secondaryViolations.map((sv, idx) => (
+                <li key={`${sv.field_name}-${sv.code}-${idx}`}>
+                  {gateLabel(sv.gate, t)} · {sv.field_name} · {sv.code}
+                </li>
+              ))}
+            </ul>
           )}
 
           <div className="state-banner-actions">
@@ -478,12 +517,13 @@ export function OutcomeBanners({
                 </button>
               </>
             ) : (
-              primaryViolation && (
+              activeOverrideField && (
                 <button
                   type="button"
                   className="btn btn-ghost btn-xs"
                   onClick={() => {
                     setShowOverrideForm((prev) => !prev);
+                    setSelectedOverrideField(activeOverrideField);
                     setOverrideUnit(targetInfo?.canonical_unit ?? targetUnits[0]);
                     setConfirmOverwrite(false);
                     setLocalError(null);
@@ -491,18 +531,47 @@ export function OutcomeBanners({
                 >
                   <Wrench size={12} aria-hidden="true" />
                   <span>
-                    {t("overrideValueBtn")}: {primaryViolation.field_name}
+                    {t("overrideValueBtn")}: {activeOverrideField}
                   </span>
                 </button>
               )
             )}
           </div>
 
-          {showOverrideForm && primaryViolation && !isRootJson && (
+          {showOverrideForm && activeOverrideField && !isRootJson && (
             <form
               className="override-inline-form"
               onSubmit={(e) => void handleSubmitOverride(e)}
             >
+              {overridableFields.length > 1 && (
+                <div className="inline-missing-row">
+                  <label className="mono inline-missing-label" htmlFor="override-field-select">
+                    {t("targetFieldLabel")}
+                  </label>
+                  <select
+                    id="override-field-select"
+                    className="inline-select mono"
+                    value={activeOverrideField}
+                    onChange={(e) => {
+                      const nextField = e.target.value;
+                      const nextInfo = fieldMap.get(nextField);
+                      const nextUnits = nextInfo?.accepted_units.length
+                        ? nextInfo.accepted_units
+                        : [nextInfo?.canonical_unit ?? "dimensionless"];
+                      setSelectedOverrideField(nextField);
+                      setOverrideUnit(nextInfo?.canonical_unit ?? nextUnits[0]);
+                      setOverrideVal("");
+                      setOverrideBool(null);
+                    }}
+                  >
+                    {overridableFields.map((f) => (
+                      <option key={f} value={f}>
+                        {f}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
               {targetInfo?.value_type === "bool" ? (
                 <div className="segmented-toggle compact">
                   <button
@@ -510,14 +579,14 @@ export function OutcomeBanners({
                     className={`seg-btn${overrideBool === false ? " is-active" : ""}`}
                     onClick={() => setOverrideBool(false)}
                   >
-                    False
+                    {t("boolFalse")}
                   </button>
                   <button
                     type="button"
                     className={`seg-btn${overrideBool === true ? " is-active" : ""}`}
                     onClick={() => setOverrideBool(true)}
                   >
-                    True
+                    {t("boolTrue")}
                   </button>
                 </div>
               ) : targetInfo?.value_type === "enum" ? (
@@ -541,13 +610,13 @@ export function OutcomeBanners({
                     className="inline-input mono"
                     value={overrideVal}
                     onChange={(e) => setOverrideVal(e.target.value)}
-                    aria-label={`Override ${primaryViolation.field_name}`}
+                    aria-label={`Override ${activeOverrideField}`}
                   />
                   <select
                     className="inline-unit mono"
                     value={overrideUnit || targetUnits[0]}
                     onChange={(e) => setOverrideUnit(e.target.value)}
-                    aria-label={`${primaryViolation.field_name} unit`}
+                    aria-label={`${activeOverrideField} unit`}
                   >
                     {targetUnits.map((u) => (
                       <option key={u} value={u}>

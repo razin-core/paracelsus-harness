@@ -35,3 +35,17 @@ export function buildFieldNumberMap(
   ordered.forEach((name, idx) => map.set(name, idx + 1));
   return map;
 }
+
+/**
+ * Shared fail-closed runtime error detector across all UI components.
+ * Always checked BEFORE mapping GuardViolation.gate to Gate 1.
+ */
+export function getTerminalErrorCode(detail: CaseDetailResponse): string | null {
+  if (detail.terminal_error_code) {
+    return detail.terminal_error_code;
+  }
+  const hasTerminalViolation = detail.violations.some(
+    (v) => v.code === "adapter_terminal_error"
+  );
+  return hasTerminalViolation ? "adapter_terminal_error" : null;
+}

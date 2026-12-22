@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from "react";
-import { Check, Code2, Copy, ShieldAlert, ShieldCheck, X } from "lucide-react";
+import { AlertTriangle, Check, Code2, Copy, ShieldAlert, ShieldCheck, X } from "lucide-react";
 import { fetchCalculatorSource } from "../api/client";
-import { useI18n } from "../i18n";
+import { useI18n, type TranslationKey } from "../i18n";
 import type {
   CalculatorSourceField,
   CalculatorSourceResponse,
   CaseDetailResponse,
 } from "../types/api";
+import { getTerminalErrorCode } from "../utils/fieldNumbers";
 
 interface FormulaGatesModalProps {
   open: boolean;
@@ -17,7 +18,10 @@ interface FormulaGatesModalProps {
 
 type CodeTab = "formula" | "dispatch" | "gates";
 
-function formatBoundsSummary(field: CalculatorSourceField): string {
+function formatBoundsSummary(
+  field: CalculatorSourceField,
+  t: (key: TranslationKey) => string
+): string {
   const profiles = field.bounds?.profiles;
   if (!profiles) return "—";
   const unit = field.bounds?.unit ?? field.canonical_unit ?? "";
@@ -28,16 +32,18 @@ function formatBoundsSummary(field: CalculatorSourceField): string {
     const critParts: string[] = [];
     if (p.critical_low) critParts.push(`<${p.critical_low.threshold}`);
     if (p.critical_high) critParts.push(`>${p.critical_high.threshold}`);
-    const critStr = critParts.length ? ` (crit ${critParts.join(" / ")})` : "";
+    const critStr = critParts.length
+      ? ` (${t("profileCrit")} ${critParts.join(" / ")})`
+      : "";
     return `${label}: [${lo}..${hi}] ${unit}${critStr}`.trim();
   };
   const lines: string[] = [];
-  const adult = fmtProfile("adult", "adult");
-  const allAges = fmtProfile("all_ages", "all_ages");
-  const ped = fmtProfile("pediatric", "pediatric");
+  const adult = fmtProfile("adult", t("profileAdult"));
+  const ped = fmtProfile("pediatric", t("profilePediatric"));
+  const allAges = fmtProfile("all_ages", t("profileAllAges"));
   if (adult) lines.push(adult);
+  if (ped) lines.push(ped);
   if (allAges) lines.push(allAges);
-  else if (ped) lines.push(ped);
   return lines.length ? lines.join(" · ") : "—";
 }
 
@@ -49,6 +55,7 @@ export function FormulaGatesModal({
 }: FormulaGatesModalProps) {
   const { t, calcName } = useI18n();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const triggerElRef = useRef<HTMLElement | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sourceData, setSourceData] = useState<CalculatorSourceResponse | null>(null);
@@ -60,10 +67,13 @@ export function FormulaGatesModal({
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (open && !dialog.open) {
+      triggerElRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setTab("formula");
       dialog.showModal();
     } else if (!open && dialog.open) {
       dialog.close();
+      triggerElRef.current?.focus();
     }
   }, [open]);
 
@@ -89,21 +99,13 @@ export function FormulaGatesModal({
     };
   }, [open, slug]);
 
-  const handleBackdropClick = (e: React.MouseEvent<HTMLDialogElement>) => {
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    const rect = dialog.getBoundingClientRect();
-    const outside =
-      e.clientX < rect.left ||
-      e.clientX > rect.right ||
-      e.clientY < rect.top ||
-      e.clientY > rect.bottom;
-    if (outside) onClose();
+  const handleBackdropMouseDown = (e: React.MouseEvent<HTMLDialogElement>) => {
+    if (e.target === dialogRef.current) {
+      onClose();
+    }
   };
 
-  const hasTerminalAdapterError =
-    Boolean(detail.terminal_error_code) ||
-    detail.violations.some((v) => v.code === "adapter_terminal_error");
+  const terminalCode = getTerminalErrorCode(detail);
 
   const activeCodeText = !sourceData
     ? ""
@@ -148,9 +150,11 @@ export function FormulaGatesModal({
       ref={dialogRef}
       className="formula-modal-dialog"
       aria-label={t("formulaModalTitle")}
-      onClose={onClose}
-      onClick={handleBackdropClick}
-      {...({ closedby: "any" } as Record<string, string>)}
+      onClose={() => {
+        onClose();
+        triggerElRef.current?.focus();
+      }}
+      onMouseDown={handleBackdropMouseDown}
     >
       <div className="formula-modal-shell">
         <header className="formula-modal-header">
@@ -194,27 +198,31 @@ export function FormulaGatesModal({
               {/* Left Column: Clinical rule & active gates */}
               <section className="formula-col-clinical">
                 <div className="formula-subhead">
-                  <h3>{t("formulaColClinical")}</h3>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-xs mono"
-                    onClick={() => void handleCopySha()}
-                    title={sourceData.source_sha256}
-                  >
-                    {copiedSha ? <Check size={11} /> : <Copy size={11} />}
-                    <span>sha256:{sourceData.source_sha256.slice(0, 12)}</span>
-                  </button>
+                  <h3>
+                    {t("formulaColClinical")}{" "}
+                    <span className="pill pill-muted mono">{sourceData.domain}</span>
+                  </h3>
+                  {sourceData.source_available && (
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-xs mono"
+                      onClick={() => void handleCopySha()}
+                      title={sourceData.source_sha256}
+                    >
+                      {copiedSha ? <Check size={11} /> : <Copy size={11} />}
+                      <span>sha256:{sourceData.source_sha256.slice(0, 12)}</span>
+                    </button>
+                  )}
                 </div>
 
                 {/* Active case gates */}
                 <div className="formula-active-gates">
                   <div className="formula-section-label">{t("formulaActiveGates")}</div>
-                  {hasTerminalAdapterError ? (
+                  {terminalCode ? (
                     <div className="gate-status-chip gate-status-runtime mono">
                       <ShieldAlert size={13} aria-hidden="true" />
                       <span>
-                        {t("runtimeFailClosedBadge")}:{" "}
-                        {detail.terminal_error_code ?? "adapter_terminal_error"}
+                        {t("runtimeFailClosedBadge")}: {terminalCode}
                       </span>
                     </div>
                   ) : detail.violations.length === 0 ? (
@@ -257,26 +265,35 @@ export function FormulaGatesModal({
                       </tr>
                     </thead>
                     <tbody>
-                      {sourceData.fields.map((f) => (
-                        <tr key={f.name}>
-                          <td className="mono">{f.name}</td>
-                          <td className="mono">
-                            {f.allow_not_mentioned
-                              ? t("formulaOpt")
-                              : t("formulaReq")}
-                          </td>
-                          <td className="mono">
-                            {f.canonical_unit
-                              ? f.accepted_units.length > 1
-                                ? `${f.canonical_unit} (${f.accepted_units.slice(0, 4).join(", ")})`
-                                : f.canonical_unit
-                              : f.enum_values
-                                ? f.enum_values.join(" | ")
-                                : f.value_type}
-                          </td>
-                          <td className="mono">{formatBoundsSummary(f)}</td>
-                        </tr>
-                      ))}
+                      {sourceData.fields.map((f) => {
+                        const extraUnits =
+                          f.accepted_units.length > 4
+                            ? ` (+${f.accepted_units.length - 4})`
+                            : "";
+                        return (
+                          <tr key={f.name}>
+                            <td className="mono">
+                              <div>{f.name}</div>
+                              <div className="muted" style={{ fontSize: "0.68rem" }}>
+                                {f.field_kind} · {f.value_type}
+                              </div>
+                            </td>
+                            <td className="mono">
+                              {f.allow_not_mentioned ? t("formulaOpt") : t("formulaReq")}
+                            </td>
+                            <td className="mono">
+                              {f.canonical_unit
+                                ? f.accepted_units.length > 1
+                                  ? `${f.canonical_unit} (${f.accepted_units.slice(0, 4).join(", ")}${extraUnits})`
+                                  : f.canonical_unit
+                                : f.enum_values
+                                  ? f.enum_values.join(" | ")
+                                  : f.value_type}
+                            </td>
+                            <td className="mono">{formatBoundsSummary(f, t)}</td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -317,12 +334,20 @@ export function FormulaGatesModal({
                   <button
                     type="button"
                     className="btn btn-ghost btn-xs"
+                    disabled={!sourceData.source_available}
                     onClick={() => void handleCopyCode()}
                   >
                     {copiedCode ? <Check size={12} /> : <Copy size={12} />}
                     <span>{copiedCode ? t("copiedBtn") : t("copyCodeBtn")}</span>
                   </button>
                 </div>
+
+                {!sourceData.source_available && (
+                  <div className="gate-status-chip gate-status-runtime" role="status">
+                    <AlertTriangle size={13} aria-hidden="true" />
+                    <span>{t("sourceUnavailableWarn")}</span>
+                  </div>
+                )}
 
                 <div className="formula-module-bar mono">
                   <span>{activeModulePath}</span>

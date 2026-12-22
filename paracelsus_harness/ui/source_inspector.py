@@ -29,6 +29,9 @@ from paracelsus_harness.ui.replay_store import (
 )
 
 _SAFE_SLUG_RE = re.compile(r"^[a-z0-9_]{1,64}$")
+_FORMULA_FN_NAME_OVERRIDES: dict[str, str] = {
+    "map": "mean_arterial_pressure",
+}
 
 
 class GateSnippet(BaseModel):
@@ -138,7 +141,8 @@ def get_calculator_source_payload(slug: str) -> CalculatorSourceResponse:
     mod_name = unwrapped_handler.__module__
     source_module = _module_rel_path(mod_name)
 
-    formula_fn = getattr(mod, slug, None) if mod is not None else None
+    formula_fn_name = _FORMULA_FN_NAME_OVERRIDES.get(slug, slug)
+    formula_fn = getattr(mod, formula_fn_name, None) if mod is not None else None
     dispatch_source, dispatch_ok = _safe_getsource(unwrapped_handler)
     if callable(formula_fn):
         formula_source, formula_ok = _safe_getsource(formula_fn)
