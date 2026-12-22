@@ -144,6 +144,59 @@ def _run_wells_dvt(params: Mapping[str, ParamValue]) -> CalculationResult:
     )
 
 
+def shock_index(*, heart_rate_bpm: float, sbp_mmhg: float) -> float:
+    """Compute Shock Index (HR / SBP) in bpm/mmHg."""
+    if sbp_mmhg <= 0.0:
+        raise ValueError(f"sbp_mmhg must be positive, got {sbp_mmhg}")
+    return heart_rate_bpm / sbp_mmhg
+
+
+def pao2_fio2(*, pao2_mmhg: float, fio2_fraction: float) -> float:
+    """Compute PaO2/FiO2 (P/F) oxygenation ratio in mmHg."""
+    if fio2_fraction <= 0.0:
+        raise ValueError(f"fio2_fraction must be positive, got {fio2_fraction}")
+    return pao2_mmhg / fio2_fraction
+
+
+def parkland_burns(*, weight_kg: float, tbsa_percent: float) -> float:
+    """Compute 24-hour Parkland burn resuscitation volume (mL): 4 * weight_kg * TBSA%."""
+    if weight_kg <= 0.0:
+        raise ValueError(f"weight_kg must be positive, got {weight_kg}")
+    if tbsa_percent <= 0.0:
+        raise ValueError(f"tbsa_percent must be positive, got {tbsa_percent}")
+    return 4.0 * weight_kg * tbsa_percent
+
+
+def _run_shock_index(params: Mapping[str, ParamValue]) -> CalculationResult:
+    return (
+        shock_index(
+            heart_rate_bpm=req_float(params, "heart_rate"),
+            sbp_mmhg=req_float(params, "sbp"),
+        ),
+        [],
+    )
+
+
+def _run_pao2_fio2(params: Mapping[str, ParamValue]) -> CalculationResult:
+    return (
+        pao2_fio2(
+            pao2_mmhg=req_float(params, "pao2"),
+            fio2_fraction=req_float(params, "fio2"),
+        ),
+        [],
+    )
+
+
+def _run_parkland_burns(params: Mapping[str, ParamValue]) -> CalculationResult:
+    return (
+        parkland_burns(
+            weight_kg=req_float(params, "weight"),
+            tbsa_percent=req_float(params, "tbsa"),
+        ),
+        [],
+    )
+
+
 def _run_curb_65(params: Mapping[str, ParamValue]) -> CalculationResult:
     return (
         curb_65(
@@ -164,6 +217,23 @@ DOMAIN_ANALYTE_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r"\bresp(?:irations?)?\b"),
         re.compile(r"\brr\b(?=\s*(?:[:=\d/(-]|$))"),
         re.compile(r"\bbreaths\s*(?:/|per)\s*min(?:ute)?\b"),
+    ),
+    "pao2": (
+        re.compile(r"\bpao2\b"),
+        re.compile(r"\bpa\s*o2\b"),
+        re.compile(r"\bpartial\s+pressure\s+of\s+oxygen\b"),
+        re.compile(r"\barterial\s+(?:oxygen|o2)\b"),
+    ),
+    "fio2": (
+        re.compile(r"\bfio2\b"),
+        re.compile(r"\bfi\s*o2\b"),
+        re.compile(r"\bfraction\s+of\s+inspired\s+oxygen\b"),
+        re.compile(r"\binspired\s+oxygen\b"),
+    ),
+    "tbsa": (
+        re.compile(r"\btbsa\b"),
+        re.compile(r"\btotal\s+body\s+surface\s+area\b"),
+        re.compile(r"\bburn(?:ed|s)?\s+(?:area|surface)\b"),
     ),
 }
 
@@ -301,5 +371,55 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
             ),
         ),
         handler=_run_curb_65,
+    ),
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="shock_index",
+            medcalc_id=0,
+            display_name="Shock Index (HR / SBP)",
+            category="formula",
+            adult_validated=True,
+            age_group_default="adult",
+            fields=(
+                make_num("heart_rate", "heart_rate", "bpm", "Heart rate or pulse."),
+                make_num("sbp", "sbp", "mmHg", "Systolic blood pressure."),
+            ),
+        ),
+        handler=_run_shock_index,
+    ),
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="pao2_fio2",
+            medcalc_id=0,
+            display_name="PaO2/FiO2 Ratio (P/F Ratio)",
+            category="formula",
+            adult_validated=False,
+            age_group_default="all_ages",
+            fields=(
+                make_num("pao2", "pao2", "mmHg", "Arterial partial pressure of oxygen (PaO2)."),
+                make_num(
+                    "fio2",
+                    "fio2",
+                    "fraction",
+                    "Fraction of inspired oxygen (FiO2, 0.21-1.0 or %).",
+                ),
+            ),
+        ),
+        handler=_run_pao2_fio2,
+    ),
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="parkland_burns",
+            medcalc_id=0,
+            display_name="Parkland Formula for Burns (24h Fluid Resuscitation)",
+            category="formula",
+            adult_validated=False,
+            age_group_default="all_ages",
+            fields=(
+                make_num("weight", "weight", "kg", "Patient body weight."),
+                make_num("tbsa", "tbsa", "%", "Total body surface area burned (% TBSA)."),
+            ),
+        ),
+        handler=_run_parkland_burns,
     ),
 )

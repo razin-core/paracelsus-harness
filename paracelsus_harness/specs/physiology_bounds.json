@@ -302,6 +302,86 @@
           "critical_high": null
         }
       }
+    },
+    "pao2": {
+      "unit": "mmHg",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [20.0, 700.0],
+          "critical_low": {"threshold": 60.0, "flag_code": "hypoxemia"},
+          "critical_high": null
+        }
+      }
+    },
+    "fio2": {
+      "unit": "fraction",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [0.21, 1.0],
+          "critical_low": null,
+          "critical_high": null
+        }
+      }
+    },
+    "mcv": {
+      "unit": "fL",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [40.0, 150.0],
+          "critical_low": {"threshold": 60.0, "flag_code": "severe_microcytosis"},
+          "critical_high": {"threshold": 120.0, "flag_code": "severe_macrocytosis"}
+        }
+      }
+    },
+    "rbc": {
+      "unit": "10^6/uL",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [0.8, 10.0],
+          "critical_low": {"threshold": 2.0, "flag_code": "severe_anemia_rbc"},
+          "critical_high": {"threshold": 7.0, "flag_code": "polycythemia"}
+        }
+      }
+    },
+    "ast": {
+      "unit": "U/L",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [1.0, 20000.0],
+          "critical_low": null,
+          "critical_high": {"threshold": 1000.0, "flag_code": "severe_transaminitis"}
+        }
+      }
+    },
+    "alt": {
+      "unit": "U/L",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [1.0, 20000.0],
+          "critical_low": null,
+          "critical_high": {"threshold": 1000.0, "flag_code": "severe_transaminitis"}
+        }
+      }
+    },
+    "platelets": {
+      "unit": "10^9/L",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [1.0, 2500.0],
+          "critical_low": {"threshold": 20.0, "flag_code": "critical_thrombocytopenia"},
+          "critical_high": {"threshold": 1000.0, "flag_code": "extreme_thrombocytosis"}
+        }
+      }
+    },
+    "tbsa": {
+      "unit": "%",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [0.5, 100.0],
+          "critical_low": null,
+          "critical_high": {"threshold": 20.0, "flag_code": "major_burn"}
+        }
+      }
     }
   }
 }

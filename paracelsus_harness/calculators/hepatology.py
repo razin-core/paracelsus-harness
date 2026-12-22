@@ -51,6 +51,33 @@ def meld_na_2016(
     return int(min(40, max(6, round(meld_na))))
 
 
+def fib_4(
+    *,
+    age_years: float,
+    ast_ul: float,
+    alt_ul: float,
+    platelets_10e9_l: float,
+) -> float:
+    """Compute Fibrosis-4 (FIB-4) Index: (Age * AST) / (Platelets[10^9/L] * sqrt(ALT))."""
+    if platelets_10e9_l <= 0.0:
+        raise ValueError(f"platelets_10e9_l must be positive, got {platelets_10e9_l}")
+    if alt_ul <= 0.0:
+        raise ValueError(f"alt_ul must be positive, got {alt_ul}")
+    return (age_years * ast_ul) / (platelets_10e9_l * math.sqrt(alt_ul))
+
+
+def _run_fib_4(params: Mapping[str, ParamValue]) -> CalculationResult:
+    return (
+        fib_4(
+            age_years=req_float(params, "age"),
+            ast_ul=req_float(params, "ast"),
+            alt_ul=req_float(params, "alt"),
+            platelets_10e9_l=req_float(params, "platelets"),
+        ),
+        [],
+    )
+
+
 def _run_meld_na(params: Mapping[str, ParamValue]) -> CalculationResult:
     return (
         meld_na_2016(
@@ -75,6 +102,21 @@ DOMAIN_ANALYTE_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
     "inr": (
         re.compile(r"\binr\b"),
         re.compile(r"\binternational\s+normalized\s+ratio\b"),
+    ),
+    "ast": (
+        re.compile(r"\bast\b"),
+        re.compile(r"\baspartate\s+(?:aminotransferase|transaminase)\b"),
+        re.compile(r"\bsgot\b"),
+    ),
+    "alt": (
+        re.compile(r"\balt\b"),
+        re.compile(r"\balanine\s+(?:aminotransferase|transaminase)\b"),
+        re.compile(r"\bsgpt\b"),
+    ),
+    "platelets": (
+        re.compile(r"\bplatelets?\b"),
+        re.compile(r"\bplt\b"),
+        re.compile(r"\bthrombocytes?\b"),
     ),
 }
 
@@ -106,5 +148,22 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
             ),
         ),
         handler=_run_meld_na,
+    ),
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="fib_4",
+            medcalc_id=19,
+            display_name="Fibrosis-4 (FIB-4) Index for Liver Fibrosis",
+            category="formula",
+            adult_validated=True,
+            age_group_default="adult",
+            fields=(
+                make_num("age", "age", "years", "Patient age in years."),
+                make_num("ast", "ast", "U/L", "Aspartate aminotransferase (AST)."),
+                make_num("alt", "alt", "U/L", "Alanine aminotransferase (ALT)."),
+                make_num("platelets", "platelets", "10^9/L", "Platelet count."),
+            ),
+        ),
+        handler=_run_fib_4,
     ),
 )
