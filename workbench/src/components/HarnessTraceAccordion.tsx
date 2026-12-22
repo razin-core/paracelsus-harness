@@ -6,11 +6,13 @@ import type { TurnTrace } from "../types/api";
 interface HarnessTraceAccordionProps {
   turns: TurnTrace[];
   inferredMode: string;
+  terminalErrorCode?: string | null;
 }
 
 export function HarnessTraceAccordion({
   turns,
   inferredMode,
+  terminalErrorCode,
 }: HarnessTraceAccordionProps) {
   const { t } = useI18n();
   const [expanded, setExpanded] = useState(false);
@@ -42,6 +44,11 @@ export function HarnessTraceAccordion({
             {totalMs >= 1000 ? `${(totalMs / 1000).toFixed(2)}s` : `${Math.round(totalMs)}ms`}
           </span>
         </span>
+        {terminalErrorCode && (
+          <span className="pill pill-runtime mono">
+            <ShieldAlert size={11} aria-hidden="true" /> {terminalErrorCode}
+          </span>
+        )}
         {totalBlocked > 0 && (
           <span className="pill pill-muted mono">
             <Lock size={11} aria-hidden="true" /> {totalBlocked} {t("traceFreezeBlocked")}
@@ -113,7 +120,11 @@ export function HarnessTraceAccordion({
                     {turn.guard_result.violations.map((v, idx) => (
                       <li key={`${v.field_name}-${v.code}-${idx}`} className="violation-card">
                         <div className="violation-head mono">
-                          <span className="violation-gate">{v.gate}</span>
+                          <span className="violation-gate">
+                            {v.code === "adapter_terminal_error"
+                              ? t("runtimeFailClosedBadge")
+                              : v.gate}
+                          </span>
                           <span className="violation-field">{v.field_name}</span>
                           <span className="violation-code">{v.code}</span>
                           {v.related_fields.length > 0 && (

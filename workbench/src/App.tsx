@@ -244,8 +244,11 @@ export default function App() {
   }, [paletteOpen, mobileDrawerOpen, stepCase]);
 
   const handleResume = useCallback(
-    async (operatorInputs: Record<string, unknown>, allowOverwriteGrounded: boolean) => {
-      if (!caseDetail) return;
+    async (
+      operatorInputs: Record<string, unknown>,
+      allowOverwriteGrounded: boolean
+    ): Promise<boolean> => {
+      if (!caseDetail) return false;
       setSubmittingResume(true);
       setResumeError(null);
       try {
@@ -279,8 +282,10 @@ export default function App() {
             : null
         );
         setIsOverridden(true);
+        return true;
       } catch (err) {
         setResumeError(err instanceof Error ? err.message : "Resume failed");
+        return false;
       } finally {
         setSubmittingResume(false);
       }
@@ -736,6 +741,7 @@ export default function App() {
                     <div id="pane-source-note" className="note-anchor-wrap">
                       <EvidenceNoteViewer
                         detail={caseDetail}
+                        calculator={calculatorBySlug.get(caseDetail.calculator_id)}
                         activeFields={activeFields}
                         lockedFields={lockedFields}
                         onHoverFields={setActiveFields}

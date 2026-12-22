@@ -2,14 +2,17 @@ import { useEffect, useMemo, useRef } from "react";
 import { AlertTriangle, FileText } from "lucide-react";
 import { useI18n } from "../i18n";
 import type {
+  CalculatorInfo,
   CaseDetailResponse,
   SpanTone,
   VerifiedEvidenceSpan,
 } from "../types/api";
+import { buildFieldNumberMap } from "../utils/fieldNumbers";
 import { buildAtomicSegments, type AnnotatedSpan } from "../utils/spanSegments";
 
 interface EvidenceNoteViewerProps {
   detail: CaseDetailResponse;
+  calculator?: CalculatorInfo;
   activeFields: string[];
   lockedFields: string[];
   onHoverFields: (fields: string[]) => void;
@@ -18,6 +21,7 @@ interface EvidenceNoteViewerProps {
 
 export function EvidenceNoteViewer({
   detail,
+  calculator,
   activeFields,
   lockedFields,
   onHoverFields,
@@ -25,6 +29,10 @@ export function EvidenceNoteViewer({
 }: EvidenceNoteViewerProps) {
   const { t } = useI18n();
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const fieldNumberMap = useMemo(
+    () => buildFieldNumberMap(detail, calculator),
+    [detail, calculator]
+  );
 
   const annotatedSpans = useMemo<AnnotatedSpan[]>(() => {
     const violationFields = new Set(detail.violations.map((v) => v.field_name));
@@ -104,13 +112,21 @@ export function EvidenceNoteViewer({
                 return <span key={seg.key}>{seg.text}</span>;
               }
               const fieldNames = seg.spans.map((s) => s.field_name);
+              const badgeNums = Array.from(
+                new Set(
+                  fieldNames
+                    .map((f) => fieldNumberMap.get(f))
+                    .filter((n): n is number => n !== undefined)
+                )
+              ).sort((a, b) => a - b);
               const isHighlighted = fieldNames.some((f) => highlightedFields.includes(f));
               const tooltipText = seg.spans
                 .map((s) => {
+                  const num = fieldNumberMap.get(s.field_name);
                   const val = detail.normalized_params[s.field_name];
                   const prov = detail.parameter_provenance[s.field_name] ?? "extracted";
                   const valStr = val !== undefined ? ` = ${String(val)}` : "";
-                  return `${s.field_name}${valStr} [${prov} · ${s.start_offset}:${s.end_offset}]`;
+                  return `${num ? `[${num}] ` : ""}${s.field_name}${valStr} [${prov} · ${s.start_offset}:${s.end_offset}]`;
                 })
                 .join(" | ");
 
@@ -128,6 +144,11 @@ export function EvidenceNoteViewer({
                   onClick={() => onSelectFields(fieldNames)}
                 >
                   {seg.text}
+                  {badgeNums.length > 0 && (
+                    <sup className="evidence-badge mono" aria-hidden="true">
+                      {badgeNums.map((n) => `[${n}]`).join("")}
+                    </sup>
+                  )}
                 </button>
               );
             })}
@@ -146,6 +167,11 @@ export function EvidenceNoteViewer({
                       onMouseLeave={() => onHoverFields([])}
                       onClick={() => onSelectFields([s.field_name])}
                     >
+                      {fieldNumberMap.has(s.field_name) && (
+                        <span className="evidence-badge-inline mono">
+                          [{fieldNumberMap.get(s.field_name)}]
+                        </span>
+                      )}
                       <span className="mono">{s.field_name}</span>
                       <span>“{s.raw_quote}”</span>
                       <span className="mono muted">

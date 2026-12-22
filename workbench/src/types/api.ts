@@ -176,6 +176,8 @@ export interface CaseDetailResponse {
   provisional_answer: number | null;
   answer_bounds: AnswerBounds | null;
   z_model_calculated_answer: number | null;
+  direct_model_answer?: number | null;
+  terminal_error_code?: string | null;
   ground_truth: number | null;
   lower_limit: number | null;
   upper_limit: number | null;
@@ -271,4 +273,51 @@ export interface LiveSuggestionItem {
 export interface LiveSuggestResponse {
   suggestions: LiveSuggestionItem[];
   auto_select_id: string | null;
+}
+
+
+export interface GateSnippet {
+  gate_id: string;
+  title: string;
+  module_path: string;
+  source: string;
+}
+
+export interface CalculatorSourceField {
+  name: string;
+  field_kind: string;
+  value_type: string;
+  allow_not_mentioned: boolean;
+  strict_abstain_if_missing: boolean;
+  canonical_unit: string | null;
+  accepted_units: string[];
+  bounds: {
+    unit?: string;
+    profiles?: Record<
+      string,
+      {
+        hard_impossible_bounds?: [number, number];
+        critical_low?: { threshold: number; flag_code: string } | null;
+        critical_high?: { threshold: number; flag_code: string } | null;
+        pediatric_suspected_below?: number;
+      }
+    >;
+  } | null;
+  enum_values: string[] | null;
+}
+
+export interface CalculatorSourceResponse {
+  slug: string;
+  display_name: string;
+  domain: string;
+  category: string;
+  calculator_version: string;
+  guard_version: string;
+  source_module: string;
+  source_available: boolean;
+  formula_source: string;
+  dispatch_source: string;
+  source_sha256: string;
+  fields: CalculatorSourceField[];
+  gate_snippets: GateSnippet[];
 }

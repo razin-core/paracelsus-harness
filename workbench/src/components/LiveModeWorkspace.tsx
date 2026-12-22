@@ -123,7 +123,7 @@ export function LiveModeWorkspace({
     initialPrefsRef.current?.litertModelPath ?? ""
   );
   const [litertDevice, setLitertDevice] = useState<"cpu" | "gpu" | "npu">(
-    initialPrefsRef.current?.litertDevice ?? "gpu"
+    initialPrefsRef.current?.litertDevice ?? "cpu"
   );
 
   const [running, setRunning] = useState(false);
@@ -315,8 +315,11 @@ export function LiveModeWorkspace({
   };
 
   const handleResume = useCallback(
-    async (operatorInputs: Record<string, unknown>, allowOverwriteGrounded: boolean) => {
-      if (!liveDetail) return;
+    async (
+      operatorInputs: Record<string, unknown>,
+      allowOverwriteGrounded: boolean
+    ): Promise<boolean> => {
+      if (!liveDetail) return false;
       setSubmittingResume(true);
       setResumeError(null);
       try {
@@ -348,8 +351,10 @@ export function LiveModeWorkspace({
             : null
         );
         setIsOverridden(true);
+        return true;
       } catch (err) {
         setResumeError(err instanceof Error ? err.message : "Resume failed");
+        return false;
       } finally {
         setSubmittingResume(false);
       }
@@ -414,6 +419,7 @@ export function LiveModeWorkspace({
             </div>
             <EvidenceNoteViewer
               detail={liveDetail}
+              calculator={calculatorBySlug.get(liveDetail.calculator_id)}
               activeFields={activeFields}
               lockedFields={lockedFields}
               onHoverFields={setActiveFields}
@@ -595,6 +601,7 @@ export function LiveModeWorkspace({
                         </button>
                       ))}
                     </div>
+                    <span className="live-field-hint">{t("liveDeviceHint")}</span>
                   </div>
                 )}
               </div>
@@ -807,6 +814,7 @@ export function LiveModeWorkspace({
             activeFields={activeFields}
             lockedFields={lockedFields}
             isOverridden={isOverridden}
+            onRerun={() => void handleRun()}
             submittingResume={submittingResume}
             resumeError={resumeError}
             onHoverFields={setActiveFields}
