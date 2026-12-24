@@ -32,18 +32,22 @@ _RELATIVE_SUFFIX = (
     r"її\s+чоловік|чоловік\s+пацієнтки)"
 )
 _RELATIVE_PREFIX_RE = re.compile(
-    r"\b(?:мать|мати|отец|батько|сын|син|дочь|донька|муж|жена|дружина|"
-    r"її\s+чоловік|чоловік\s+пацієнтки)\s+$",
+    r"\b(?:mother|father|parent|husband|wife|brother|sister|son|daughter|"
+    r"мать|мати|матер\w*|отец|отц\w*|батьк\w*|сын|син|дочь|донька|"
+    r"муж\w*|жен[аеыу]|дружин\w*|її\s+чоловік|чоловік\s+пацієнтки)"
+    r"\s+(?:(?:is|was|aged)\s+|\([^)]*\s+)?$",
     re.IGNORECASE,
 )
 _PEDIATRIC_NOTE_RE = re.compile(
-    r"\b(?:"
+    r"(?:\b(?:"
     r"newborn|neonate|neonatal|infant|toddler|pediatric|"
-    r"новорожденн\w*|новонароджен\w*|младенец|немовля\w*|грудн\w*|"
+    r"новорожден\w*|новонародж\w*|младен\w*|немовля\w*|грудн\w*|"
+    r"дитин\w*|ребен\w*|ребён\w*|"
     r"педиатрическ\w*|педіатричн\w*|"
     r"\d+(?:\.\d+)?\s*(?:-|\s)?\s*(?:day|days|week|weeks|wk|wks|month|months|mo|mos)\s*(?:-|\s)?\s*old|"
     r"aged?\s+\d+(?:\.\d+)?\s*(?:day|days|week|weeks|wk|wks|month|months|mo|mos)"
-    r")\b",
+    r")\b"
+    r"|\b\d+(?:[.,]\d+)?\s*(?:дн\w*|тиж\w*|нед\w*|міс\w*|мес\w*|год\.|годин\w*)(?![^\W\d_]))",
     re.IGNORECASE,
 )
 _PEDIATRIC_NON_PATIENT_PREFIX_RE = re.compile(
@@ -84,7 +88,7 @@ def _infer_note_age_group(patient_note: str | None) -> AgeGroup | None:
         candidates.append((match.start(), "pediatric"))
 
     for match in _NOTE_AGE_YEARS_RE.finditer(patient_note):
-        left = patient_note[max(0, match.start() - 25) : match.start()]
+        left = patient_note[max(0, match.start() - 35) : match.start()]
         if _RELATIVE_PREFIX_RE.search(left):
             continue
         raw = match.group("y1") or match.group("y2") or match.group("y3")
@@ -131,19 +135,28 @@ def run_physiology_guard(
 
     profile_name, age_val = _select_age_profile(spec, normalized_params, patient_note=patient_note)
 
-    if spec.adult_validated and age_val is not None and age_val < 18.0:
+    inferred_age_group = (
+        _infer_note_age_group(patient_note) if (spec.adult_validated and age_val is None) else None
+    )
+    if spec.adult_validated and (
+        (age_val is not None and age_val < 18.0) or inferred_age_group == "pediatric"
+    ):
         if missing_criterion_policy == "strict_clinical":
+            msg = (
+                f"Calculator '{spec.slug}' is adult-validated (>=18 years), "
+                f"but patient age is {age_val} years."
+                if age_val is not None
+                else f"Calculator '{spec.slug}' is adult-validated (>=18 years), "
+                "but Patient Note indicates a pediatric patient."
+            )
             violations.append(
                 GuardViolation(
                     gate="physiology_guard",
                     field_name="age",
                     code="population_mismatch_strict",
-                    message=(
-                        f"Calculator '{spec.slug}' is adult-validated (>=18 years), "
-                        f"but patient age is {age_val} years."
-                    ),
+                    message=msg,
                     extracted_value=age_val,
-                    extracted_unit="years",
+                    extracted_unit="years" if age_val is not None else None,
                 )
             )
         else:
@@ -153,7 +166,7 @@ def run_physiology_guard(
                     analyte_id="age",
                     flag_code="population_warning",
                     canonical_value=age_val,
-                    canonical_unit="years",
+                    canonical_unit="years" if age_val is not None else None,
                     severity="warning",
                 )
             )

@@ -64,7 +64,8 @@ _INVISIBLE_CHARS: frozenset[str] = frozenset({"\u00ad", "\u200b", "\u200c", "\u2
 
 _NON_YEAR_AGE_UNIT_PREFIX_RE = re.compile(
     r"^[ \t]*(?:-[ \t]*)?"
-    r"(?:days?|weeks?|wks?|months?|mos?|дн\w*|нед\w*|тиж\w*|мес\w*|міс\w*)(?![^\W\d_])",
+    r"(?:hours?|hrs?|hr|days?|weeks?|wks?|months?|mos?|"
+    r"годин\w*|год\.|часов|час\w*|дн\w*|нед\w*|тиж\w*|мес\w*|міс\w*)(?![^\W\d_])",
     re.IGNORECASE,
 )
 
@@ -74,10 +75,58 @@ _AGE_CONSTRUCT_RE = re.compile(
     r"лет|года?|років|роки|рік|р\.)(?![^\W\d_])"
     r"|\baged?\s+\d+(?:[.,]\d+)?\b"
     r"(?![ \t]*(?:-[ \t]*)?"
-    r"(?:days?|weeks?|wks?|months?|mos?|дн\w*|нед\w*|тиж\w*|мес\w*|міс\w*)(?![^\W\d_])))",
+    r"(?:hours?|hrs?|hr|days?|weeks?|wks?|months?|mos?|"
+    r"годин\w*|год\.|часов|час\w*|дн\w*|нед\w*|тиж\w*|мес\w*|міс\w*)(?![^\W\d_])))",
     re.IGNORECASE,
 )
-_UREA_WORD_RE = re.compile(r"\burea\b", re.IGNORECASE)
+_GOD_WORD_RE = re.compile(r"(?<![^\W\d_])год(?![^\W\d_])", re.IGNORECASE)
+_GOD_DOT_RE = re.compile(r"(?<![^\W\d_])год\.", re.IGNORECASE)
+_OTHER_YEAR_UNIT_RE = re.compile(
+    r"(?<![^\W\d_])(?:years?|yrs?|yo|y/o|y\.o\.|лет|года|років|роки|рік|р\.)(?![^\W\d_])",
+    re.IGNORECASE,
+)
+_UK_OR_NEONATAL_CONTEXT_RE = re.compile(
+    r"[іїєґ]|\b(?:віком|новонародж\w*|немовля\w*|годин\w*|новорожден\w*|младен\w*)\b",
+    re.IGNORECASE,
+)
+_AGE_RELATIVE_WORDS = (
+    r"(?:mother|father|parent|husband|wife|brother|sister|son|daughter|"
+    r"мать|мати|матер\w*|отец|отц\w*|батьк\w*|дружин\w*|жен[аеуы]|"
+    r"у\s+чоловіка|її\s+чоловік|у\s+мужа)"
+)
+_AGE_RELATIVE_IN_CLAUSE_RE = re.compile(rf"\b{_AGE_RELATIVE_WORDS}\b", re.IGNORECASE)
+_AGE_RELATIVE_RIGHT_RE = re.compile(
+    rf"^\s*(?:is\s+|was\s+|of\s+)?{_AGE_RELATIVE_WORDS}\b",
+    re.IGNORECASE,
+)
+_UREA_WORD_RE = re.compile(r"\b(?:urea|сечовин\w*|мочевин\w*)\b", re.IGNORECASE)
+_UREA_NITROGEN_OR_BUN_RE = re.compile(r"\b(?:nitrogen|азот\w*|bun)\b", re.IGNORECASE)
+_FIO2_PCT_RE = re.compile(r"(?:%|\b(?:pct|percent|відсот\w*|процент\w*)\b)", re.IGNORECASE)
+_ULN_MARKER_RE = re.compile(
+    r"(?:\b(?:uln|upper\s+limit(?:\s+of\s+normal)?|normal\s+limit|ref(?:erence)?|"
+    r"норма|норми|нормы|вмн|верхн(?:я|яя)\s+(?:межа|граница)|cut-?off)\b|<=|<)",
+    re.IGNORECASE,
+)
+_LOWERCASE_G_PER_L_RE = re.compile(r"^[гg]\s*/\s*[лlЛL]$")
+_LOWERCASE_G_PER_L_IN_QUOTE_RE = re.compile(r"(?<![^\W\d_])[гg]\s*/\s*[лlЛL](?![^\W\d_])")
+_VALID_CELL_COUNT_UNIT_RE = re.compile(
+    r"(?:(?<![^\W\d_])[ГG]\s*/\s*[лlЛL](?![^\W\d_])|10\s*\^|k\s*/\s*u?l|/u?l|/mm|тис|тыс)",
+)
+_WEIGHT_DOSE_RATIO_RE = re.compile(
+    r"(?:/|\bper\s+|\bна\s+)(?:kg|kgs|kilograms?|кг|g|grams?|г|lbs?|pounds?)(?![^\W\d_])",
+    re.IGNORECASE,
+)
+_WEIGHT_DOSE_RATIO_RIGHT_RE = re.compile(
+    r"^\s*(?:mg|mcg|ug|g|ml|l|u|iu|units?|meq|mmol|мг|мкг|г|мл|од|мо|ед|ме)?\s*"
+    r"(?:/|\bper\s+|\bна\s+)(?:kg|kgs|kilograms?|кг|g|grams?|г|lbs?|pounds?)(?![^\W\d_])",
+    re.IGNORECASE,
+)
+_WEIGHT_UNIT_PREFIX_DOSE_RE = re.compile(r"(?:/|\bper|\bна)\s*$", re.IGNORECASE)
+_FAMILY_PATIENT_BREAK_RE = re.compile(
+    r"\b(?:patient\s+(?:has|had|with|presents|reports|endorses)|"
+    r"пацієнт\s+має|у\s+пацієнта|пациент\s+имеет|у\s+пациента)\b",
+    re.IGNORECASE,
+)
 
 _TARGET_MARKERS: tuple[str, ...] = (
     "target height",
@@ -271,10 +320,13 @@ def _is_disallowed_weight_context(
     norm_start: int,
     norm_end: int,
 ) -> tuple[bool, str]:
-    """Return (True, reason) if weight span is a weight delta or birth-weight history."""
+    """Return (True, reason) if weight span is a weight delta, birth-weight, or /kg dosage."""
     norm_quote = norm_note[norm_start:norm_end]
     left_ctx = left_sentence_window(norm_note, norm_start, max_chars=55)
     right_ctx = right_sentence_window(norm_note, norm_end, max_chars=55)
+
+    if _WEIGHT_DOSE_RATIO_RE.search(norm_quote) or _WEIGHT_DOSE_RATIO_RIGHT_RE.match(right_ctx):
+        return True, "weight-based drug/fluid dosage (/kg) rather than current patient weight"
 
     bw_label_match = _BIRTH_WEIGHT_LABEL_LEFT_RE.search(left_ctx)
     has_bw_label_left = bool(
@@ -299,6 +351,43 @@ def _is_disallowed_weight_context(
     return False, ""
 
 
+def _is_relative_age_context(norm_note: str, norm_start: int, norm_end: int) -> bool:
+    """Return True if an age span belongs to a relative (e.g. '48-year-old mother')."""
+    norm_quote = norm_note[norm_start:norm_end]
+    if _AGE_RELATIVE_IN_CLAUSE_RE.search(norm_quote):
+        return True
+    left_ctx = left_sentence_window(norm_note, norm_start, max_chars=50)
+    left_clause = re.split(r"[,;]", left_ctx)[-1]
+    if _AGE_RELATIVE_IN_CLAUSE_RE.search(left_clause):
+        return True
+    right_ctx = right_sentence_window(norm_note, norm_end, max_chars=35)
+    if _AGE_RELATIVE_RIGHT_RE.match(right_ctx):
+        return True
+    return False
+
+
+def _is_valid_russian_singular_god(
+    numeric_val: float | None,
+    norm_note: str | None,
+    norm_start: int | None,
+    norm_end: int | None,
+) -> bool:
+    """Validate Russian singular 'год' (only 1, 21, 31, ..., no dot, non-UK/non-neonatal)."""
+    if numeric_val is None or not numeric_val.is_integer():
+        return False
+    iv = int(numeric_val)
+    if iv % 10 != 1 or iv % 100 == 11:
+        return False
+    if norm_note is not None:
+        if norm_start is not None and norm_end is not None:
+            near = norm_note[norm_start : min(len(norm_note), norm_end + 4)]
+            if _GOD_DOT_RE.search(near):
+                return False
+        if _UK_OR_NEONATAL_CONTEXT_RE.search(norm_note):
+            return False
+    return True
+
+
 def _find_span(
     norm_note: str,
     norm_to_orig: list[int],
@@ -309,24 +398,37 @@ def _find_span(
     return spans[0] if spans else None
 
 
-def _alias_in_quote(norm_quote: str, alias: str) -> bool:
+def _alias_in_quote(
+    norm_quote: str,
+    alias: str,
+    *,
+    disallow_dose_prefix: bool = False,
+) -> bool:
     """Check if normalized unit alias appears in norm_quote without false letter substrings."""
     if not alias:
         return False
     escaped = re.escape(alias)
     prefix = r"(?<![^\W\d_])" if alias[0].isalpha() else ""
     suffix = r"(?![^\W\d_])" if alias[-1].isalpha() else ""
-    return re.search(f"{prefix}{escaped}{suffix}", norm_quote) is not None
+    pat = re.compile(f"{prefix}{escaped}{suffix}")
+    for match in pat.finditer(norm_quote):
+        if disallow_dose_prefix and _WEIGHT_UNIT_PREFIX_DOSE_RE.search(norm_quote[: match.start()]):
+            continue
+        return True
+    return False
 
 
 def _value_present_in_quote(norm_quote: str, value: float) -> bool:
+    has_cyrillic = re.search(r"[а-яіїєґё]", norm_quote) is not None
     for match in NUMBER_RE.finditer(norm_quote):
-        try:
-            num = parse_grounded_number(match.group(0))
-        except ValueError:
-            continue
-        if abs(num - value) <= 1e-6 * max(1.0, abs(value)):
-            return True
+        token = match.group(0)
+        for cyr in (False, True) if has_cyrillic else (False,):
+            try:
+                num = parse_grounded_number(token, cyrillic_context=cyr)
+            except ValueError:
+                continue
+            if abs(num - value) <= 1e-6 * max(1.0, abs(value)):
+                return True
     return False
 
 
@@ -351,8 +453,10 @@ def _check_numeric_unit_in_quote(
     raw_unit: str | None,
     *,
     norm_note: str | None = None,
+    norm_start: int | None = None,
     norm_end: int | None = None,
     orig_trailing: str | None = None,
+    numeric_val: float | None = None,
 ) -> bool:
     """Return True if extracted unit is grounded in norm_quote (or exempt)."""
     norm_unit = normalize_unit_token(raw_unit)
@@ -362,25 +466,59 @@ def _check_numeric_unit_in_quote(
         return extract_compound_height_parts(norm_quote) is not None
 
     if policy.analyte_id == "bun" and norm_unit == "mg/dl_urea":
-        return _UREA_WORD_RE.search(quote_for_unit) is not None and _alias_in_quote(
-            quote_for_unit, "mg/dl"
+        has_mg_dl = any(
+            _alias_in_quote(quote_for_unit, alias) for alias in ("mg/dl", "мг/дл", "mg%")
         )
+        if not has_mg_dl:
+            return False
+        if _UREA_WORD_RE.search(quote_for_unit) is not None:
+            return True
+        if norm_note is not None and norm_start is not None:
+            left_ctx = left_sentence_window(norm_note, norm_start, max_chars=50)
+            left_clause = re.split(r"[,;]", left_ctx)[-1]
+            if _UREA_WORD_RE.search(left_clause) is not None:
+                return True
+        return False
 
     if policy.analyte_id == "inr" and norm_unit in {"", "dimensionless", "ratio", "1", "none"}:
         return True
 
+    if policy.analyte_id == "fio2" and norm_unit in {
+        "",
+        "fraction",
+        "dimensionless",
+        "ratio",
+        "1",
+        "none",
+    }:
+        trailing_fio2 = (
+            norm_note[norm_end : norm_end + 12]
+            if norm_note is not None and norm_end is not None
+            else ""
+        )
+        if not _FIO2_PCT_RE.search(quote_for_unit) and not _FIO2_PCT_RE.match(
+            trailing_fio2.lstrip()
+        ):
+            return True
+
     if policy.analyte_id == "age":
         age_rule = resolve_unit_conversion("age", raw_unit)
-        if (
-            age_rule is not None
-            and age_rule.unit_from == "years"
-            and _AGE_CONSTRUCT_RE.search(norm_quote) is not None
-        ):
-            if norm_note is not None and norm_end is not None:
-                trailing_aged = norm_note[norm_end : norm_end + 16]
-                if _NON_YEAR_AGE_UNIT_PREFIX_RE.match(trailing_aged) is not None:
-                    return False
-            return True
+        if age_rule is not None and age_rule.unit_from == "years":
+            # Homograph guard for 'год' (Ukrainian hours vs Russian singular year).
+            uses_god = norm_unit == "год" or (
+                _GOD_WORD_RE.search(quote_for_unit) is not None
+                and _OTHER_YEAR_UNIT_RE.search(quote_for_unit) is None
+            )
+            if uses_god and not _is_valid_russian_singular_god(
+                numeric_val, norm_note, norm_start, norm_end
+            ):
+                return False
+            if _AGE_CONSTRUCT_RE.search(norm_quote) is not None:
+                if norm_note is not None and norm_end is not None:
+                    trailing_aged = norm_note[norm_end : norm_end + 16]
+                    if _NON_YEAR_AGE_UNIT_PREFIX_RE.match(trailing_aged) is not None:
+                        return False
+                return True
 
     if policy.analyte_id is None:
         return True
@@ -389,7 +527,11 @@ def _check_numeric_unit_in_quote(
     if not aliases:
         # Unrecognized unit is caught deterministically by Gate 2.
         return True
-    if any(_alias_in_quote(quote_for_unit, alias) for alias in aliases):
+    disallow_dose_prefix = policy.analyte_id == "weight"
+    if any(
+        _alias_in_quote(quote_for_unit, alias, disallow_dose_prefix=disallow_dose_prefix)
+        for alias in aliases
+    ):
         return True
 
     # Allow bare-number age quotes (e.g. raw_quote="45" in "Пацієнт 45 років")
@@ -404,16 +546,20 @@ def _check_numeric_unit_in_quote(
         if orig_trailing is not None and re.match(r"^[ \t]*[\r\n]", orig_trailing) is not None:
             return False
         trailing = normalize_si_negative_exponents(norm_note[norm_end : norm_end + 16])
-        if any(
-            re.match(
-                rf"^[ \t]*(?:-[ \t]*)?{re.escape(alias)}"
-                + (r"(?![^\W\d_])" if alias[-1].isalpha() else ""),
-                trailing,
-            )
-            is not None
-            for alias in aliases
-        ):
-            return True
+        for alias in aliases:
+            if (
+                re.match(
+                    rf"^[ \t]*(?:-[ \t]*)?{re.escape(alias)}"
+                    + (r"(?![^\W\d_])" if alias[-1].isalpha() else ""),
+                    trailing,
+                )
+                is not None
+            ):
+                if alias == "год" and not _is_valid_russian_singular_god(
+                    numeric_val, norm_note, norm_start, norm_end + 4
+                ):
+                    continue
+                return True
 
     return False
 
@@ -431,6 +577,7 @@ def _validate_numeric_field(
     temporal_resolution_box: list[TemporalResolution],
     anchor_counts: list[int],
     orig_note: str | None = None,
+    used_spans: set[tuple[int, int]] | None = None,
 ) -> None:
     status = field_data.get("status")
     raw_quote = field_data.get("raw_quote")
@@ -513,23 +660,34 @@ def _validate_numeric_field(
         )
         return
 
-    if policy.analyte_id == "weight":
-        all_spans = _find_all_spans(norm_note, norm_to_orig, raw_quote)
-        if not all_spans:
-            violations.append(
-                GuardViolation(
-                    gate="grounding_guard",
-                    field_name=policy.name,
-                    code="quote_not_found",
-                    message=(
-                        f"raw_quote for '{policy.name}' was not found verbatim in Patient Note."
-                    ),
-                    extracted_value=raw_value,
-                    extracted_unit=raw_unit,
-                    raw_quote=raw_quote,
-                )
+    all_spans = _find_all_spans(norm_note, norm_to_orig, raw_quote)
+    if not all_spans:
+        violations.append(
+            GuardViolation(
+                gate="grounding_guard",
+                field_name=policy.name,
+                code="quote_not_found",
+                message=(
+                    f"raw_quote for '{policy.name}' was not found verbatim in Patient Note."
+                ),
+                extracted_value=raw_value,
+                extracted_unit=raw_unit,
+                raw_quote=raw_quote,
             )
-            return
+        )
+        return
+
+    norm_unit = normalize_unit_token(raw_unit)
+    is_compound_height = policy.analyte_id == "height" and norm_unit == "ft_in"
+    numeric_val_hint: float | None = (
+        float(raw_value)
+        if not is_compound_height
+        and isinstance(raw_value, (int, float))
+        and not isinstance(raw_value, bool)
+        else None
+    )
+
+    if policy.analyte_id == "weight":
         span = None
         disallowed_reason = ""
         for candidate in all_spans:
@@ -554,26 +712,39 @@ def _validate_numeric_field(
                 )
             )
             return
-    else:
-        span = _find_span(norm_note, norm_to_orig, raw_quote)
-        if span is None:
-            violations.append(
-                GuardViolation(
-                    gate="grounding_guard",
-                    field_name=policy.name,
-                    code="quote_not_found",
-                    message=(
-                        f"raw_quote for '{policy.name}' was not found verbatim in Patient Note."
-                    ),
-                    extracted_value=raw_value,
-                    extracted_unit=raw_unit,
-                    raw_quote=raw_quote,
-                )
+    elif len(all_spans) > 1:
+        # RT-14: Resolve duplicate quote spans by selecting the first candidate that
+        # passes analyte-anchor / relative-age checks, preferring unused spans.
+        def _span_valid(cand: tuple[int, int, int, int]) -> bool:
+            c_start, c_end, _, _ = cand
+            if policy.analyte_id == "age" and _is_relative_age_context(norm_note, c_start, c_end):
+                return False
+            passed, _vac = check_analyte_anchor_detail(
+                norm_note,
+                c_start,
+                c_end,
+                policy.analyte_id,
+                numeric_val_hint,
+                extra_anchors=policy.anchor_terms,
             )
-            return
+            return passed
+
+        used = used_spans or set()
+        unused_valid = [c for c in all_spans if (c[0], c[1]) not in used and _span_valid(c)]
+        any_valid = [c for c in all_spans if _span_valid(c)]
+        if unused_valid:
+            span = unused_valid[0]
+        elif any_valid:
+            span = any_valid[0]
+        else:
+            span = all_spans[0]
+    else:
+        span = all_spans[0]
 
     norm_start, norm_end, orig_start, orig_end = span
     norm_quote = norm_note[norm_start:norm_end]
+    if used_spans is not None:
+        used_spans.add((norm_start, norm_end))
     verified_spans.append(
         VerifiedEvidenceSpan(
             field_name=policy.name,
@@ -583,8 +754,6 @@ def _validate_numeric_field(
         )
     )
 
-    norm_unit = normalize_unit_token(raw_unit)
-    is_compound_height = policy.analyte_id == "height" and norm_unit == "ft_in"
     numeric_val: float | None = None
 
     if is_compound_height:
@@ -636,14 +805,80 @@ def _validate_numeric_field(
             )
             return
 
+    if policy.analyte_id == "age" and _is_relative_age_context(norm_note, norm_start, norm_end):
+        violations.append(
+            GuardViolation(
+                gate="grounding_guard",
+                field_name=policy.name,
+                code="family_history_disallowed",
+                message=(
+                    f"Age quote for '{policy.name}' refers to a relative rather than the patient."
+                ),
+                extracted_value=raw_value,
+                extracted_unit=raw_unit,
+                raw_quote=raw_quote,
+            )
+        )
+        return
+
+    if policy.analyte_id in {"platelets", "wbc"}:
+        orig_quote = orig_note[orig_start:orig_end] if orig_note is not None else raw_quote
+        bad_unit = isinstance(raw_unit, str) and _LOWERCASE_G_PER_L_RE.match(raw_unit.strip())
+        bad_quote_unit = (
+            _LOWERCASE_G_PER_L_IN_QUOTE_RE.search(orig_quote) is not None
+            and _VALID_CELL_COUNT_UNIT_RE.search(orig_quote) is None
+        )
+        if bad_unit or bad_quote_unit:
+            violations.append(
+                GuardViolation(
+                    gate="grounding_guard",
+                    field_name=policy.name,
+                    code="unit_not_in_quote",
+                    message=(
+                        f"Lowercase 'г/л'/'g/l' denotes grams per liter, not Giga/L ('Г/л'/'G/L') "
+                        f"required for '{policy.name}'."
+                    ),
+                    extracted_value=raw_value,
+                    extracted_unit=raw_unit,
+                    raw_quote=raw_quote,
+                )
+            )
+            return
+
+    if policy.analyte_id == "height":
+        height_rule = resolve_unit_conversion("height", raw_unit)
+        if height_rule is not None and height_rule.unit_from in {"ft", "in"}:
+            height_window = norm_note[max(0, norm_start - 8) : min(len(norm_note), norm_end + 12)]
+            if (
+                extract_compound_height_parts(norm_quote) is not None
+                or extract_compound_height_parts(height_window) is not None
+            ):
+                violations.append(
+                    GuardViolation(
+                        gate="grounding_guard",
+                        field_name=policy.name,
+                        code="unknown_or_incompatible_unit",
+                        message=(
+                            "Compound imperial height (e.g. 5'10\" or 5 ft 10 in) cannot be "
+                            "truncated to unit='ft'/'in'; re-extract full quote with unit='ft_in'."
+                        ),
+                        extracted_value=raw_value,
+                        extracted_unit=raw_unit,
+                        raw_quote=raw_quote,
+                    )
+                )
+                return
+
     orig_trailing = orig_note[orig_end : orig_end + 16] if orig_note is not None else None
     if not _check_numeric_unit_in_quote(
         policy,
         norm_quote,
         raw_unit,
         norm_note=norm_note,
+        norm_start=norm_start,
         norm_end=norm_end,
         orig_trailing=orig_trailing,
+        numeric_val=numeric_val,
     ):
         violations.append(
             GuardViolation(
@@ -660,23 +895,58 @@ def _validate_numeric_field(
         )
         return
 
-    target_window = norm_note[max(0, norm_start - 40) : min(len(norm_note), norm_end + 40)]
-    if any(marker in target_window for marker in _TARGET_MARKERS):
-        violations.append(
-            GuardViolation(
-                gate="grounding_guard",
-                field_name=policy.name,
-                code="non_patient_target_value",
-                message=(
-                    f"Quote for '{policy.name}' refers to a target/ideal/normal-limit value "
-                    "rather than a patient measurement."
-                ),
-                extracted_value=raw_value,
-                extracted_unit=raw_unit,
-                raw_quote=raw_quote,
+    if policy.name == "ast_uln":
+        uln_left = left_sentence_window(norm_note, norm_start, max_chars=45)
+        uln_right = right_sentence_window(norm_note, norm_end, max_chars=45)
+        if _ULN_MARKER_RE.search(f"{uln_left}{norm_quote}{uln_right}") is None:
+            violations.append(
+                GuardViolation(
+                    gate="grounding_guard",
+                    field_name=policy.name,
+                    code="analyte_anchor_mismatch",
+                    message=(
+                        "Field 'ast_uln' requires an explicit upper-limit-of-normal / reference "
+                        "marker (e.g. ULN, upper limit, normal limit, reference, норма, ВМН)."
+                    ),
+                    extracted_value=raw_value,
+                    extracted_unit=raw_unit,
+                    raw_quote=raw_quote,
+                )
             )
-        )
-        return
+            return
+
+    if policy.name != "ast_uln":
+        target_left = norm_note[max(0, norm_start - 40) : norm_start]
+        target_right = norm_note[norm_end : min(len(norm_note), norm_end + 40)]
+        target_window = f"{target_left}{norm_quote}{target_right}"
+        same_clause_left = re.split(r"[(),;]", target_left)[-1]
+        same_clause_right = re.split(r"[(),;]", target_right)[0]
+        same_clause_window = f"{same_clause_left}{norm_quote}{same_clause_right}"
+        hit_target = False
+        for marker in _TARGET_MARKERS:
+            if marker == "normal limit is":
+                if marker in same_clause_window:
+                    hit_target = True
+                    break
+            elif marker in target_window:
+                hit_target = True
+                break
+        if hit_target:
+            violations.append(
+                GuardViolation(
+                    gate="grounding_guard",
+                    field_name=policy.name,
+                    code="non_patient_target_value",
+                    message=(
+                        f"Quote for '{policy.name}' refers to a target/ideal/normal-limit value "
+                        "rather than a patient measurement."
+                    ),
+                    extracted_value=raw_value,
+                    extracted_unit=raw_unit,
+                    raw_quote=raw_quote,
+                )
+            )
+            return
 
     anchor_passed, anchor_vacuous = check_analyte_anchor_detail(
         norm_note,
@@ -932,10 +1202,15 @@ def _validate_criterion_or_judgment(
         )
         return
 
+    def _extract_family_ctx(n_start: int, n_end: int) -> str:
+        f_left = left_sentence_window(norm_note, n_start, max_chars=160)
+        f_left = _FAMILY_PATIENT_BREAK_RE.split(f_left)[-1]
+        return f"{f_left}{norm_note[n_start:n_end]}"
+
     found_spans: list[tuple[int, int, int, int, str]] = []
     for q in quotes:
-        span = _find_span(norm_note, norm_to_orig, q)
-        if span is None:
+        all_q_spans = _find_all_spans(norm_note, norm_to_orig, q)
+        if not all_q_spans:
             violations.append(
                 GuardViolation(
                     gate="grounding_guard",
@@ -947,7 +1222,32 @@ def _validate_criterion_or_judgment(
                 )
             )
             return
-        found_spans.append((*span, q))
+        chosen = all_q_spans[0]
+        if len(all_q_spans) > 1:
+            for cand in all_q_spans:
+                c_start, c_end, _, _ = cand
+                c_quote = norm_note[c_start:c_end]
+                c_left = left_sentence_window(norm_note, c_start, max_chars=160)
+                c_right = right_sentence_window(norm_note, c_end, max_chars=40)
+                c_comb = f"{c_left}{c_quote}"
+                if status == "present" and raw_value is True and not policy.name.startswith(
+                    "absence_of_"
+                ):
+                    c_neg = has_negation_without_override(
+                        c_comb, norm_quote=c_quote, right_window=c_right
+                    ) or has_post_negation(c_right)
+                    c_fh = (
+                        not policy.allow_family_history
+                        and has_family_history_marker(_extract_family_ctx(c_start, c_end))
+                    )
+                    if not c_neg and not c_fh:
+                        chosen = cand
+                        break
+                elif status == "absent":
+                    if has_explicit_negation_evidence(c_left, c_quote, c_right):
+                        chosen = cand
+                        break
+        found_spans.append((*chosen, q))
 
     for _, _, orig_start, orig_end, q in found_spans:
         verified_spans.append(
@@ -1036,7 +1336,9 @@ def _validate_criterion_or_judgment(
                         left_win = left_sentence_window(norm_note, norm_start, max_chars=160)
                         right_win = right_sentence_window(norm_note, norm_end, max_chars=40)
                         if has_negation_without_override(
-                            f"{left_win}{norm_quote}", norm_quote=norm_quote
+                            f"{left_win}{norm_quote}",
+                            norm_quote=norm_quote,
+                            right_window=right_win,
                         ) or has_post_negation(right_win):
                             violations.append(
                                 GuardViolation(
@@ -1098,13 +1400,14 @@ def _validate_criterion_or_judgment(
         left_window = left_sentence_window(norm_note, norm_start, max_chars=160)
         right_window = right_sentence_window(norm_note, norm_end, max_chars=40)
         combined = f"{left_window}{norm_quote}"
-        family_left = left_sentence_window(norm_note, norm_start, max_chars=35)
-        family_combined = f"{family_left}{norm_quote}"
+        family_combined = _extract_family_ctx(norm_start, norm_end)
 
         if policy.value_type == "bool" and policy.name.startswith("absence_of_"):
             has_neg = (
                 has_explicit_negation_evidence(left_window, norm_quote, right_window)
-                or has_negation_without_override(combined, norm_quote=norm_quote)
+                or has_negation_without_override(
+                    combined, norm_quote=norm_quote, right_window=right_window
+                )
                 or has_post_negation(right_window)
             )
             if raw_value is True and not has_neg:
@@ -1139,7 +1442,7 @@ def _validate_criterion_or_judgment(
                 return
         elif policy.value_type == "bool" and raw_value is True:
             negated = has_negation_without_override(
-                combined, norm_quote=norm_quote
+                combined, norm_quote=norm_quote, right_window=right_window
             ) or has_post_negation(right_window)
             if negated:
                 violations.append(
@@ -1259,6 +1562,7 @@ def run_grounding_guard(
     clinical_flags: list[ClinicalFlag] = []
     temporal_resolution_box: list[TemporalResolution] = ["resolved"]
     anchor_counts: list[int] = [0, 0]  # [total, vacuous]
+    used_spans: set[tuple[int, int]] = set()
 
     for policy in spec.fields:
         field_data = _extract_field_dict(raw_parameters.get(policy.name))
@@ -1289,6 +1593,7 @@ def run_grounding_guard(
                 temporal_resolution_box,
                 anchor_counts,
                 orig_note=patient_note,
+                used_spans=used_spans,
             )
         else:
             _validate_criterion_or_judgment(
@@ -1302,6 +1607,32 @@ def run_grounding_guard(
                 unmentioned_fields,
                 violations,
                 clinical_flags,
+            )
+
+    # RT-11: forbid ast_uln from reusing/overlapping the patient's own ast span.
+    if "ast" in normalized_params and "ast_uln" in normalized_params:
+        ast_spans = [s for s in verified_spans if s.field_name == "ast"]
+        uln_spans = [s for s in verified_spans if s.field_name == "ast_uln"]
+        if any(
+            a.start_offset < u.end_offset and u.start_offset < a.end_offset
+            for a in ast_spans
+            for u in uln_spans
+        ):
+            normalized_params.pop("ast_uln", None)
+            violations.append(
+                GuardViolation(
+                    gate="grounding_guard",
+                    field_name="ast_uln",
+                    code="non_patient_target_value",
+                    message=(
+                        "Field 'ast_uln' cannot reuse or overlap the patient's own 'ast' "
+                        "measurement span."
+                    ),
+                    extracted_value=raw_parameters.get("ast_uln", {}).get("value")
+                    if isinstance(raw_parameters.get("ast_uln"), Mapping)
+                    else None,
+                    raw_quote=uln_spans[0].raw_quote if uln_spans else None,
+                )
             )
 
     status, passed = compute_guard_status(violations, bool(clinical_flags))

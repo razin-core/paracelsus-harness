@@ -32,7 +32,7 @@ def run_all_guards(
         temporal_mode=temporal_mode,
         missing_criterion_policy=missing_criterion_policy,
     )
-    g2 = run_unit_guard(spec, raw_parameters, g1)
+    g2 = run_unit_guard(spec, raw_parameters, g1, patient_note=patient_note)
     g3 = run_physiology_guard(
         spec,
         g2,

@@ -10,14 +10,18 @@ from paracelsus_harness.calculators.registry import DOMAIN_MODULES
 from paracelsus_harness.guards.negation import left_sentence_window
 
 NUMBER_RE = re.compile(
-    r"(?<!\d)[+-]?\d+(?:(?:,\d{3})+(?:\.\d+)?|,\d{1,2}(?!\d)|(?:\.\d+)?)(?!\d)"
+    r"(?<!\d)[+-]?(?:0,\d+|\d+(?:(?:,\d{3})+(?:\.\d+)?|,\d{1,2}(?!\d)|(?:\.\d+)?))(?!\d)"
 )
 
 
-def parse_grounded_number(token: str) -> float:
-    """Parse a matched number, supporting decimal comma (36,6) and thousands (1,200)."""
+def parse_grounded_number(token: str, *, cyrillic_context: bool = False) -> float:
+    """Parse a matched number, supporting decimal comma (36,6 / 0,450) and thousands (1,200)."""
     if "," in token and "." not in token:
+        if re.fullmatch(r"[+-]?0,\d+", token):
+            return float(token.replace(",", "."))
         if re.fullmatch(r"[+-]?\d+,\d{1,2}", token):
+            return float(token.replace(",", "."))
+        if cyrillic_context and re.fullmatch(r"[+-]?[1-9]\d{0,2},\d{3}", token):
             return float(token.replace(",", "."))
         return float(token.replace(",", ""))
     return float(token.replace(",", ""))
@@ -28,22 +32,161 @@ _NON_TARGET_LAB_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
     "potassium": (
         re.compile(r"\bpotassium\b"),
         re.compile(r"\bk\+?(?=\s*(?:[:=\d/(-]|$))"),
+        re.compile(r"\bкал[іи][йюя]\b"),
+        re.compile(r"\bк\+?(?=\s*(?:[:=\d/(-]|$))"),
     ),
     "glucose": (
         re.compile(r"\bglucose\b"),
         re.compile(r"\bblood\s+sugar\b"),
+        re.compile(r"\bглюкоз\w*\b"),
+        re.compile(r"\b(?:цукор|сахар)\s+(?:крові|крови)\b"),
     ),
     "hemoglobin": (
         re.compile(r"\bhemoglobin\b"),
         re.compile(r"\bhgb\b"),
+        re.compile(r"\bгемоглоб[іи]н\w*\b"),
+        re.compile(r"\bгб(?=\s*(?:[:=\d/(-]|$))"),
     ),
     "platelets": (
         re.compile(r"\bplatelets?\b"),
         re.compile(r"\bplt\b(?=\s*(?:[:=\d/(-]|$))"),
+        re.compile(r"\bтромбоцит\w*\b"),
     ),
     "wbc": (
         re.compile(r"\bwbc\b"),
         re.compile(r"\bwhite\s+blood\s+cell"),
+        re.compile(r"\bлейкоцит\w*\b"),
+    ),
+}
+
+# Cyrillic (UK + RU) analyte anchor patterns merged into ANALYTE_ANCHOR_PATTERNS (RT-05).
+_CYRILLIC_ANALYTE_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
+    "hemoglobin": (
+        re.compile(r"\bгемоглоб[іи]н\w*\b"),
+        re.compile(r"\bгб(?=\s*(?:[:=\d/(-]|$))"),
+    ),
+    "potassium": (
+        re.compile(r"\bкал[іи][йюя]\b"),
+        re.compile(r"\bк\+?(?=\s*(?:[:=\d/(-]|$))"),
+    ),
+    "sodium": (
+        re.compile(r"\bнатр[іи][йюя]\b"),
+    ),
+    "chloride": (
+        re.compile(r"\bхлор(?:ид\w*|[уа])?\b"),
+    ),
+    "alt": (
+        re.compile(r"\bалт\b"),
+        re.compile(r"\bалат\b"),
+        re.compile(r"\bалан[іи]нам[іи]нотрансфераз\w*\b"),
+    ),
+    "ast": (
+        re.compile(r"\bаст\b"),
+        re.compile(r"\bасат\b"),
+        re.compile(r"\bаспартатам[іи]нотрансфераз\w*\b"),
+    ),
+    "creatinine": (
+        re.compile(r"\bкреатин[іи]н\w*\b"),
+    ),
+    "bilirubin": (
+        re.compile(r"\bб[іи]л[іи]руб[іи]н\w*\b"),
+    ),
+    "platelets": (
+        re.compile(r"\bтромбоцит\w*\b"),
+    ),
+    "wbc": (
+        re.compile(r"\bлейкоцит\w*\b"),
+    ),
+    "albumin": (
+        re.compile(r"\bальбум[іи]н\w*\b"),
+    ),
+    "bun": (
+        re.compile(r"\bсечовин\w*\b"),
+        re.compile(r"\bмочевин\w*\b"),
+        re.compile(r"\bазот\s+(?:сечовини|мочевины)\b"),
+    ),
+    "glucose": (
+        re.compile(r"\bглюкоз\w*\b"),
+        re.compile(r"\b(?:цукор|сахар)\s+(?:крові|крови)\b"),
+    ),
+    "calcium": (
+        re.compile(r"\bкальц[іи][йюя]\b"),
+    ),
+    "bicarbonate": (
+        re.compile(r"\bб[іи]карбонат\w*\b"),
+        re.compile(r"\bг[іи]дрокарбонат\w*\b"),
+    ),
+    "total_cholesterol": (
+        re.compile(r"\b(?:загальн\w*\s+|общ\w*\s+)?холестерин\w*\b"),
+    ),
+    "hdl_cholesterol": (
+        re.compile(r"\bлпв[щп]\b"),
+        re.compile(r"\bл[іи]попроте[їи]д\w*\s+висок\w*\b"),
+        re.compile(r"\bлипопротеид\w*\s+высок\w*\b"),
+    ),
+    "triglycerides": (
+        re.compile(r"\bтригл[іи]церид\w*\b"),
+    ),
+    "inr": (
+        re.compile(r"\bмн[ов]\b"),
+    ),
+    "fibrinogen": (
+        re.compile(r"\bф[іи]бриноген\w*\b"),
+    ),
+    "heart_rate": (
+        re.compile(r"\bчсс\b"),
+        re.compile(r"\bпульс\w*\b"),
+    ),
+    "respiratory_rate": (
+        re.compile(r"\bчд(?:р)?(?=\s*(?:[:=\d/(-]|$))"),
+        re.compile(r"\bчастота\s+(?:дихання|дыхания)\b"),
+    ),
+    "sbp": (
+        re.compile(r"\bа[тд](?=\s*(?:[:=\d/(-]|$))"),
+        re.compile(r"\bсистол[іи]чн\w*\s+(?:ат|ад|тиск\w*|давлен\w*)\b"),
+        re.compile(r"\bартер[іи]альн\w*\s+(?:тиск\w*|давлен\w*)\b"),
+    ),
+    "dbp": (
+        re.compile(r"\bа[тд](?=\s*(?:[:=\d/(-]|$))"),
+        re.compile(r"\bд[іи]астол[іи]чн\w*\s+(?:ат|ад|тиск\w*|давлен\w*)\b"),
+        re.compile(r"\bартер[іи]альн\w*\s+(?:тиск\w*|давлен\w*)\b"),
+    ),
+    "temperature": (
+        re.compile(r"\bтемператур\w*\b"),
+    ),
+    "weight": (
+        re.compile(r"\bваг[аиуо]\w*\b"),
+        re.compile(r"\bвес[ауо]?\b"),
+        re.compile(r"\bмас[аиуо]\s+тіла\b"),
+        re.compile(r"\bмасс[аыуо]\s+тела\b"),
+        re.compile(r"\bмасс?а\b"),
+    ),
+    "height": (
+        re.compile(r"\bзріст\w*\b"),
+        re.compile(r"\bзросту\b"),
+        re.compile(r"\bрост[ау]?\b"),
+    ),
+    "age": (
+        re.compile(r"\bвік\w*\b"),
+        re.compile(r"\bвозраст\w*\b"),
+    ),
+    "urine_sodium": (
+        re.compile(r"\bнатр[іи][йюя]\s+(?:у\s+|в\s+)?(?:сечі|моче)\b"),
+    ),
+    "urine_creatinine": (
+        re.compile(r"\bкреатин[іи]н\w*\s+(?:у\s+|в\s+)?(?:сечі|моче)\b"),
+    ),
+    "rbc": (
+        re.compile(r"\b[еэ]ритроцит\w*\b"),
+    ),
+    "pt_prolongation": (
+        re.compile(r"\bпротромб[іи]нов\w*\s+(?:час\w*|врем\w*)\b"),
+    ),
+    "bands_percent": (
+        re.compile(r"\bпал(?:ичко|очко)ядерн\w*\b"),
+    ),
+    "tbsa": (
+        re.compile(r"\bплощ[аі]\s+(?:опік\w*|ожог\w*)\b"),
     ),
 }
 
@@ -64,6 +207,11 @@ def _assemble_analyte_anchors() -> dict[str, tuple[re.Pattern[str], ...]]:
                     merged[analyte_id] = patterns
     for analyte_id, patterns in _NON_TARGET_LAB_ANCHORS.items():
         if analyte_id not in merged:
+            merged[analyte_id] = patterns
+    for analyte_id, patterns in _CYRILLIC_ANALYTE_ANCHORS.items():
+        if analyte_id in merged:
+            merged[analyte_id] = merged[analyte_id] + patterns
+        else:
             merged[analyte_id] = patterns
     return merged
 
@@ -156,9 +304,11 @@ def _resolve_nearest_preceding_anchors(
 
 # Self-identifying anthropometric/age unit markers inside raw_quote when no competing anchor exists.
 _SELF_ANCHORING_UNIT_RE: dict[str, re.Pattern[str]] = {
-    "weight": re.compile(r"\b(?:kg|kgs|kilograms?|lbs?|pounds?|кг)\b"),
+    "weight": re.compile(
+        r"(?<!/)(?<!/ )(?<!per )(?:\b|(?<=\d))(?:kg|kgs|kilograms?|lbs?|pounds?|кг)(?![^\W\d_])"
+    ),
     "height": re.compile(
-        r"(?:\b(?:cm|centimeters?|centimetres?|meters?|metres?|ft|feet|inches?|см)\b"
+        r"(?:(?:\b|(?<=\d))(?:cm|centimeters?|centimetres?|meters?|metres?|ft|feet|inches?|см)(?![^\W\d_])"
         r"|(?<=\d)\s*[mм]\b"
         r"|\d+\s*'\s*\d+)"
     ),
@@ -167,13 +317,13 @@ _SELF_ANCHORING_UNIT_RE: dict[str, re.Pattern[str]] = {
         r"лет|года?|років|роки|рік|р\.|мес|міс)(?![^\W\d_])"
     ),
     "heart_rate": re.compile(
-        r"\b(?:bpm|beats\s*(?:/|per)\s*min(?:ute)?|уд/мин|уд/хв)\b"
+        r"(?:\b|(?<=\d))(?:bpm|beats\s*(?:/|per)\s*min(?:ute)?|уд/мин|уд/хв)(?![^\W\d_])"
     ),
     "respiratory_rate": re.compile(
         r"(?:\b(?:breaths\s*(?:/|per)\s*min(?:ute)?)\b|(?:\s|/)(?:мин|хв)\b)"
     ),
-    "sbp": re.compile(r"\b(?:mm\s*hg|mmhg|мм\.?\s*рт\.?\s*ст\.?)\b"),
-    "dbp": re.compile(r"\b(?:mm\s*hg|mmhg|мм\.?\s*рт\.?\s*ст\.?)\b"),
+    "sbp": re.compile(r"(?:\b|(?<=\d))(?:mm\s*hg|mmhg|мм\.?\s*рт\.?\s*ст\.?)(?![^\W\d_])"),
+    "dbp": re.compile(r"(?:\b|(?<=\d))(?:mm\s*hg|mmhg|мм\.?\s*рт\.?\s*ст\.?)(?![^\W\d_])"),
     "temperature": re.compile(
         r"(?:°\s*[cfс]|(?<=\d)\s*°\s*[cfс]|\bdeg[cf]\b)"
     ),
@@ -183,13 +333,16 @@ _SELF_ANCHORING_UNIT_RE: dict[str, re.Pattern[str]] = {
 def _find_value_span_in_quote(norm_quote: str, value: float | None) -> tuple[int, int]:
     if value is None:
         return (0, 0)
+    has_cyrillic = re.search(r"[а-яіїєґё]", norm_quote) is not None
     for match in NUMBER_RE.finditer(norm_quote):
-        try:
-            num = parse_grounded_number(match.group(0))
-        except ValueError:
-            continue
-        if abs(num - value) <= 1e-6 * max(1.0, abs(value)):
-            return (match.start(), match.end())
+        token = match.group(0)
+        for cyr in (False, True) if has_cyrillic else (False,):
+            try:
+                num = parse_grounded_number(token, cyrillic_context=cyr)
+            except ValueError:
+                continue
+            if abs(num - value) <= 1e-6 * max(1.0, abs(value)):
+                return (match.start(), match.end())
     return (0, 0)
 
 
