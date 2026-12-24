@@ -9,7 +9,18 @@ from collections.abc import Sequence
 from paracelsus_harness.calculators.registry import DOMAIN_MODULES
 from paracelsus_harness.guards.negation import left_sentence_window
 
-NUMBER_RE = re.compile(r"(?<!\d)[+-]?\d+(?:,\d{3})*(?:\.\d+)?(?!\d)")
+NUMBER_RE = re.compile(
+    r"(?<!\d)[+-]?\d+(?:(?:,\d{3})+(?:\.\d+)?|,\d{1,2}(?!\d)|(?:\.\d+)?)(?!\d)"
+)
+
+
+def parse_grounded_number(token: str) -> float:
+    """Parse a matched number, supporting decimal comma (36,6) and thousands (1,200)."""
+    if "," in token and "." not in token:
+        if re.fullmatch(r"[+-]?\d+,\d{1,2}", token):
+            return float(token.replace(",", "."))
+        return float(token.replace(",", ""))
+    return float(token.replace(",", ""))
 
 # Non-target common lab neighbors used strictly to detect cross-analyte mismatch
 # on dense lab panels like "BMP: Na 140 / K 4.2 / Cr 1.2 / Bilirubin 0.8".
@@ -145,17 +156,27 @@ def _resolve_nearest_preceding_anchors(
 
 # Self-identifying anthropometric/age unit markers inside raw_quote when no competing anchor exists.
 _SELF_ANCHORING_UNIT_RE: dict[str, re.Pattern[str]] = {
-    "weight": re.compile(r"\b(?:kg|kgs|kilograms?|lbs?|pounds?)\b"),
+    "weight": re.compile(r"\b(?:kg|kgs|kilograms?|lbs?|pounds?|кг)\b"),
     "height": re.compile(
-        r"(?:\b(?:cm|centimeters?|centimetres?|meters?|metres?|ft|feet|inches?)\b"
-        r"|(?<=\d)\s*m\b"
+        r"(?:\b(?:cm|centimeters?|centimetres?|meters?|metres?|ft|feet|inches?|см)\b"
+        r"|(?<=\d)\s*[mм]\b"
         r"|\d+\s*'\s*\d+)"
     ),
-    "age": re.compile(r"(?:\b|\d)(?:yo|y/o|y\.o\.|year-?old|years?\s+old|yrs?|years?|months?)\b"),
-    "heart_rate": re.compile(r"\b(?:bpm|beats\s*(?:/|per)\s*min(?:ute)?)\b"),
-    "respiratory_rate": re.compile(r"\b(?:breaths\s*(?:/|per)\s*min(?:ute)?)\b"),
-    "sbp": re.compile(r"\b(?:mm\s*hg|mmhg)\b"),
-    "dbp": re.compile(r"\b(?:mm\s*hg|mmhg)\b"),
+    "age": re.compile(
+        r"(?:\b|\d)(?:yo|y/o|y\.o\.|year-?old|years?\s+old|yrs?|years?|months?|"
+        r"лет|года?|років|роки|рік|р\.|мес|міс)\b"
+    ),
+    "heart_rate": re.compile(
+        r"\b(?:bpm|beats\s*(?:/|per)\s*min(?:ute)?|уд/мин|уд/хв)\b"
+    ),
+    "respiratory_rate": re.compile(
+        r"(?:\b(?:breaths\s*(?:/|per)\s*min(?:ute)?)\b|(?:\s|/)(?:мин|хв)\b)"
+    ),
+    "sbp": re.compile(r"\b(?:mm\s*hg|mmhg|мм\.?\s*рт\.?\s*ст\.?)\b"),
+    "dbp": re.compile(r"\b(?:mm\s*hg|mmhg|мм\.?\s*рт\.?\s*ст\.?)\b"),
+    "temperature": re.compile(
+        r"(?:°\s*[cfс]|(?<=\d)\s*°\s*[cfс]|\bdeg[cf]\b)"
+    ),
 }
 
 
@@ -163,9 +184,8 @@ def _find_value_span_in_quote(norm_quote: str, value: float | None) -> tuple[int
     if value is None:
         return (0, 0)
     for match in NUMBER_RE.finditer(norm_quote):
-        token = match.group(0).replace(",", "")
         try:
-            num = float(token)
+            num = parse_grounded_number(match.group(0))
         except ValueError:
             continue
         if abs(num - value) <= 1e-6 * max(1.0, abs(value)):
@@ -314,14 +334,14 @@ def has_analyte_numeric_mention(text_slice: str, analyte_id: str | None) -> bool
     return False
 
 
-@functools.lru_cache(maxsize=512)
+@functools.lru_cache(maxsize=1024)
 def _compile_boolean_anchor_pattern(term: str) -> re.Pattern[str]:
-    """Compile a boundary-safe regex for a boolean anchor term (explicit '*' stem suffix)."""
+    """Compile a Unicode-boundary-safe regex for a boolean anchor ('*' stem suffix)."""
     norm = term.strip().casefold()
     if norm.endswith("*"):
         stem = norm[:-1]
-        return re.compile(rf"(?<![a-z0-9]){re.escape(stem)}\w*(?![a-z0-9])")
-    return re.compile(rf"(?<![a-z0-9]){re.escape(norm)}(?![a-z0-9])")
+        return re.compile(rf"(?<![^\W_]){re.escape(stem)}\w*(?![^\W_])")
+    return re.compile(rf"(?<![^\W_]){re.escape(norm)}(?![^\W_])")
 
 
 def match_boolean_anchor(ctx: str, anchor_terms: Sequence[str]) -> bool:

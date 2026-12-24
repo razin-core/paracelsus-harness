@@ -22,7 +22,7 @@ _PINNED_PROMPTS_SHA256 = "01fa2bdf0177ac558a6a239e4f56344863f40359a27fd61377ba1b
 
 def test_version_and_prompt_sha_lock_t11_1() -> None:
     assert __version__ == "0.4.3"
-    assert GUARD_VERSION == "0.3.2"
+    assert GUARD_VERSION == "0.3.3"
     assert PROMPT_VERSION == "0.2.0"
     assert compute_prompts_module_sha256() == _PINNED_PROMPTS_SHA256
 

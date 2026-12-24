@@ -13,6 +13,7 @@ from paracelsus_harness.guards.anchors import (
     check_analyte_anchor_detail,
     has_analyte_numeric_mention,
     match_boolean_anchor,
+    parse_grounded_number,
 )
 from paracelsus_harness.guards.negation import (
     has_explicit_negation_evidence,
@@ -45,6 +46,7 @@ _QUOTE_APOSTROPHE_MAP: dict[str, str] = {
     "\u2019": "'",
     "\u2032": "'",
     "\u00b4": "'",
+    "`": "'",
     "\u201c": '"',
     "\u201d": '"',
     "\u2033": '"',
@@ -60,8 +62,9 @@ _QUOTE_APOSTROPHE_MAP: dict[str, str] = {
 _INVISIBLE_CHARS: frozenset[str] = frozenset({"\u00ad", "\u200b", "\u200c", "\u200d", "\ufeff"})
 
 _AGE_CONSTRUCT_RE = re.compile(
-    r"(?:\b\d+(?:\.\d+)?\s*(?:-|\s)?\s*"
-    r"(?:yo|y/o|y\.o\.|year-old|years-old|year old|years old|yr|yrs)\b"
+    r"(?:\b\d+(?:[.,]\d+)?\s*(?:-|\s)?\s*"
+    r"(?:yo|y/o|y\.o\.|year-old|years-old|year old|years old|yr|yrs|"
+    r"лет|года?|років|роки|рік|р\.)(?![^\W\d_])"
     r"|\baged?\s+\d+(?:\.\d+)?\b)",
     re.IGNORECASE,
 )
@@ -91,30 +94,44 @@ _WEIGHT_DELTA_LEFT_RE = re.compile(
     r"loss|gain|decrease|reduction|increase)\s+of\s*"
     r"(?:about|approx\.?|approximately|nearly|almost|over|around|~)?\s*[-+]?\s*$"
     r"|\b(?:delta[\s-]+weight|weight[\s-]+(?:loss|gain|reduction|decrease|change))\s*[:=]?\s*[-+]?\s*$"
+    r"|\b(?:потеря\s+веса|снижение\s+веса|прибавка\s+веса|втрата\s+ваги|зниження\s+ваги|набір\s+ваги)"
+    r"(?:\s+на)?\s*[:=]?\s*(?:около|близько|~)?\s*[-+]?\s*$"
+    r"|\b(?:похудел[а]?|набрал[а]?|схуд(?:ла)?|набрав)\s+на\s*(?:около|близько|~)?\s*[-+]?\s*$"
     r")",
     re.IGNORECASE,
 )
 _WEIGHT_DELTA_IN_QUOTE_RE = re.compile(
-    r"\b(?:weight[\s-]+(?:loss|gain|reduction|decrease|change)|delta[\s-]+weight|"
-    r"lost\s+\d|gained\s+\d|down\s+\d|dropped\s+\d)\b",
+    r"(?:\b(?:weight[\s-]+(?:loss|gain|reduction|decrease|change)|delta[\s-]+weight|"
+    r"lost\s+\d|gained\s+\d|down\s+\d|dropped\s+\d)\b"
+    r"|\b(?:потеря\s+веса|снижение\s+веса|прибавка\s+веса|втрата\s+ваги|зниження\s+ваги|набір\s+ваги|"
+    r"похудел[а]?\s+на\s+\d|набрал[а]?\s+на\s+\d|схуд(?:ла)?\s+на\s+\d|набрав\s+на\s+\d))",
     re.IGNORECASE,
 )
 _BIRTH_WEIGHT_DIRECT_LEFT_RE = re.compile(
-    r"\bborn\s+at(?:\s+(?:a\s+)?weight\s+of)?\s*"
-    r"(?:about|approx\.?|approximately|~)?\s*$",
+    r"(?:\bborn\s+at(?:\s+(?:a\s+)?weight\s+of)?\s*"
+    r"(?:about|approx\.?|approximately|~)?\s*$"
+    r"|\b(?:родился|родилась|народився|народилася)\s+(?:с\s+весом|з\s+вагою)\s*"
+    r"(?:около|близько|~)?\s*$)",
     re.IGNORECASE,
 )
 _BIRTH_WEIGHT_LABEL_LEFT_RE = re.compile(
-    r"\b(?:birth\s*weight|birthweight|weight\s+at\s+birth)\b[^.;,]*$",
+    r"\b(?:birth\s*weight|birthweight|weight\s+at\s+birth|"
+    r"вес\s+при\s+рождении|масса\s+при\s+рождении|"
+    r"вага\s+при\s+народженні|маса\s+при\s+народженні)\b[^.;,]*$",
     re.IGNORECASE,
 )
 _BIRTH_WEIGHT_CLAUSE_BREAK_RE = re.compile(
-    r"\b(?:and|but|now|current(?:ly)?)\b",
+    r"\b(?:and|but|now|current(?:ly)?|а|но|але|сейчас|зараз|тепер)\b",
     re.IGNORECASE,
 )
-_BIRTH_WEIGHT_RIGHT_RE = re.compile(r"^\s*at\s+birth\b", re.IGNORECASE)
+_BIRTH_WEIGHT_RIGHT_RE = re.compile(
+    r"^\s*(?:at\s+birth|при\s+рождении|при\s+народженні)\b",
+    re.IGNORECASE,
+)
 _BIRTH_WEIGHT_IN_QUOTE_RE = re.compile(
-    r"\b(?:birth\s*weight|birthweight|weight\s+at\s+birth|at\s+birth|born\s+at)\b",
+    r"\b(?:birth\s*weight|birthweight|weight\s+at\s+birth|at\s+birth|born\s+at|"
+    r"вес\s+при\s+рождении|масса\s+при\s+рождении|родился\s+с\s+весом|родилась\s+с\s+весом|"
+    r"вага\s+при\s+народженні|маса\s+при\s+народженні|народився\s+з\s+вагою|народилася\s+з\s+вагою)\b",
     re.IGNORECASE,
 )
 
@@ -141,16 +158,30 @@ def normalize_with_mapping(text: str) -> tuple[str, list[int]]:
     stage1_chars: list[str] = []
     stage1_orig: list[int] = []
 
-    for orig_idx, ch in enumerate(text):
+    idx = 0
+    text_len = len(text)
+    while idx < text_len:
+        ch = text[idx]
         if ch in _INVISIBLE_CHARS:
+            idx += 1
             continue
-        pre_mapped = _QUOTE_APOSTROPHE_MAP.get(ch, ch)
-        nfkc = unicodedata.normalize("NFKC", pre_mapped)
-        for sub_ch in nfkc:
-            mapped = _QUOTE_APOSTROPHE_MAP.get(sub_ch, sub_ch)
-            for folded in mapped.casefold():
-                stage1_chars.append(folded)
-                stage1_orig.append(orig_idx)
+        # Group combining marks with their base character so NFD->NFC composition
+        # (e.g. Cyrillic и + U+0306 -> й) matches NFC quotes while keeping exact orig_idx.
+        cluster_end = idx + 1
+        while cluster_end < text_len and unicodedata.combining(text[cluster_end]) != 0:
+            cluster_end += 1
+        cluster = text[idx:cluster_end]
+        if len(cluster) > 1:
+            cluster = unicodedata.normalize("NFC", cluster)
+        for c in cluster:
+            pre_mapped = _QUOTE_APOSTROPHE_MAP.get(c, c)
+            nfkc = unicodedata.normalize("NFKC", pre_mapped)
+            for sub_ch in nfkc:
+                mapped = _QUOTE_APOSTROPHE_MAP.get(sub_ch, sub_ch)
+                for folded in mapped.casefold():
+                    stage1_chars.append(folded)
+                    stage1_orig.append(idx)
+        idx = cluster_end
 
     # Token normalization: mcmol -> umol, mcg -> ug preserving start/end orig offsets.
     stage2_chars: list[str] = []
@@ -272,16 +303,15 @@ def _alias_in_quote(norm_quote: str, alias: str) -> bool:
     if not alias:
         return False
     escaped = re.escape(alias)
-    prefix = r"(?<![a-z])" if alias[0].isalpha() else ""
-    suffix = r"(?![a-z])" if alias[-1].isalpha() else ""
+    prefix = r"(?<![^\W\d_])" if alias[0].isalpha() else ""
+    suffix = r"(?![^\W\d_])" if alias[-1].isalpha() else ""
     return re.search(f"{prefix}{escaped}{suffix}", norm_quote) is not None
 
 
 def _value_present_in_quote(norm_quote: str, value: float) -> bool:
     for match in NUMBER_RE.finditer(norm_quote):
-        token = match.group(0).replace(",", "")
         try:
-            num = float(token)
+            num = parse_grounded_number(match.group(0))
         except ValueError:
             continue
         if abs(num - value) <= 1e-6 * max(1.0, abs(value)):

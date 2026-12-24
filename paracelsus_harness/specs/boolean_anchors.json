@@ -14,7 +14,12 @@
       "cardiomyopathy",
       "systolic dysfunction",
       "diastolic dysfunction",
-      "pulmonary edema"
+      "pulmonary edema",
+      "хсн",
+      "сн",
+      "серцева недостатність",
+      "сердечная недостаточность",
+      "фв"
     ],
     "hypertension": [
       "hypertension",
@@ -24,7 +29,14 @@
       "antihypertensive",
       "normotensive",
       "bp",
-      "blood pressure"
+      "blood pressure",
+      "аг",
+      "гіпертензія",
+      "гипертензия",
+      "гіпертонія",
+      "гипертония",
+      "ад",
+      "ат"
     ],
     "stroke_tia_te": [
       "stroke",
@@ -35,7 +47,15 @@
       "cerebrovascular",
       "ischemic stroke",
       "embolism",
-      "emboli"
+      "emboli",
+      "онмк",
+      "гпмк",
+      "інсульт",
+      "инсульт",
+      "тіа",
+      "тиа",
+      "тромбоемболія",
+      "тромбоэмболия"
     ],
     "vascular_disease": [
       "vascular disease",
@@ -53,7 +73,15 @@
       "atherosclero*",
       "cabg",
       "pci",
-      "stent"
+      "stent",
+      "іхс",
+      "ибс",
+      "гім",
+      "оим",
+      "інфаркт",
+      "инфаркт",
+      "атеросклероз",
+      "облітеруючий"
     ],
     "diabetes": [
       "diabetes",
@@ -67,7 +95,13 @@
       "insulin",
       "metformin",
       "hba1c",
-      "a1c"
+      "a1c",
+      "цд",
+      "сд",
+      "діабет",
+      "диабет",
+      "гіперглікемія",
+      "гипергликемия"
     ],
     "clinical_dvt_signs": [
       "dvt",
@@ -81,7 +115,12 @@
       "tenderness",
       "erythema",
       "homans",
-      "venous cord"
+      "venous cord",
+      "тгв",
+      "набряк ноги",
+      "отек ноги",
+      "болючість литки",
+      "болезненность голени"
     ],
     "pe_most_likely": [
       "pe",
@@ -91,7 +130,11 @@
       "equally likely",
       "likely diagnosis",
       "suspicion",
-      "differential"
+      "differential",
+      "тела",
+      "тэла",
+      "тромбоемболія легеневої",
+      "тромбоэмболия легочной"
     ],
     "immobilization_3d": [
       "immobil*",
@@ -102,7 +145,11 @@
       "ambulat*",
       "confined to bed",
       "cast",
-      "wheelchair"
+      "wheelchair",
+      "іммобілізація",
+      "иммобилизация",
+      "постільний режим",
+      "постельный режим"
     ],
     "surgery_4w": [
       "surgery",
@@ -117,14 +164,22 @@
       "resection",
       "cesarean",
       "c-section",
-      "laparotom*"
+      "laparotom*",
+      "операція",
+      "операция",
+      "хірургічне втручання",
+      "хирургическое вмешательство"
     ],
     "prior_pe": [
       "pe",
       "pulmonary embol*",
       "vte",
       "venous thromboembol*",
-      "clot*"
+      "clot*",
+      "тела",
+      "тэла",
+      "тромбоемболія",
+      "тромбоэмболия"
     ],
     "prior_dvt": [
       "dvt",
@@ -132,14 +187,21 @@
       "deep venous thromb*",
       "vte",
       "venous thromboembol*",
-      "clot*"
+      "clot*",
+      "тгв",
+      "тромбоз глибоких вен",
+      "тромбоз глубоких вен"
     ],
     "hemoptysis": [
       "hemoptysis",
       "haemoptysis",
       "coughing up blood",
       "blood-tinged",
-      "bloody sputum"
+      "bloody sputum",
+      "кровохаркання",
+      "кровохарканье",
+      "кров у мокротинні",
+      "кровь в мокроте"
     ],
     "malignancy": [
       "malignan*",
@@ -158,7 +220,14 @@
       "adenocarcinoma",
       "scc",
       "melanoma",
-      "myeloma"
+      "myeloma",
+      "рак",
+      "онкологія",
+      "онкология",
+      "пухлина",
+      "опухоль",
+      "новоутворення",
+      "злоякісн*"
     ],
     "active_cancer": [
       "cancer",
@@ -178,7 +247,14 @@
       "adenocarcinoma",
       "scc",
       "melanoma",
-      "myeloma"
+      "myeloma",
+      "рак",
+      "онкологія",
+      "онкология",
+      "пухлина",
+      "опухоль",
+      "хіміотерапія",
+      "химиотерапия"
     ],
     "paralysis_paresis_plaster": [
       "paralysis",
@@ -190,14 +266,25 @@
       "immobil*",
       "weakness",
       "strength",
-      "motor"
+      "motor",
+      "параліч",
+      "паралич",
+      "парез",
+      "гіпс",
+      "гипс",
+      "іммобілізація",
+      "иммобилизация"
     ],
     "localized_tenderness": [
       "tenderness",
       "tender",
       "palpation",
       "deep vein",
-      "cord"
+      "cord",
+      "болючість",
+      "болезненность",
+      "біль при пальпації",
+      "боль при пальпации"
     ],
     "entire_leg_swollen": [
       "entire leg",
@@ -207,7 +294,11 @@
       "lower extremity swell*",
       "thigh",
       "edema",
-      "swelling"
+      "swelling",
+      "набряк кінцівки",
+      "отек конечности",
+      "набряк ноги",
+      "отек ноги"
     ],
     "calf_swelling_gt_3cm": [
       "calf",
@@ -218,7 +309,11 @@
       "larger",
       "discrepancy",
       "difference of",
-      "enlarg*"
+      "enlarg*",
+      "набряк гомілки",
+      "отек голени",
+      "асиметрія гомілок",
+      "асимметрия голеней"
     ],
     "pitting_edema_symptomatic_leg": [
       "pitting",
@@ -226,7 +321,10 @@
       "oedema",
       "swelling",
       "indentation",
-      "depression"
+      "depression",
+      "набряк",
+      "отек",
+      "ямка при натисканні"
     ],
     "collateral_superficial_veins": [
       "collateral",
@@ -234,7 +332,11 @@
       "superficial veins",
       "varicose",
       "venous",
-      "veins"
+      "veins",
+      "колатеральні вени",
+      "коллатеральные вены",
+      "поверхневі вени",
+      "поверхностные вены"
     ],
     "bedridden_gt_3d": [
       "bedridden",
@@ -243,7 +345,10 @@
       "immobil*",
       "ambulat*",
       "confined to bed",
-      "recumbency"
+      "recumbency",
+      "постільний режим",
+      "постельный режим",
+      "лежачий"
     ],
     "major_surgery_12w": [
       "surgery",
@@ -257,7 +362,11 @@
       "procedure",
       "laparotom*",
       "colectomy",
-      "resection"
+      "resection",
+      "операція",
+      "операция",
+      "хірургічне",
+      "хирургическое"
     ],
     "alternative_dx_as_likely": [
       "alternative",
@@ -265,7 +374,12 @@
       "cellulitis",
       "baker",
       "diagnosis",
-      "differential"
+      "differential",
+      "альтернативний діагноз",
+      "альтернативный диагноз",
+      "дифдіагноз",
+      "целюліт",
+      "рожа"
     ],
     "atherosclerotic_disease": [
       "atherosclero*",
@@ -282,7 +396,16 @@
       "pad",
       "pvd",
       "peripheral artery",
-      "peripheral vascular"
+      "peripheral vascular",
+      "іхс",
+      "ибс",
+      "гім",
+      "оим",
+      "інфаркт",
+      "инфаркт",
+      "атеросклероз",
+      "стентування",
+      "акш"
     ],
     "hypercholesterolemia": [
       "hypercholesterolemia",
@@ -294,13 +417,23 @@
       "atorvastatin",
       "rosuvastatin",
       "simvastatin",
-      "ldl"
+      "ldl",
+      "гіперхолестеринемія",
+      "гиперхолестеринемия",
+      "дисліпідемія",
+      "дислипидемия",
+      "статини",
+      "статины"
     ],
     "obesity": [
       "obes*",
       "bmi",
       "overweight",
-      "morbid"
+      "morbid",
+      "ожиріння",
+      "ожирение",
+      "імт",
+      "имт"
     ],
     "smoking": [
       "smok*",
@@ -309,7 +442,13 @@
       "pack-year",
       "pack year",
       "nicotine",
-      "vaping"
+      "vaping",
+      "куріння",
+      "курение",
+      "палить",
+      "курит",
+      "тютюн",
+      "табак"
     ],
     "family_history_premature_cvd": [
       "family history",
@@ -323,7 +462,11 @@
       "cad",
       "mi",
       "heart disease",
-      "cardiac"
+      "cardiac",
+      "сімейний анамнез",
+      "семейный анамнез",
+      "спадковість",
+      "наследственность"
     ],
     "dialysis_twice_past_week": [
       "dialysis",
@@ -331,7 +474,13 @@
       "hd",
       "rrt",
       "renal replacement",
-      "esrd"
+      "esrd",
+      "діаліз",
+      "диализ",
+      "гемодіаліз",
+      "гемодиализ",
+      "ххн",
+      "хбп"
     ],
     "cvvhd_24h_past_week": [
       "cvvhd",
@@ -341,7 +490,12 @@
       "hemofiltration",
       "renal replacement therapy",
       "hemodialysis",
-      "rrt"
+      "rrt",
+      "діаліз",
+      "диализ",
+      "гемодіафільтрація",
+      "гемодиафильтрация",
+      "гемофільтрація"
     ],
     "renal_disease": [
       "renal",
@@ -351,7 +505,15 @@
       "dialysis",
       "transplant",
       "creatinine",
-      "nephropathy"
+      "nephropathy",
+      "ххн",
+      "хбп",
+      "ниркова недостатність",
+      "почечная недостаточность",
+      "діаліз",
+      "диализ",
+      "креатинін",
+      "креатинин"
     ],
     "liver_disease": [
       "liver",
@@ -361,14 +523,27 @@
       "bilirubin",
       "ast",
       "alt",
-      "transaminase"
+      "transaminase",
+      "цироз",
+      "цирроз",
+      "гепатит",
+      "печінкова недостатність",
+      "печеночная недостаточность",
+      "печінка",
+      "печень"
     ],
     "stroke_history": [
       "stroke",
       "cva",
       "tia",
       "cerebrovascular",
-      "ischemic"
+      "ischemic",
+      "онмк",
+      "гпмк",
+      "інсульт",
+      "инсульт",
+      "тіа",
+      "тиа"
     ],
     "prior_bleeding": [
       "bleed*",
@@ -377,7 +552,13 @@
       "gi bleed",
       "melena",
       "hematemesis",
-      "epistaxis"
+      "epistaxis",
+      "кровотеча",
+      "кровотечение",
+      "шкк",
+      "жкк",
+      "мелена",
+      "гематемезис"
     ],
     "labile_inr": [
       "inr",
@@ -386,7 +567,12 @@
       "subtherapeutic",
       "warfarin",
       "ttr",
-      "time in therapeutic"
+      "time in therapeutic",
+      "мно",
+      "мнв",
+      "варфарин",
+      "лабільне мнв",
+      "лабильное мно"
     ],
     "medication_usage_bleeding": [
       "aspirin",
@@ -399,7 +585,14 @@
       "naproxen",
       "ketorolac",
       "diclofenac",
-      "anticoagul*"
+      "anticoagul*",
+      "аспірин",
+      "аспирин",
+      "клопідогрель",
+      "клопидогрель",
+      "нпзз",
+      "нпвс",
+      "антикоагулянт*"
     ],
     "alcohol_use": [
       "alcohol",
@@ -408,7 +601,10 @@
       "beer",
       "wine",
       "liquor",
-      "ethanol"
+      "ethanol",
+      "алкоголь",
+      "зловживання алкоголем",
+      "злоупотребление алкоголем"
     ],
     "confusion": [
       "confus*",
@@ -427,7 +623,16 @@
       "oriented",
       "a&o",
       "aaox*",
-      "gcs"
+      "gcs",
+      "сплутаність",
+      "спутанность",
+      "порушення свідомості",
+      "нарушение сознания",
+      "дезорієнт*",
+      "дезориент*",
+      "делірій",
+      "делирий",
+      "шкала коми глазго"
     ],
     "altered_mentation": [
       "confus*",
@@ -445,7 +650,17 @@
       "gcs",
       "alert",
       "oriented",
-      "a&o"
+      "a&o",
+      "сплутаність",
+      "спутанность",
+      "порушення свідомості",
+      "нарушение сознания",
+      "дезорієнт*",
+      "дезориент*",
+      "сопор",
+      "кома",
+      "приглушення",
+      "оглушение"
     ],
     "impaired_mental_status": [
       "confus*",
@@ -462,7 +677,15 @@
       "gcs",
       "alert",
       "oriented",
-      "a&o"
+      "a&o",
+      "сплутаність",
+      "спутанность",
+      "порушення свідомості",
+      "нарушение сознания",
+      "дезорієнт*",
+      "дезориент*",
+      "сопор",
+      "кома"
     ],
     "sirs_criteria_met": [
       "sirs",
@@ -472,7 +695,16 @@
       "tachycard*",
       "tachypne*",
       "leukocytos*",
-      "leukopen*"
+      "leukopen*",
+      "сірс",
+      "сирс",
+      "сзвр",
+      "ссвр",
+      "лихоманка",
+      "лихорадка",
+      "тахікардія",
+      "тахикардия",
+      "лейкоцитоз"
     ],
     "pleural_effusion": [
       "pleural effusion",
@@ -481,7 +713,13 @@
       "costophrenic angle",
       "chest x-ray",
       "cxr",
-      "thoracic ct"
+      "thoracic ct",
+      "плевральний випіт",
+      "плевральный выпот",
+      "гідроторакс",
+      "гидроторакс",
+      "випіт у плевральній",
+      "выпот в плевральной"
     ],
     "melena": [
       "melena",
@@ -489,14 +727,24 @@
       "tarry stool",
       "black stool",
       "dark stool",
-      "gi bleed"
+      "gi bleed",
+      "мелена",
+      "чорний стілець",
+      "черный стул",
+      "дьогтьоподібний",
+      "дегтеобразный"
     ],
     "syncope": [
       "syncop*",
       "faint*",
       "passed out",
       "loss of consciousness",
-      "loc"
+      "loc",
+      "синкопе",
+      "непритомність",
+      "обморок",
+      "втрата свідомості",
+      "потеря сознания"
     ],
     "hepatic_disease": [
       "liver",
@@ -505,7 +753,14 @@
       "hepatitis",
       "portal hypertension",
       "varices",
-      "ascites"
+      "ascites",
+      "цироз",
+      "цирроз",
+      "гепатит",
+      "печінка",
+      "печень",
+      "асцит",
+      "портальна гіпертензія"
     ],
     "cardiac_failure": [
       "heart failure",
@@ -515,7 +770,12 @@
       "cardiac failure",
       "ventricular dysfunction",
       "ejection fraction",
-      "cardiomyopathy"
+      "cardiomyopathy",
+      "хсн",
+      "сн",
+      "серцева недостатність",
+      "сердечная недостаточность",
+      "фв"
     ]
   }
 }

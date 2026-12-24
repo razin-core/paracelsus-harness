@@ -589,7 +589,7 @@ def test_calculator_source_endpoint_allowlist_and_bounds(
     assert resp.status_code == 200
     body = resp.json()
     assert body["slug"] == slug
-    assert body["guard_version"] == "0.3.2"
+    assert body["guard_version"] == "0.3.3"
     assert body["source_available"] is True
     assert "def " in body["formula_source"]
     assert "def " in body["dispatch_source"]

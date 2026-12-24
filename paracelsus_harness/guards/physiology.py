@@ -27,11 +27,18 @@ def load_physiology_bounds() -> dict[str, Any]:
 
 _RELATIVE_SUFFIX = (
     r"(?:mother|father|parent|maternal|paternal|daughter|son|child|"
-    r"sibling|brother|sister|wife|husband|spouse|partner)"
+    r"sibling|brother|sister|wife|husband|spouse|partner|"
+    r"мать|мати|отец|батько|сын|син|дочь|донька|ребенок|дитина|муж|чоловік|жена|дружина)"
+)
+_RELATIVE_PREFIX_RE = re.compile(
+    r"\b(?:мать|мати|отец|батько|сын|син|дочь|донька|ребенок|дитина|муж|чоловік|жена|дружина)\s+$",
+    re.IGNORECASE,
 )
 _PEDIATRIC_NOTE_RE = re.compile(
     r"\b(?:"
     r"newborn|neonate|neonatal|infant|toddler|pediatric|"
+    r"новорожденн\w*|новонароджен\w*|младенец|немовля\w*|грудн\w*|"
+    r"педиатрическ\w*|педіатричн\w*|"
     r"\d+(?:\.\d+)?\s*(?:-|\s)?\s*(?:day|days|week|weeks|wk|wks|month|months|mo|mos)\s*(?:-|\s)?\s*old|"
     r"aged?\s+\d+(?:\.\d+)?\s*(?:day|days|week|weeks|wk|wks|month|months|mo|mos)"
     r")\b",
@@ -42,6 +49,7 @@ _PEDIATRIC_NON_PATIENT_PREFIX_RE = re.compile(
     r"\b(?:history\s+of(?:\s+a)?|hx\s+of|prior|previous|past)\s+$"
     r"|\b(?:delivered|gave\s+birth\s+to|postpartum(?:\s+after)?)\s+(?:a\s+|an\s+|her\s+)?"
     r"(?:healthy\s+|term\s+|preterm\s+)?$"
+    r"|\b(?:в\s+анамнез[еі]|ранее|раніше|перен[еі]с(?:ла)?|после|після)\s+$"
     r")",
     re.IGNORECASE,
 )
@@ -50,6 +58,7 @@ _NOTE_AGE_YEARS_RE = re.compile(
     r"\b(?P<y1>\d{1,3})\s*(?:-|\s)?\s*"
     r"(?:yo|y/o|y\.o\.|yr-old|yrs-old|yr\s+old|yrs\s+old|year-old|years-old|year\s+old|years\s+old)\b"
     r"|\baged?\s+(?P<y2>\d{1,3})\s*(?:years?|yrs?|yo|y/o)\b"
+    r"|\b(?P<y3>\d{1,3})\s*(?:лет|года?|років|роки|рік|р\.)(?![^\W\d_])"
     r")(?!\s+" + _RELATIVE_SUFFIX + r"\b)",
     re.IGNORECASE,
 )
@@ -73,7 +82,10 @@ def _infer_note_age_group(patient_note: str | None) -> AgeGroup | None:
         candidates.append((match.start(), "pediatric"))
 
     for match in _NOTE_AGE_YEARS_RE.finditer(patient_note):
-        raw = match.group("y1") or match.group("y2")
+        left = patient_note[max(0, match.start() - 25) : match.start()]
+        if _RELATIVE_PREFIX_RE.search(left):
+            continue
+        raw = match.group("y1") or match.group("y2") or match.group("y3")
         if raw is None:
             continue
         age_years = int(raw)
