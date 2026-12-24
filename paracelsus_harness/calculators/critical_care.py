@@ -17,6 +17,7 @@ from paracelsus_harness.calculators.base import (
     opt_bool,
     req_float,
     req_str,
+    require_finite,
 )
 
 
@@ -153,6 +154,8 @@ def _run_wells_dvt(params: Mapping[str, ParamValue]) -> CalculationResult:
 
 def shock_index(*, heart_rate_bpm: float, sbp_mmhg: float) -> float:
     """Compute Shock Index (HR / SBP) in bpm/mmHg."""
+    heart_rate_bpm = require_finite(heart_rate_bpm, "heart_rate_bpm")
+    sbp_mmhg = require_finite(sbp_mmhg, "sbp_mmhg")
     if sbp_mmhg <= 0.0:
         raise ValueError(f"sbp_mmhg must be positive, got {sbp_mmhg}")
     return heart_rate_bpm / sbp_mmhg
@@ -160,17 +163,21 @@ def shock_index(*, heart_rate_bpm: float, sbp_mmhg: float) -> float:
 
 def pao2_fio2(*, pao2_mmhg: float, fio2_fraction: float) -> float:
     """Compute PaO2/FiO2 (P/F) oxygenation ratio in mmHg."""
-    if fio2_fraction <= 0.0:
-        raise ValueError(f"fio2_fraction must be positive, got {fio2_fraction}")
+    pao2_mmhg = require_finite(pao2_mmhg, "pao2_mmhg")
+    fio2_fraction = require_finite(fio2_fraction, "fio2_fraction")
+    if not (0.21 <= fio2_fraction <= 1.0):
+        raise ValueError(f"fio2_fraction must be within [0.21, 1.0], got {fio2_fraction}")
     return pao2_mmhg / fio2_fraction
 
 
 def parkland_burns(*, weight_kg: float, tbsa_percent: float) -> float:
     """Compute 24-hour Parkland burn resuscitation volume (mL): 4 * weight_kg * TBSA%."""
+    weight_kg = require_finite(weight_kg, "weight_kg")
+    tbsa_percent = require_finite(tbsa_percent, "tbsa_percent")
     if weight_kg <= 0.0:
         raise ValueError(f"weight_kg must be positive, got {weight_kg}")
-    if tbsa_percent <= 0.0:
-        raise ValueError(f"tbsa_percent must be positive, got {tbsa_percent}")
+    if not (0.0 < tbsa_percent <= 100.0):
+        raise ValueError(f"tbsa_percent must be in (0, 100], got {tbsa_percent}")
     return 4.0 * weight_kg * tbsa_percent
 
 
@@ -214,6 +221,14 @@ def sirs(
     bands_percent: float | None = None,
 ) -> int:
     """Compute Systemic Inflammatory Response Syndrome (SIRS) score (0..4)."""
+    temperature_c = require_finite(temperature_c, "temperature_c")
+    heart_rate_bpm = require_finite(heart_rate_bpm, "heart_rate_bpm")
+    respiratory_rate = require_finite(respiratory_rate, "respiratory_rate")
+    wbc_10e9_l = require_finite(wbc_10e9_l, "wbc_10e9_l")
+    if paco2_mmhg is not None:
+        paco2_mmhg = require_finite(paco2_mmhg, "paco2_mmhg")
+    if bands_percent is not None:
+        bands_percent = require_finite(bands_percent, "bands_percent")
     score = 0
     if temperature_c > 38.0 or temperature_c < 36.0:
         score += 1
@@ -237,6 +252,8 @@ def qsofa(
     altered_mentation: bool = False,
 ) -> int:
     """Compute Quick SOFA (qSOFA) sepsis screening score (0..3)."""
+    respiratory_rate = require_finite(respiratory_rate, "respiratory_rate")
+    sbp_mmhg = require_finite(sbp_mmhg, "sbp_mmhg")
     score = 0
     if respiratory_rate >= 22.0:
         score += 1
@@ -308,6 +325,10 @@ def centor_mcisaac(
     tonsillar_swelling_or_exudate: bool = False,
 ) -> int:
     """Compute Modified Centor (McIsaac) Score (-1..5) for strep pharyngitis (MedCalc ID 20)."""
+    temperature_c = require_finite(temperature_c, "temperature_c")
+    age_years = require_finite(age_years, "age_years")
+    if age_years < 3.0:
+        raise ValueError(f"centor_mcisaac is not validated for age < 3 years, got {age_years}")
     score = 0
     if temperature_c > 38.0:
         score += 1

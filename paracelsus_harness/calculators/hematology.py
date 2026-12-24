@@ -14,11 +14,14 @@ from paracelsus_harness.calculators.base import (
     make_num,
     req_float,
     req_str,
+    require_finite,
 )
 
 
 def mentzer_index(*, mcv_fl: float, rbc_m_ul: float) -> float:
     """Compute Mentzer Index (MCV / RBC) to differentiate iron deficiency vs thalassemia trait."""
+    mcv_fl = require_finite(mcv_fl, "mcv_fl")
+    rbc_m_ul = require_finite(rbc_m_ul, "rbc_m_ul")
     if rbc_m_ul <= 0.0:
         raise ValueError(f"rbc_m_ul must be positive, got {rbc_m_ul}")
     return mcv_fl / rbc_m_ul
@@ -39,6 +42,9 @@ def isth_dic(
     fibrinogen_mgdl: float,
 ) -> int:
     """Compute ISTH Overt DIC Score (0..8)."""
+    platelets_10e9_l = require_finite(platelets_10e9_l, "platelets_10e9_l")
+    pt_prolongation_sec = require_finite(pt_prolongation_sec, "pt_prolongation_sec")
+    fibrinogen_mgdl = require_finite(fibrinogen_mgdl, "fibrinogen_mgdl")
     if fibrin_marker_elevation not in _ISTH_FIBRIN_POINTS:
         raise ValueError(
             f"Invalid fibrin_marker_elevation for ISTH DIC: {fibrin_marker_elevation!r}"

@@ -21,6 +21,7 @@ from paracelsus_harness.calculators.base import (
     req_float,
     req_sex,
     req_str,
+    require_finite,
 )
 
 
@@ -65,6 +66,10 @@ def fib_4(
     platelets_10e9_l: float,
 ) -> float:
     """Compute Fibrosis-4 (FIB-4) Index: (Age * AST) / (Platelets[10^9/L] * sqrt(ALT))."""
+    age_years = require_finite(age_years, "age_years")
+    ast_ul = require_finite(ast_ul, "ast_ul")
+    alt_ul = require_finite(alt_ul, "alt_ul")
+    platelets_10e9_l = require_finite(platelets_10e9_l, "platelets_10e9_l")
     if platelets_10e9_l <= 0.0:
         raise ValueError(f"platelets_10e9_l must be positive, got {platelets_10e9_l}")
     if alt_ul <= 0.0:
@@ -79,6 +84,9 @@ def apri(
     ast_uln_ul: float = 40.0,
 ) -> float:
     """Compute AST-to-Platelet Ratio Index (APRI): ((AST / AST_ULN) / Platelets[10^9/L]) * 100."""
+    ast_ul = require_finite(ast_ul, "ast_ul")
+    platelets_10e9_l = require_finite(platelets_10e9_l, "platelets_10e9_l")
+    ast_uln_ul = require_finite(ast_uln_ul, "ast_uln_ul")
     if platelets_10e9_l <= 0.0:
         raise ValueError(f"platelets_10e9_l must be positive, got {platelets_10e9_l}")
     if ast_uln_ul <= 0.0:
@@ -119,6 +127,8 @@ def bisap(
     pleural_effusion: bool = False,
 ) -> int:
     """Compute BISAP Score (0..5) for acute pancreatitis mortality."""
+    bun_mgdl = require_finite(bun_mgdl, "bun_mgdl")
+    age_years = require_finite(age_years, "age_years")
     score = 0
     if bun_mgdl > 25.0:
         score += 1
@@ -146,6 +156,9 @@ def child_pugh(
     encephalopathy: str,
 ) -> int:
     """Compute Child-Pugh Score (5..15) for cirrhosis mortality."""
+    bilirubin_mgdl = require_finite(bilirubin_mgdl, "bilirubin_mgdl")
+    albumin_gdl = require_finite(albumin_gdl, "albumin_gdl")
+    inr = require_finite(inr, "inr")
     if ascites not in _CHILD_PUGH_ASCITES:
         raise ValueError(f"Invalid ascites value for Child-Pugh: {ascites!r}")
     if encephalopathy not in _CHILD_PUGH_ENCEPH:
@@ -191,6 +204,10 @@ def glasgow_blatchford(
     cardiac_failure: bool = False,
 ) -> int:
     """Compute Glasgow-Blatchford Bleeding Score (GBS, 0..23) for upper GI bleeding."""
+    bun_mgdl = require_finite(bun_mgdl, "bun_mgdl")
+    hemoglobin_gdl = require_finite(hemoglobin_gdl, "hemoglobin_gdl")
+    sbp_mmhg = require_finite(sbp_mmhg, "sbp_mmhg")
+    heart_rate_bpm = require_finite(heart_rate_bpm, "heart_rate_bpm")
     if sex not in ("Male", "Female"):
         raise ValueError(f"Invalid sex for Glasgow-Blatchford: {sex!r}")
 

@@ -451,6 +451,44 @@ def run_physiology_guard(
                     )
                 )
 
+    if spec.slug == "centor_mcisaac" and age_val is not None and age_val < 3.0:
+        violations.append(
+            GuardViolation(
+                gate="physiology_guard",
+                field_name="age",
+                code="applicability_violation",
+                message=(
+                    "Modified Centor (McIsaac) score is not validated for patients "
+                    f"under 3 years of age (got {age_val:g} years)."
+                ),
+                extracted_value=age_val,
+                extracted_unit="years",
+            )
+        )
+
+    if spec.slug == "free_water_deficit":
+        na_raw = normalized_params.get("sodium")
+        if (
+            isinstance(na_raw, (int, float))
+            and not isinstance(na_raw, bool)
+            and math.isfinite(float(na_raw))
+            and float(na_raw) < 135.0
+        ):
+            na_val = float(na_raw)
+            violations.append(
+                GuardViolation(
+                    gate="physiology_guard",
+                    field_name="sodium",
+                    code="applicability_violation",
+                    message=(
+                        "Free Water Deficit applies to hypernatremia and is clinically "
+                        f"inapplicable in hyponatremia (sodium {na_val:g} mEq/L < 135.0 mEq/L)."
+                    ),
+                    extracted_value=na_val,
+                    extracted_unit="mEq/L",
+                )
+            )
+
     persisted_age_profile: AgeGroup = (
         "pediatric" if inferred_age_group == "pediatric" else profile_name
     )
