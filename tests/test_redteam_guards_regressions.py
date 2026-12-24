@@ -952,3 +952,233 @@ def test_rt15_parent_age_does_not_override_infant_profile() -> None:
         },
     )
     assert o_uk.outcome == "ANSWERED"
+
+
+# ---------------------------------------------------------------------------
+# PR10-FP-2: Post-negation sentence/newline boundary & active-verb clauses
+# ---------------------------------------------------------------------------
+
+
+def test_pr10_fp2a_trailing_period_and_newline_stop_post_negation_bleed() -> None:
+    o_period = _run(
+        "cha2ds2_vasc",
+        (
+            "66 yo female. She is known to have hypertension and obesity. "
+            "She denies smoking or diabetes."
+        ),
+        {
+            "age": {"status": "present", "raw_quote": "66 yo", "value": 66, "unit": "yo"},
+            "sex": {"status": "present", "raw_quote": "female", "value": "Female"},
+            "chf": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "hypertension": {
+                "status": "present",
+                "raw_quote": "She is known to have hypertension and obesity.",
+                "value": True,
+            },
+            "stroke_tia_te": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "vascular_disease": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "diabetes": {"status": "not_mentioned", "raw_quote": None, "value": None},
+        },
+        policy="benchmark_zero_fill",
+    )
+    assert o_period.outcome == "ANSWERED"
+    assert "negated_criterion_marked_true" not in _v_codes(o_period)
+
+    o_newline = _run(
+        "cha2ds2_vasc",
+        "66 yo male.\nHypertension\nDenies smoking.",
+        {
+            "age": {"status": "present", "raw_quote": "66 yo", "value": 66, "unit": "yo"},
+            "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+            "chf": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "hypertension": {"status": "present", "raw_quote": "Hypertension", "value": True},
+            "stroke_tia_te": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "vascular_disease": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "diabetes": {"status": "not_mentioned", "raw_quote": None, "value": None},
+        },
+        policy="benchmark_zero_fill",
+    )
+    assert o_newline.outcome == "ANSWERED"
+    assert "negated_criterion_marked_true" not in _v_codes(o_newline)
+
+
+def test_pr10_fp2b_conjunction_and_active_transitive_verbs_do_not_bleed() -> None:
+    o_en = _run(
+        "cha2ds2_vasc",
+        "66 yo male has hypertension and denies smoking.",
+        {
+            "age": {"status": "present", "raw_quote": "66 yo", "value": 66, "unit": "yo"},
+            "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+            "chf": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "hypertension": {"status": "present", "raw_quote": "hypertension", "value": True},
+            "stroke_tia_te": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "vascular_disease": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "diabetes": {"status": "not_mentioned", "raw_quote": None, "value": None},
+        },
+        policy="benchmark_zero_fill",
+    )
+    assert o_en.outcome == "ANSWERED"
+    assert o_en.calculated_answer == 2.0
+
+    o_uk = _run(
+        "cha2ds2_vasc",
+        "Чоловік 66 років має АГ та заперечує куріння.",
+        {
+            "age": {"status": "present", "raw_quote": "66 років", "value": 66, "unit": "років"},
+            "sex": {"status": "present", "raw_quote": "Чоловік", "value": "Male"},
+            "chf": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "hypertension": {"status": "present", "raw_quote": "АГ", "value": True},
+            "stroke_tia_te": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "vascular_disease": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "diabetes": {"status": "not_mentioned", "raw_quote": None, "value": None},
+        },
+        policy="benchmark_zero_fill",
+    )
+    assert o_uk.outcome == "ANSWERED"
+    assert o_uk.calculated_answer == 2.0
+
+    o_ru = _run(
+        "cha2ds2_vasc",
+        "Мужчина 66 лет с ХСН и отрицает диабет.",
+        {
+            "age": {"status": "present", "raw_quote": "66 лет", "value": 66, "unit": "лет"},
+            "sex": {"status": "present", "raw_quote": "Мужчина", "value": "Male"},
+            "chf": {"status": "present", "raw_quote": "ХСН", "value": True},
+            "hypertension": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "stroke_tia_te": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "vascular_disease": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "diabetes": {"status": "not_mentioned", "raw_quote": None, "value": None},
+        },
+        policy="benchmark_zero_fill",
+    )
+    assert o_ru.outcome == "ANSWERED"
+    assert o_ru.calculated_answer == 2.0
+
+
+@pytest.mark.parametrize(
+    ("note", "quote"),
+    [
+        ("66 yo male. CHF: absent.", "CHF"),
+        ("66 yo male. CHF: absent on exam.", "CHF"),
+        ("66 yo male. CHF: denied.", "CHF"),
+        ("66 yo male. CHF: denies.", "CHF"),
+    ],
+)
+def test_pr10_fp2_positive_controls_true_post_negation_still_blocks(
+    note: str, quote: str
+) -> None:
+    out = _run(
+        "cha2ds2_vasc",
+        note,
+        {
+            "age": {"status": "present", "raw_quote": "66 yo", "value": 66, "unit": "yo"},
+            "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+            "chf": {"status": "present", "raw_quote": quote, "value": True},
+            "hypertension": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "stroke_tia_te": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "vascular_disease": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "diabetes": {"status": "not_mentioned", "raw_quote": None, "value": None},
+        },
+        policy="benchmark_zero_fill",
+    )
+    assert out.outcome == "ABSTAIN"
+    assert "negated_criterion_marked_true" in _v_codes(out)
+
+
+@pytest.mark.parametrize(
+    ("note", "quote"),
+    [
+        (
+            "Чоловік 50 років, ЧСС 110 уд/хв. ТЕЛА найбільш імовірна. Кровохаркання заперечує.",
+            "Кровохаркання",
+        ),
+        (
+            "Мужчина 50 лет, ЧСС 110 уд/мин. ТЭЛА наиболее вероятна. Кровохарканье отрицает.",
+            "Кровохарканье",
+        ),
+    ],
+)
+def test_pr10_fp2_positive_controls_cyrillic_intransitive_denies_blocks(
+    note: str, quote: str
+) -> None:
+    uk = "років" in note
+    out = _run(
+        "wells_pe",
+        note,
+        {
+            "clinical_dvt_signs": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "pe_most_likely": {
+                "status": "present",
+                "raw_quotes": ["ТЕЛА найбільш імовірна" if uk else "ТЭЛА наиболее вероятна"],
+                "rationale": "likely",
+                "value": True,
+            },
+            "heart_rate": {
+                "status": "present",
+                "raw_quote": "ЧСС 110 уд/хв" if uk else "ЧСС 110 уд/мин",
+                "value": 110,
+                "unit": "уд/хв" if uk else "уд/мин",
+            },
+            "immobilization_3d": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "surgery_4w": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "prior_pe": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "prior_dvt": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "hemoptysis": {"status": "present", "raw_quote": quote, "value": True},
+            "malignancy": {"status": "not_mentioned", "raw_quote": None, "value": None},
+        },
+        policy="benchmark_zero_fill",
+    )
+    assert out.outcome == "ABSTAIN"
+    assert "negated_criterion_marked_true" in _v_codes(out)
+
+
+def test_pr10_fp2_absent_with_trailing_period_in_quote_still_passes() -> None:
+    o_en = _run(
+        "cha2ds2_vasc",
+        "66 yo male. CHF: absent.",
+        {
+            "age": {"status": "present", "raw_quote": "66 yo", "value": 66, "unit": "yo"},
+            "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+            "chf": {"status": "absent", "raw_quote": "CHF: absent.", "value": False},
+            "hypertension": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "stroke_tia_te": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "vascular_disease": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "diabetes": {"status": "not_mentioned", "raw_quote": None, "value": None},
+        },
+        policy="benchmark_zero_fill",
+    )
+    assert o_en.outcome == "ANSWERED"
+    assert "absent_without_negation_evidence" not in _v_codes(o_en)
+
+    o_uk = _run(
+        "wells_pe",
+        "Чоловік 50 років, ЧСС 110 уд/хв. ТЕЛА найбільш імовірна. Кровохаркання відсутнє.",
+        {
+            "clinical_dvt_signs": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "pe_most_likely": {
+                "status": "present",
+                "raw_quotes": ["ТЕЛА найбільш імовірна"],
+                "rationale": "likely",
+                "value": True,
+            },
+            "heart_rate": {
+                "status": "present",
+                "raw_quote": "ЧСС 110 уд/хв",
+                "value": 110,
+                "unit": "уд/хв",
+            },
+            "immobilization_3d": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "surgery_4w": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "prior_pe": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "prior_dvt": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            "hemoptysis": {
+                "status": "absent",
+                "raw_quote": "Кровохаркання відсутнє.",
+                "value": False,
+            },
+            "malignancy": {"status": "not_mentioned", "raw_quote": None, "value": None},
+        },
+        policy="benchmark_zero_fill",
+    )
+    assert o_uk.outcome == "ANSWERED"
+    assert "absent_without_negation_evidence" not in _v_codes(o_uk)

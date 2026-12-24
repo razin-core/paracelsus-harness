@@ -211,6 +211,18 @@ def has_negation_without_override(
     return False
 
 
+_POST_NEG_BEFORE_BLOCK_RE = re.compile(
+    r"(?:\b(?:but|however|although|though|and|he|she|they|patient|pt|"
+    r"но|однако|але|проте|однак|зате|та|і|и|він|вона|он|она|"
+    r"пацієнт\w*|пациент\w*)\b|&)",
+    re.IGNORECASE,
+)
+_ACTIVE_TRANSITIVE_POST_NEG_RE = re.compile(
+    r"^(?:denies|отрицает|заперечує)$",
+    re.IGNORECASE,
+)
+
+
 def has_post_negation(right_window: str) -> bool:
     """Return True if a post-quote negation marker follows within the same clause (S-03)."""
     # Strip ONLY an immediate leading colon (e.g. "CHF: absent") while still splitting
@@ -219,16 +231,17 @@ def has_post_negation(right_window: str) -> bool:
     clause = re.split(r"[,;:]", cleaned, maxsplit=1)[0]
     pseudo_spans = [(m.start(), m.end()) for m in _PSEUDO_NEGATION_RE.finditer(clause)]
     for pat in POST_NEGATION_PATTERNS:
-        match = pat.search(clause)
-        if match is not None:
+        for match in pat.finditer(clause):
             if any(ps <= match.start() and match.end() <= pe for ps, pe in pseudo_spans):
                 continue
             before = clause[: match.start()]
-            if not re.search(
-                r"\b(?:but|however|although|though|но|однако|але|проте|однак|зате)\b",
-                before,
-            ):
-                return True
+            if _POST_NEG_BEFORE_BLOCK_RE.search(before):
+                continue
+            if _ACTIVE_TRANSITIVE_POST_NEG_RE.match(match.group(0)):
+                after = clause[match.end() :]
+                if re.search(r"[^\W\d_]", after) is not None:
+                    continue
+            return True
     return False
 
 
@@ -242,6 +255,8 @@ def has_explicit_negation_evidence(
     if has_negation_without_override(combined, norm_quote=norm_quote, right_window=right_window):
         return True
     if has_post_negation(right_window):
+        return True
+    if any(has_post_negation(seg) for seg in norm_quote.split(":")):
         return True
     # S-01: exclude generic standalone 'normal'/'not' without left/post negation or normal_antonym.
     if re.search(
