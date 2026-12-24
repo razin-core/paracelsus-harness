@@ -589,7 +589,15 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
             age_group_default="all_ages",
             fields=(
                 make_num("qt_interval", "qt_interval", "ms", "Measured QT interval (ms or s)."),
-                make_num("heart_rate", "heart_rate", "bpm", "Heart rate or pulse (bpm)."),
+                FieldPolicy(
+                    name="heart_rate",
+                    field_kind="numeric_measurement",
+                    value_type="float",
+                    description="Heart rate or pulse (bpm); optional if rr_interval is provided.",
+                    analyte_id="heart_rate",
+                    canonical_unit="bpm",
+                    allow_not_mentioned=True,
+                ),
                 FieldPolicy(
                     name="rr_interval",
                     field_kind="numeric_measurement",
@@ -613,7 +621,15 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
             age_group_default="all_ages",
             fields=(
                 make_num("qt_interval", "qt_interval", "ms", "Measured QT interval (ms or s)."),
-                make_num("heart_rate", "heart_rate", "bpm", "Heart rate or pulse (bpm)."),
+                FieldPolicy(
+                    name="heart_rate",
+                    field_kind="numeric_measurement",
+                    value_type="float",
+                    description="Heart rate or pulse (bpm); optional if rr_interval is provided.",
+                    analyte_id="heart_rate",
+                    canonical_unit="bpm",
+                    allow_not_mentioned=True,
+                ),
                 FieldPolicy(
                     name="rr_interval",
                     field_kind="numeric_measurement",

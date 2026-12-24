@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import importlib.util
 import ipaddress
+import json
+import math
 import os
 import threading
 import uuid
@@ -18,7 +20,7 @@ from fastapi import FastAPI, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from paracelsus_harness import (
@@ -258,8 +260,23 @@ class CaseDetailResponse(BaseModel):
     output: EngineOutput
 
 
+def _reject_json_constant(token: str) -> Any:
+    raise ValueError(f"Non-standard JSON constant {token!r} is not allowed.")
+
+
+def _assert_finite_json_values(obj: Any) -> None:
+    if isinstance(obj, float) and not math.isfinite(obj):
+        raise ValueError(f"Non-finite float value ({obj!r}) is not allowed.")
+    if isinstance(obj, dict):
+        for v in obj.values():
+            _assert_finite_json_values(v)
+    elif isinstance(obj, list):
+        for v in obj:
+            _assert_finite_json_values(v)
+
+
 class ResumeRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
 
     run_id: str | None = None
     case_id: str | None = None
@@ -267,6 +284,12 @@ class ResumeRequest(BaseModel):
     operator_inputs: dict[str, Any] = Field(min_length=1)
     allow_overwrite_grounded: bool = False
     assume_canonical_units: bool = False
+
+    @field_validator("operator_inputs")
+    @classmethod
+    def _reject_non_finite_operator_inputs(cls, value: dict[str, Any]) -> dict[str, Any]:
+        _assert_finite_json_values(value)
+        return value
 
 
 class ResumeResponse(BaseModel):
@@ -850,8 +873,23 @@ def create_app(
         )
 
     @app.post("/api/resume", response_model=ResumeResponse)
-    def post_resume(payload: ResumeRequest, request: Request) -> ResumeResponse:
+    async def post_resume(request: Request) -> ResumeResponse:
         _verify_post_origin(request, allowed_origin_hostnames)
+        raw_body = await request.body()
+        try:
+            parsed_body = json.loads(raw_body, parse_constant=_reject_json_constant)
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=f"Invalid JSON payload: {exc}",
+            ) from exc
+        try:
+            payload = ResumeRequest.model_validate(parsed_body)
+        except ValidationError as exc:
+            raise HTTPException(
+                status_code=422,
+                detail=exc.errors(include_input=False),
+            ) from exc
         stored_case: StoredCase | None = None
         if payload.previous_output is not None:
             prev_output = payload.previous_output
@@ -889,6 +927,7 @@ def create_app(
                 payload.operator_inputs,
                 allow_overwrite_grounded=payload.allow_overwrite_grounded,
                 assume_canonical_units=payload.assume_canonical_units,
+                patient_note=stored_case.patient_note if stored_case is not None else None,
             )
         except ValueError as exc:
             raise HTTPException(
