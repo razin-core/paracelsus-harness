@@ -1042,6 +1042,24 @@ _GENERIC_ABSENT_QUOTE_RE = re.compile(
 )
 
 
+def _criterion_right_window(
+    norm_note: str,
+    norm_end: int,
+    norm_quote: str,
+    *,
+    orig_note: str | None = None,
+    orig_end: int | None = None,
+    max_chars: int = 40,
+) -> str:
+    """Return right sentence window unless norm_quote ends a sentence or orig_note breaks line."""
+    if norm_quote.rstrip(" \"')]}»").endswith((".", "!", "?")):
+        return ""
+    if orig_note is not None and orig_end is not None:
+        if re.match(r"^[ \t]*[\r\n]", orig_note[orig_end : orig_end + 16]) is not None:
+            return ""
+    return right_sentence_window(norm_note, norm_end, max_chars=max_chars)
+
+
 def _validate_criterion_or_judgment(
     policy: FieldPolicy,
     field_data: dict[str, Any],
@@ -1053,6 +1071,7 @@ def _validate_criterion_or_judgment(
     unmentioned_fields: list[str],
     violations: list[GuardViolation],
     clinical_flags: list[ClinicalFlag],
+    orig_note: str | None = None,
 ) -> None:
     status = field_data.get("status")
     raw_value = field_data.get("value")
@@ -1225,10 +1244,17 @@ def _validate_criterion_or_judgment(
         chosen = all_q_spans[0]
         if len(all_q_spans) > 1:
             for cand in all_q_spans:
-                c_start, c_end, _, _ = cand
+                c_start, c_end, _, c_orig_end = cand
                 c_quote = norm_note[c_start:c_end]
                 c_left = left_sentence_window(norm_note, c_start, max_chars=160)
-                c_right = right_sentence_window(norm_note, c_end, max_chars=40)
+                c_right = _criterion_right_window(
+                    norm_note,
+                    c_end,
+                    c_quote,
+                    orig_note=orig_note,
+                    orig_end=c_orig_end,
+                    max_chars=40,
+                )
                 c_comb = f"{c_left}{c_quote}"
                 if status == "present" and raw_value is True and not policy.name.startswith(
                     "absence_of_"
@@ -1280,14 +1306,29 @@ def _validate_criterion_or_judgment(
                 policy.require_explicit_negation_for_absent or bool(policy.anchor_terms)
             ):
                 has_evidence = False
-                for norm_start, norm_end, _, _, _q in found_spans:
+                for norm_start, norm_end, _, orig_end, _q in found_spans:
                     norm_quote = norm_note[norm_start:norm_end]
                     left_win = left_sentence_window(norm_note, norm_start, max_chars=160)
-                    right_win = right_sentence_window(norm_note, norm_end, max_chars=40)
+                    right_win = _criterion_right_window(
+                        norm_note,
+                        norm_end,
+                        norm_quote,
+                        orig_note=orig_note,
+                        orig_end=orig_end,
+                        max_chars=40,
+                    )
+                    antonym_right = _criterion_right_window(
+                        norm_note,
+                        norm_end,
+                        norm_quote,
+                        orig_note=orig_note,
+                        orig_end=orig_end,
+                        max_chars=25,
+                    )
                     antonym_ctx = (
                         f"{left_sentence_window(norm_note, norm_start, max_chars=25)}"
                         f"{norm_quote}"
-                        f"{right_sentence_window(norm_note, norm_end, max_chars=25)}"
+                        f"{antonym_right}"
                     )
                     if matches_normal_antonym(antonym_ctx, policy.normal_antonym_patterns):
                         has_evidence = True
@@ -1298,7 +1339,14 @@ def _validate_criterion_or_judgment(
                     ):
                         continue
                     raw_left = left_sentence_window(norm_note, norm_start, max_chars=40)
-                    raw_right = right_sentence_window(norm_note, norm_end, max_chars=40)
+                    raw_right = _criterion_right_window(
+                        norm_note,
+                        norm_end,
+                        norm_quote,
+                        orig_note=orig_note,
+                        orig_end=orig_end,
+                        max_chars=40,
+                    )
                     clause_left = re.split(r"[,;]", raw_left)[-1]
                     clause_right = re.split(r"[,;]", raw_right)[0]
                     clause_ctx = f"{clause_left}{norm_quote}{clause_right}"
@@ -1331,10 +1379,17 @@ def _validate_criterion_or_judgment(
                     )
                     return
                 if policy.name.startswith("absence_of_"):
-                    for norm_start, norm_end, _, _, q in found_spans:
+                    for norm_start, norm_end, _, orig_end, q in found_spans:
                         norm_quote = norm_note[norm_start:norm_end]
                         left_win = left_sentence_window(norm_note, norm_start, max_chars=160)
-                        right_win = right_sentence_window(norm_note, norm_end, max_chars=40)
+                        right_win = _criterion_right_window(
+                            norm_note,
+                            norm_end,
+                            norm_quote,
+                            orig_note=orig_note,
+                            orig_end=orig_end,
+                            max_chars=40,
+                        )
                         if has_negation_without_override(
                             f"{left_win}{norm_quote}",
                             norm_quote=norm_quote,
@@ -1395,10 +1450,17 @@ def _validate_criterion_or_judgment(
         )
         return
 
-    for norm_start, norm_end, _, _, q in found_spans:
+    for norm_start, norm_end, _, orig_end, q in found_spans:
         norm_quote = norm_note[norm_start:norm_end]
         left_window = left_sentence_window(norm_note, norm_start, max_chars=160)
-        right_window = right_sentence_window(norm_note, norm_end, max_chars=40)
+        right_window = _criterion_right_window(
+            norm_note,
+            norm_end,
+            norm_quote,
+            orig_note=orig_note,
+            orig_end=orig_end,
+            max_chars=40,
+        )
         combined = f"{left_window}{norm_quote}"
         family_combined = _extract_family_ctx(norm_start, norm_end)
 
@@ -1486,10 +1548,17 @@ def _validate_criterion_or_judgment(
         and policy.require_explicit_negation_for_absent
     ):
         any_anchored = False
-        for norm_start, norm_end, _, _, _q in found_spans:
+        for norm_start, norm_end, _, orig_end, _q in found_spans:
             norm_quote = norm_note[norm_start:norm_end]
             lw = left_sentence_window(norm_note, norm_start, max_chars=160)
-            rw = right_sentence_window(norm_note, norm_end, max_chars=40)
+            rw = _criterion_right_window(
+                norm_note,
+                norm_end,
+                norm_quote,
+                orig_note=orig_note,
+                orig_end=orig_end,
+                max_chars=40,
+            )
             ctx = f"{lw}{norm_quote} {rw}"
             if match_boolean_anchor(ctx, policy.anchor_terms):
                 any_anchored = True
@@ -1607,6 +1676,7 @@ def run_grounding_guard(
                 unmentioned_fields,
                 violations,
                 clinical_flags,
+                orig_note=patient_note,
             )
 
     # RT-11: forbid ast_uln from reusing/overlapping the patient's own ast span.
