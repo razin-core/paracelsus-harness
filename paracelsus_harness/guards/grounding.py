@@ -30,6 +30,7 @@ from paracelsus_harness.guards.units import (
     get_unit_aliases,
     normalize_si_negative_exponents,
     normalize_unit_token,
+    resolve_unit_conversion,
 )
 from paracelsus_harness.models import (
     ClinicalFlag,
@@ -61,11 +62,19 @@ _QUOTE_APOSTROPHE_MAP: dict[str, str] = {
 
 _INVISIBLE_CHARS: frozenset[str] = frozenset({"\u00ad", "\u200b", "\u200c", "\u200d", "\ufeff"})
 
+_NON_YEAR_AGE_UNIT_PREFIX_RE = re.compile(
+    r"^[ \t]*(?:-[ \t]*)?"
+    r"(?:days?|weeks?|wks?|months?|mos?|дн\w*|нед\w*|тиж\w*|мес\w*|міс\w*)(?![^\W\d_])",
+    re.IGNORECASE,
+)
+
 _AGE_CONSTRUCT_RE = re.compile(
     r"(?:\b\d+(?:[.,]\d+)?\s*(?:-|\s)?\s*"
     r"(?:yo|y/o|y\.o\.|year-old|years-old|year old|years old|yr|yrs|"
     r"лет|года?|років|роки|рік|р\.)(?![^\W\d_])"
-    r"|\baged?\s+\d+(?:\.\d+)?\b)",
+    r"|\baged?\s+\d+(?:[.,]\d+)?\b"
+    r"(?![ \t]*(?:-[ \t]*)?"
+    r"(?:days?|weeks?|wks?|months?|mos?|дн\w*|нед\w*|тиж\w*|мес\w*|міс\w*)(?![^\W\d_])))",
     re.IGNORECASE,
 )
 _UREA_WORD_RE = re.compile(r"\burea\b", re.IGNORECASE)
@@ -340,6 +349,10 @@ def _check_numeric_unit_in_quote(
     policy: FieldPolicy,
     norm_quote: str,
     raw_unit: str | None,
+    *,
+    norm_note: str | None = None,
+    norm_end: int | None = None,
+    orig_trailing: str | None = None,
 ) -> bool:
     """Return True if extracted unit is grounded in norm_quote (or exempt)."""
     norm_unit = normalize_unit_token(raw_unit)
@@ -356,8 +369,18 @@ def _check_numeric_unit_in_quote(
     if policy.analyte_id == "inr" and norm_unit in {"", "dimensionless", "ratio", "1", "none"}:
         return True
 
-    if policy.analyte_id == "age" and _AGE_CONSTRUCT_RE.search(norm_quote) is not None:
-        return True
+    if policy.analyte_id == "age":
+        age_rule = resolve_unit_conversion("age", raw_unit)
+        if (
+            age_rule is not None
+            and age_rule.unit_from == "years"
+            and _AGE_CONSTRUCT_RE.search(norm_quote) is not None
+        ):
+            if norm_note is not None and norm_end is not None:
+                trailing_aged = norm_note[norm_end : norm_end + 16]
+                if _NON_YEAR_AGE_UNIT_PREFIX_RE.match(trailing_aged) is not None:
+                    return False
+            return True
 
     if policy.analyte_id is None:
         return True
@@ -366,7 +389,33 @@ def _check_numeric_unit_in_quote(
     if not aliases:
         # Unrecognized unit is caught deterministically by Gate 2.
         return True
-    return any(_alias_in_quote(quote_for_unit, alias) for alias in aliases)
+    if any(_alias_in_quote(quote_for_unit, alias) for alias in aliases):
+        return True
+
+    # Allow bare-number age quotes (e.g. raw_quote="45" in "Пацієнт 45 років")
+    # ONLY when norm_quote ends with a digit and an alias of the exact same
+    # conversion bucket immediately follows norm_end on the same line.
+    if (
+        policy.analyte_id == "age"
+        and norm_note is not None
+        and norm_end is not None
+        and re.search(r"\d\s*$", norm_quote) is not None
+    ):
+        if orig_trailing is not None and re.match(r"^[ \t]*[\r\n]", orig_trailing) is not None:
+            return False
+        trailing = normalize_si_negative_exponents(norm_note[norm_end : norm_end + 16])
+        if any(
+            re.match(
+                rf"^[ \t]*(?:-[ \t]*)?{re.escape(alias)}"
+                + (r"(?![^\W\d_])" if alias[-1].isalpha() else ""),
+                trailing,
+            )
+            is not None
+            for alias in aliases
+        ):
+            return True
+
+    return False
 
 
 def _validate_numeric_field(
@@ -381,6 +430,7 @@ def _validate_numeric_field(
     clinical_flags: list[ClinicalFlag],
     temporal_resolution_box: list[TemporalResolution],
     anchor_counts: list[int],
+    orig_note: str | None = None,
 ) -> None:
     status = field_data.get("status")
     raw_quote = field_data.get("raw_quote")
@@ -586,7 +636,15 @@ def _validate_numeric_field(
             )
             return
 
-    if not _check_numeric_unit_in_quote(policy, norm_quote, raw_unit):
+    orig_trailing = orig_note[orig_end : orig_end + 16] if orig_note is not None else None
+    if not _check_numeric_unit_in_quote(
+        policy,
+        norm_quote,
+        raw_unit,
+        norm_note=norm_note,
+        norm_end=norm_end,
+        orig_trailing=orig_trailing,
+    ):
         violations.append(
             GuardViolation(
                 gate="grounding_guard",
@@ -1230,6 +1288,7 @@ def run_grounding_guard(
                 clinical_flags,
                 temporal_resolution_box,
                 anchor_counts,
+                orig_note=patient_note,
             )
         else:
             _validate_criterion_or_judgment(
