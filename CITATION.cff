@@ -9,7 +9,7 @@ authors:
     affiliation: "National Pirogov Memorial Medical University, Vinnytsia"
 repository-code: "https://github.com/razin-core/paracelsus-harness"
 license: Apache-2.0
-version: "0.4.4"
+version: "0.4.5"
 date-released: "2026-12-24"
 identifiers:
   - type: doi
