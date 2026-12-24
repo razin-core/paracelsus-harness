@@ -26,20 +26,21 @@ NEGATION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bне\s+выявлено\b"),
     re.compile(r"\bне\s+обнаружено\b"),
     re.compile(r"\bне\s+отмечается\b"),
-    re.compile(r"\bисключен[оа]?\b"),
+    re.compile(r"\bисключ[её]н[оаы]?\b"),
     re.compile(r"\bотсутству(?:ет|ют)\b"),
     re.compile(r"\bв\s+норме\b"),
     re.compile(r"\bне\s+страдает\b"),
     re.compile(r"\bне\s+принимает\b"),
     re.compile(r"\bне\s+курит\b"),
+    re.compile(r"\bне\s+(?:кашляє|кашляет|хвор\w+|боле\w+)\b"),
     # UK negation triggers
     re.compile(r"\bзаперечує\b"),
     re.compile(r"\bнемає\b"),
     re.compile(r"\bнема\b"),
     re.compile(r"\bне\s+виявлено\b"),
     re.compile(r"\bне\s+відзначається\b"),
-    re.compile(r"\bвиключен[оа]\b"),
-    re.compile(r"\bвідсутн(?:ій|я|і)\b"),
+    re.compile(r"\bвиключен(?:о|а|ий|і)\b"),
+    re.compile(r"\bвідсутн(?:ій|я|є|і)\b"),
     re.compile(r"\bв\s+нормі\b"),
     re.compile(r"\bне\s+страждає\b"),
     re.compile(r"\bне\s+приймає\b"),
@@ -57,12 +58,23 @@ _PSEUDO_NEGATION_RE = re.compile(
 )
 
 NEGATION_OVERRIDE_RE = re.compile(
-    r"(?:\bbut\s+positive\s+for\b"
-    r"|(?:,|;)\s*(?:but|however|although|though|но|однако|але|проте)\b"
+    r"(?:\bbut\s+(?:positive\s+for|has|had|with|presents|diagnosed|reports|endorses)\b"
+    r"|(?:,|;)\s*(?:but|however|although|though|но|однако|але|проте|однак|зате)\b"
     r"|\bhowever\s*,?\s*(?:positive\s+for|has|with|history\s+of)\b"
     r"|\b(?:except\s+for|кроме|окрім)\b"
-    r"|,\s*(?:with|history\s+of|pmh|past\s+medical\s+history|diagnosed\s+with|known|"
-    r"significant\s+for|notable\s+for|positive\s+for|has)\b)",
+    r"|,\s*(?:в\s+анамнез[іе]|хворіє\s+на|страждає\s+на|болеет|страдает)\b)",
+    re.IGNORECASE,
+)
+
+# Comma-introduced history/positive transitions that override negation UNLESS
+# part of a homogeneous negated disjunction (e.g. "denies stroke, history of CHF, or diabetes").
+_SOFT_COMMA_NEGATION_OVERRIDE_RE = re.compile(
+    r",\s*(?:with|history\s+of|pmh|past\s+medical\s+history|diagnosed\s+with|known|"
+    r"significant\s+for|notable\s+for|positive\s+for|has)\b",
+    re.IGNORECASE,
+)
+_NEGATED_LIST_DISJUNCTION_RE = re.compile(
+    r"\b(?:or|nor|або|чи|или)\b",
     re.IGNORECASE,
 )
 
@@ -89,16 +101,20 @@ POST_NEGATION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bexcluded\b"),
     re.compile(r"\babsent\b"),
     re.compile(r"\bnegative\b"),
+    re.compile(r"\b(?:denied|denies|none)\b"),
     # RU/UK post-negation
     re.compile(r"\bне\s+(?:выявлено|обнаружено|отмечается|виявлено|відзначається)\b"),
-    re.compile(r"\b(?:исключен[оа]?|виключен[оа])\b"),
-    re.compile(r"\b(?:отсутству(?:ет|ют)|відсутн(?:ій|я|і))\b"),
+    re.compile(r"\bне\s+(?:кашляє|кашляет|хвор\w+|боле\w+)\b"),
+    re.compile(r"\b(?:исключ[её]н[оаы]?|виключен(?:о|а|ий|і))\b"),
+    re.compile(r"\b(?:отсутству(?:ет|ют)|відсутн(?:ій|я|є|і))\b"),
+    re.compile(r"\b(?:заперечує|отрицает)\b"),
     re.compile(r"\b(?:нет|немає|нема)\b"),
     re.compile(r"\bв\s+(?:норме|нормі)\b"),
 )
 
 FAMILY_HISTORY_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"\bfamily history\b"),
+    re.compile(r"\bfamily\s+(?:history|hx)\b"),
+    re.compile(r"\bfhx\b"),
     re.compile(r"\bfh:"),
     re.compile(r"\bmother\b"),
     re.compile(r"\bfather\b"),
@@ -109,7 +125,11 @@ FAMILY_HISTORY_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bmaternal\b"),
     re.compile(r"\bpaternal\b"),
     re.compile(r"\b(?:семейный|сімейний)\s+анамнез\b"),
-    re.compile(r"\b(?:мать|мати|отец|батько|брат|сестра)\b"),
+    re.compile(r"\b(?:спадков\w*|наследствен\w*)\b"),
+    re.compile(
+        r"\b(?:мать|мати|матер\w*|отец|отц\w*|батьк\w*|брат\w*|сестр\w*|"
+        r"дружин\w*|жен[аеыу]|у\s+чоловіка|її\s+чоловік|у\s+мужа)\b"
+    ),
 )
 
 
@@ -133,7 +153,12 @@ def right_sentence_window(text: str, span_end: int, max_chars: int = 40) -> str:
     return segment
 
 
-def has_negation_without_override(segment: str, *, norm_quote: str = "") -> bool:
+def has_negation_without_override(
+    segment: str,
+    *,
+    norm_quote: str = "",
+    right_window: str = "",
+) -> bool:
     """Return True if segment contains an active negation scope covering norm_quote."""
     pseudo_spans = [(m.start(), m.end()) for m in _PSEUDO_NEGATION_RE.finditer(segment)]
     for pat in NEGATION_PATTERNS:
@@ -176,14 +201,22 @@ def has_negation_without_override(segment: str, *, norm_quote: str = "") -> bool
                 if norm_quote and "distress" not in norm_quote:
                     continue
 
-            if not NEGATION_OVERRIDE_RE.search(after):
-                return True
+            if NEGATION_OVERRIDE_RE.search(after):
+                continue
+            if _SOFT_COMMA_NEGATION_OVERRIDE_RE.search(after):
+                clause_tail = f"{after}{right_window}"
+                if not _NEGATED_LIST_DISJUNCTION_RE.search(clause_tail):
+                    continue
+            return True
     return False
 
 
 def has_post_negation(right_window: str) -> bool:
     """Return True if a post-quote negation marker follows within the same clause (S-03)."""
-    clause = re.split(r"[,;:]", right_window, maxsplit=1)[0]
+    # Strip ONLY an immediate leading colon (e.g. "CHF: absent") while still splitting
+    # on any subsequent ':' so "CHF: present HTN: absent" never leaks across fields.
+    cleaned = re.sub(r"^[ \t]*:[ \t]*", "", right_window)
+    clause = re.split(r"[,;:]", cleaned, maxsplit=1)[0]
     pseudo_spans = [(m.start(), m.end()) for m in _PSEUDO_NEGATION_RE.finditer(clause)]
     for pat in POST_NEGATION_PATTERNS:
         match = pat.search(clause)
@@ -191,7 +224,10 @@ def has_post_negation(right_window: str) -> bool:
             if any(ps <= match.start() and match.end() <= pe for ps, pe in pseudo_spans):
                 continue
             before = clause[: match.start()]
-            if not re.search(r"\b(?:but|however|although|though|но|однако|але|проте)\b", before):
+            if not re.search(
+                r"\b(?:but|however|although|though|но|однако|але|проте|однак|зате)\b",
+                before,
+            ):
                 return True
     return False
 
@@ -203,7 +239,7 @@ def has_explicit_negation_evidence(
 ) -> bool:
     """Return True if an 'absent' criterion is backed by explicit negation evidence (S-01)."""
     combined = f"{left_window}{norm_quote}"
-    if has_negation_without_override(combined, norm_quote=norm_quote):
+    if has_negation_without_override(combined, norm_quote=norm_quote, right_window=right_window):
         return True
     if has_post_negation(right_window):
         return True

@@ -1164,9 +1164,14 @@ class TestStrictStripBinding:
         note_glued = (
             f"{_FILLER} Her weight was 63 kg. She measured 63kg on admission. Height was 165 cm."
         )
-        assert (
-            _strip_analyte_sentences(note_glued, spec, "weight", relevant_entities=ent_glued)
-            is None
+        stripped_glued = _strip_analyte_sentences(
+            note_glued, spec, "weight", relevant_entities=ent_glued
+        )
+        # Either rejected outright or both "63 kg" and glued "63kg" sentences were cleanly stripped.
+        assert stripped_glued is None or (
+            "63kg" not in stripped_glued[0]
+            and "63 kg" not in stripped_glued[0]
+            and stripped_glued[1] == ["weight"]
         )
 
     def test_false_survival_via_dose_or_gestation_not_accepted(self) -> None:

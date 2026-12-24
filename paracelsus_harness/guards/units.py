@@ -35,8 +35,9 @@ COMPOUND_HEIGHT_RE = re.compile(
     re.IGNORECASE,
 )
 
-_UREA_TOKEN_RE = re.compile(r"\burea\b", re.IGNORECASE)
-_NITROGEN_OR_BUN_RE = re.compile(r"\b(?:nitrogen|bun)\b", re.IGNORECASE)
+_UREA_TOKEN_RE = re.compile(r"\b(?:urea|сечовин\w*|мочевин\w*)\b", re.IGNORECASE)
+_NITROGEN_OR_BUN_RE = re.compile(r"\b(?:nitrogen|азот\w*|bun)\b", re.IGNORECASE)
+_LOWERCASE_GRAM_PER_LITER_RE = re.compile(r"^[гg]\s*/\s*[лlЛL]$")
 _SI_NEG_EXP_RE = re.compile(
     r"(?:(?<=[a-z%])[\s·*]+|(?<=\s)|(?<=^))(dl|l|min|minute)\^?-1(?![a-z0-9])",
     re.IGNORECASE,
@@ -200,6 +201,8 @@ def run_unit_guard(
     spec: CalculatorSpec,
     raw_params: Mapping[str, Any],
     grounding_result: GuardResult,
+    *,
+    patient_note: str | None = None,
 ) -> GuardResult:
     """Run Gate 2 (Analyte-Scoped Unit Guard) over grounded numeric measurements."""
     normalized_params = dict(grounding_result.normalized_params)
@@ -255,16 +258,68 @@ def run_unit_guard(
             )
             continue
 
+        if (
+            analyte_id in {"platelets", "wbc"}
+            and isinstance(raw_unit, str)
+            and _LOWERCASE_GRAM_PER_LITER_RE.match(raw_unit.strip()) is not None
+        ):
+            violations.append(
+                GuardViolation(
+                    gate="unit_guard",
+                    field_name=policy.name,
+                    code="unknown_or_incompatible_unit",
+                    message=(
+                        f"Unit {raw_unit!r} (lowercase grams/liter) is incompatible with "
+                        f"'{analyte_id}'; use uppercase 'Г/л' / 'G/L' or '10^9/L'."
+                    ),
+                    extracted_value=raw_value,
+                    extracted_unit=raw_unit,
+                    raw_quote=raw_quote,
+                )
+            )
+            continue
+
+        if (
+            analyte_id == "height"
+            and rule.unit_from in {"ft", "in"}
+            and isinstance(raw_quote, str)
+            and extract_compound_height_parts(raw_quote) is not None
+        ):
+            violations.append(
+                GuardViolation(
+                    gate="unit_guard",
+                    field_name=policy.name,
+                    code="unknown_or_incompatible_unit",
+                    message=(
+                        "Compound imperial height detected in quote; "
+                        "re-extract full quote with unit='ft_in'."
+                    ),
+                    extracted_value=raw_value,
+                    extracted_unit=raw_unit,
+                    raw_quote=raw_quote,
+                )
+            )
+            continue
+
         if analyte_id == "bun" and rule.unit_from == "mg/dL" and isinstance(raw_quote, str):
             norm_q = normalize_unit_token(raw_quote)
-            if _UREA_TOKEN_RE.search(norm_q) and not _NITROGEN_OR_BUN_RE.search(norm_q):
+            urea_ctx = norm_q
+            if patient_note is not None:
+                for vspan in grounding_result.verified_spans:
+                    if vspan.field_name == policy.name:
+                        left_start = max(0, vspan.start_offset - 50)
+                        left_slice = patient_note[left_start : vspan.start_offset]
+                        left_clause = re.split(r"[.;!?\n,]", left_slice)[-1]
+                        urea_ctx = f"{normalize_unit_token(left_clause)} {norm_q}"
+                        break
+            if _UREA_TOKEN_RE.search(urea_ctx) and not _NITROGEN_OR_BUN_RE.search(urea_ctx):
                 violations.append(
                     GuardViolation(
                         gate="unit_guard",
                         field_name=policy.name,
                         code="unknown_or_incompatible_unit",
                         message=(
-                            "Quote reports whole-molecule Urea in mg/dL rather than BUN; "
+                            "Quote/context reports whole-molecule Urea in mg/dL rather than BUN; "
                             "re-extract with unit='mg/dL_urea'."
                         ),
                         extracted_value=raw_value,
@@ -323,7 +378,10 @@ def run_unit_guard(
             )
             continue
 
-        normalized_params[policy.name] = float(raw_value) * rule.scale + rule.offset
+        if analyte_id == "temperature" and rule.unit_from == "degF":
+            normalized_params[policy.name] = round((float(raw_value) - 32.0) * 5.0 / 9.0, 9)
+        else:
+            normalized_params[policy.name] = round(float(raw_value) * rule.scale + rule.offset, 9)
 
     status, passed = compute_guard_status(violations, bool(clinical_flags))
     return GuardResult(
