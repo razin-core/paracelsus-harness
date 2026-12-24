@@ -10,6 +10,7 @@ from paracelsus_harness.calculators.base import (
     CalculationResult,
     CalculatorSpec,
     DomainCalculator,
+    FieldPolicy,
     ParamValue,
     SexLiteral,
     make_crit,
@@ -69,6 +70,32 @@ def fib_4(
     if alt_ul <= 0.0:
         raise ValueError(f"alt_ul must be positive, got {alt_ul}")
     return (age_years * ast_ul) / (platelets_10e9_l * math.sqrt(alt_ul))
+
+
+def apri(
+    *,
+    ast_ul: float,
+    platelets_10e9_l: float,
+    ast_uln_ul: float = 40.0,
+) -> float:
+    """Compute AST-to-Platelet Ratio Index (APRI): ((AST / AST_ULN) / Platelets[10^9/L]) * 100."""
+    if platelets_10e9_l <= 0.0:
+        raise ValueError(f"platelets_10e9_l must be positive, got {platelets_10e9_l}")
+    if ast_uln_ul <= 0.0:
+        raise ValueError(f"ast_uln_ul must be positive, got {ast_uln_ul}")
+    return ((ast_ul / ast_uln_ul) / platelets_10e9_l) * 100.0
+
+
+def _run_apri(params: Mapping[str, ParamValue]) -> CalculationResult:
+    uln = req_float(params, "ast_uln") if "ast_uln" in params else 40.0
+    return (
+        apri(
+            ast_ul=req_float(params, "ast"),
+            platelets_10e9_l=req_float(params, "platelets"),
+            ast_uln_ul=uln,
+        ),
+        [],
+    )
 
 
 def _run_fib_4(params: Mapping[str, ParamValue]) -> CalculationResult:
@@ -427,5 +454,29 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
             ),
         ),
         handler=_run_glasgow_blatchford,
+    ),
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="apri",
+            medcalc_id=0,
+            display_name="APRI (AST-to-Platelet Ratio Index)",
+            category="formula",
+            adult_validated=True,
+            age_group_default="adult",
+            fields=(
+                make_num("ast", "ast", "U/L", "Aspartate aminotransferase (AST)."),
+                make_num("platelets", "platelets", "10^9/L", "Platelet count."),
+                FieldPolicy(
+                    name="ast_uln",
+                    field_kind="numeric_measurement",
+                    value_type="float",
+                    description="Optional AST upper limit of normal (U/L, defaults to 40 U/L).",
+                    analyte_id="ast",
+                    canonical_unit="U/L",
+                    allow_not_mentioned=True,
+                ),
+            ),
+        ),
+        handler=_run_apri,
     ),
 )

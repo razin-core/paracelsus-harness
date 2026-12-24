@@ -776,6 +776,36 @@
       "серцева недостатність",
       "сердечная недостаточность",
       "фв"
+    ],
+    "absence_of_cough": [
+      "cough",
+      "no cough",
+      "without cough",
+      "кашель",
+      "кашлю",
+      "кашля",
+      "без кашлю",
+      "без кашля"
+    ],
+    "tender_anterior_cervical_adenopathy": [
+      "cervical",
+      "lymphadenopath*",
+      "adenopath*",
+      "lymph node*",
+      "лімфовузл*",
+      "лимфоузл*",
+      "лімфаденопат*",
+      "лимфаденопат*"
+    ],
+    "tonsillar_swelling_or_exudate": [
+      "tonsil*",
+      "exudate*",
+      "мигдалик*",
+      "миндалин*",
+      "нальот*",
+      "налет*",
+      "ексудат*",
+      "экссудат*"
     ]
   }
 }

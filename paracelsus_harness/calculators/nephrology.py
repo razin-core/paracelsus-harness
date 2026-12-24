@@ -131,6 +131,36 @@ def maintenance_fluids_421(*, weight_kg: float) -> float:
     return 60.0 + 1.0 * (weight_kg - 20.0)
 
 
+def winter_formula(*, bicarbonate_meq: float) -> float:
+    """Compute expected PaCO2 (mmHg) in metabolic acidosis via Winter's Formula: 1.5*HCO3 + 8."""
+    return 1.5 * bicarbonate_meq + 8.0
+
+
+def free_water_deficit(
+    *,
+    sex: SexLiteral,
+    age_years: float,
+    weight_kg: float,
+    sodium_meq: float,
+) -> float:
+    """Compute Free Water Deficit (L) in hypernatremia per MedCalc-Bench ID 38.
+
+    TBW factor: child (<18) 0.6, adult male (18-64) 0.6, adult female (18-64) 0.5,
+    elderly male (>=65) 0.5, elderly female (>=65) 0.45.
+    """
+    if sex not in ("Male", "Female"):
+        raise ValueError(f"Invalid sex for Free Water Deficit: {sex!r}")
+    if weight_kg <= 0.0:
+        raise ValueError(f"weight_kg must be positive, got {weight_kg}")
+    if age_years < 18.0:
+        tbw_factor = 0.6
+    elif age_years < 65.0:
+        tbw_factor = 0.6 if sex == "Male" else 0.5
+    else:
+        tbw_factor = 0.5 if sex == "Male" else 0.45
+    return tbw_factor * weight_kg * (sodium_meq / 140.0 - 1.0)
+
+
 def corrected_sodium(*, sodium_meq: float, glucose_mgdl: float) -> float:
     """Compute hyperglycemia-corrected serum sodium (mEq/L) via the Katz (1973) formula.
 
@@ -304,6 +334,45 @@ def _run_maintenance_fluids_421(params: Mapping[str, ParamValue]) -> Calculation
         maintenance_fluids_421(weight_kg=req_float(params, "weight")),
         [],
     )
+
+
+def _run_winter_formula(params: Mapping[str, ParamValue]) -> CalculationResult:
+    hco3 = req_float(params, "bicarbonate")
+    expected = winter_formula(bicarbonate_meq=hco3)
+    flags = [
+        ClinicalFlag(
+            field_name="bicarbonate",
+            analyte_id="bicarbonate",
+            flag_code="expected_paco2_range_plus_minus_2",
+            canonical_value=round(expected, 2),
+            canonical_unit="mmHg (±2 mmHg)",
+            severity="warning",
+        )
+    ]
+    return expected, flags
+
+
+def _run_free_water_deficit(params: Mapping[str, ParamValue]) -> CalculationResult:
+    na = req_float(params, "sodium")
+    deficit = free_water_deficit(
+        sex=req_sex(params, "sex"),
+        age_years=req_float(params, "age"),
+        weight_kg=req_float(params, "weight"),
+        sodium_meq=na,
+    )
+    flags: list[ClinicalFlag] = []
+    if na <= 140.0:
+        flags.append(
+            ClinicalFlag(
+                field_name="sodium",
+                analyte_id="sodium",
+                flag_code="no_hypernatremia_deficit",
+                canonical_value=na,
+                canonical_unit="mEq/L",
+                severity="warning",
+            )
+        )
+    return deficit, flags
 
 
 DOMAIN_ANALYTE_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
@@ -522,5 +591,36 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
             ),
         ),
         handler=_run_maintenance_fluids_421,
+    ),
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="winter_formula",
+            medcalc_id=0,
+            display_name="Winter's Formula (Expected PaCO2 in Metabolic Acidosis)",
+            category="formula",
+            adult_validated=False,
+            age_group_default="all_ages",
+            fields=(
+                make_num("bicarbonate", "bicarbonate", "mEq/L", "Serum bicarbonate (HCO3-)."),
+            ),
+        ),
+        handler=_run_winter_formula,
+    ),
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="free_water_deficit",
+            medcalc_id=38,
+            display_name="Free Water Deficit in Hypernatremia",
+            category="formula",
+            adult_validated=False,
+            age_group_default="all_ages",
+            fields=(
+                make_sex(),
+                make_num("age", "age", "years", "Patient age in years."),
+                make_num("weight", "weight", "kg", "Patient body weight."),
+                make_num("sodium", "sodium", "mEq/L", "Serum sodium."),
+            ),
+        ),
+        handler=_run_free_water_deficit,
     ),
 )
