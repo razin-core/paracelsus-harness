@@ -414,6 +414,7 @@ export default function App() {
         cases={cases}
         onSelectRun={(id) => {
           setActiveRunId(id);
+          setActiveCaseId("");
           setCalculatorFilter(null);
         }}
         onSelectCalculator={setCalculatorFilter}
@@ -427,6 +428,7 @@ export default function App() {
         aria-label={t("casesBtn")}
         onClose={() => setMobileDrawerOpen(false)}
         onClick={handleMobileDrawerClick}
+        {...({ closedby: "any" } as Record<string, string>)}
       >
         <div className="mobile-drawer-sheet">
           <header className="mobile-drawer-header">
@@ -685,6 +687,8 @@ export default function App() {
               <div className="search-input-wrap">
                 <Search size={13} aria-hidden="true" />
                 <input
+                  id="case-filter-search"
+                  name="case_search"
                   type="search"
                   className="search-input"
                   placeholder={t("filterSearchPlaceholder")}

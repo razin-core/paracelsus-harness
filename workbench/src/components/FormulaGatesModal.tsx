@@ -12,7 +12,7 @@ import { getTerminalErrorCode } from "../utils/fieldNumbers";
 interface FormulaGatesModalProps {
   open: boolean;
   slug: string;
-  detail: CaseDetailResponse;
+  detail?: CaseDetailResponse | null;
   onClose: () => void;
 }
 
@@ -99,13 +99,22 @@ export function FormulaGatesModal({
     };
   }, [open, slug]);
 
-  const handleBackdropMouseDown = (e: React.MouseEvent<HTMLDialogElement>) => {
-    if (e.target === dialogRef.current) {
+  const handleBackdropClick = (e: React.MouseEvent<HTMLDialogElement>) => {
+    if ("closedBy" in HTMLDialogElement.prototype) return;
+    const dialog = dialogRef.current;
+    if (!dialog || e.target !== dialog) return;
+    const rect = dialog.getBoundingClientRect();
+    const outside =
+      e.clientX < rect.left ||
+      e.clientX > rect.right ||
+      e.clientY < rect.top ||
+      e.clientY > rect.bottom;
+    if (outside) {
       onClose();
     }
   };
 
-  const terminalCode = getTerminalErrorCode(detail);
+  const terminalCode = detail ? getTerminalErrorCode(detail) : null;
 
   const activeCodeText = !sourceData
     ? ""
@@ -154,7 +163,8 @@ export function FormulaGatesModal({
         onClose();
         triggerElRef.current?.focus();
       }}
-      onMouseDown={handleBackdropMouseDown}
+      onClick={handleBackdropClick}
+      {...({ closedby: "any" } as Record<string, string>)}
     >
       <div className="formula-modal-shell">
         <header className="formula-modal-header">
@@ -216,42 +226,44 @@ export function FormulaGatesModal({
                 </div>
 
                 {/* Active case gates */}
-                <div className="formula-active-gates">
-                  <div className="formula-section-label">{t("formulaActiveGates")}</div>
-                  {terminalCode ? (
-                    <div className="gate-status-chip gate-status-runtime mono">
-                      <ShieldAlert size={13} aria-hidden="true" />
-                      <span>
-                        {t("runtimeFailClosedBadge")}: {terminalCode}
-                      </span>
-                    </div>
-                  ) : detail.violations.length === 0 ? (
-                    <div className="gate-status-chip gate-status-pass mono">
-                      <ShieldCheck size={13} aria-hidden="true" />
-                      <span>{t("formulaAllGatesPassed")}</span>
-                    </div>
-                  ) : (
-                    <ul className="formula-violations-list">
-                      {detail.violations.map((v, i) => (
-                        <li key={`${v.field_name}-${v.code}-${i}`} className="gate-status-chip gate-status-fail mono">
-                          <ShieldAlert size={13} aria-hidden="true" />
-                          <span>
-                            {v.gate} · {v.field_name} · {v.code}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                  {detail.warnings.length > 0 && (
-                    <div className="formula-warnings-row">
-                      {detail.warnings.map((w, i) => (
-                        <span key={i} className="flag-chip flag-warn mono">
-                          {w.field_name}: {w.flag_code}
+                {detail && (
+                  <div className="formula-active-gates">
+                    <div className="formula-section-label">{t("formulaActiveGates")}</div>
+                    {terminalCode ? (
+                      <div className="gate-status-chip gate-status-runtime mono">
+                        <ShieldAlert size={13} aria-hidden="true" />
+                        <span>
+                          {t("runtimeFailClosedBadge")}: {terminalCode}
                         </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                      </div>
+                    ) : detail.violations.length === 0 ? (
+                      <div className="gate-status-chip gate-status-pass mono">
+                        <ShieldCheck size={13} aria-hidden="true" />
+                        <span>{t("formulaAllGatesPassed")}</span>
+                      </div>
+                    ) : (
+                      <ul className="formula-violations-list">
+                        {detail.violations.map((v, i) => (
+                          <li key={`${v.field_name}-${v.code}-${i}`} className="gate-status-chip gate-status-fail mono">
+                            <ShieldAlert size={13} aria-hidden="true" />
+                            <span>
+                              {v.gate} · {v.field_name} · {v.code}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {detail.warnings.length > 0 && (
+                      <div className="formula-warnings-row">
+                        {detail.warnings.map((w, i) => (
+                          <span key={i} className="flag-chip flag-warn mono">
+                            {w.field_name}: {w.flag_code}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Fields & physiological bounds table */}
                 <div className="formula-fields-table-wrap">
