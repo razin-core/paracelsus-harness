@@ -31,7 +31,7 @@ from paracelsus_harness.models import AnswerBounds
 
 
 def test_guard_version_bumped_to_0_3_0() -> None:
-    assert GUARD_VERSION == "0.3.3"
+    assert GUARD_VERSION == "0.3.4"
 
 
 def test_repair_early_stop_on_repeated_field_code_pair() -> None:

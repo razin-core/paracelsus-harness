@@ -30,6 +30,7 @@ from paracelsus_harness.guards.units import (
     get_unit_aliases,
     normalize_si_negative_exponents,
     normalize_unit_token,
+    resolve_unit_conversion,
 )
 from paracelsus_harness.models import (
     ClinicalFlag,
@@ -340,6 +341,9 @@ def _check_numeric_unit_in_quote(
     policy: FieldPolicy,
     norm_quote: str,
     raw_unit: str | None,
+    *,
+    norm_note: str | None = None,
+    norm_end: int | None = None,
 ) -> bool:
     """Return True if extracted unit is grounded in norm_quote (or exempt)."""
     norm_unit = normalize_unit_token(raw_unit)
@@ -356,8 +360,14 @@ def _check_numeric_unit_in_quote(
     if policy.analyte_id == "inr" and norm_unit in {"", "dimensionless", "ratio", "1", "none"}:
         return True
 
-    if policy.analyte_id == "age" and _AGE_CONSTRUCT_RE.search(norm_quote) is not None:
-        return True
+    if policy.analyte_id == "age":
+        age_rule = resolve_unit_conversion("age", raw_unit)
+        if (
+            age_rule is not None
+            and age_rule.unit_from == "years"
+            and _AGE_CONSTRUCT_RE.search(norm_quote) is not None
+        ):
+            return True
 
     if policy.analyte_id is None:
         return True
@@ -366,7 +376,25 @@ def _check_numeric_unit_in_quote(
     if not aliases:
         # Unrecognized unit is caught deterministically by Gate 2.
         return True
-    return any(_alias_in_quote(quote_for_unit, alias) for alias in aliases)
+    if any(_alias_in_quote(quote_for_unit, alias) for alias in aliases):
+        return True
+
+    # Allow bare-number age quotes (e.g. raw_quote="45" in "Пацієнт 45 років")
+    # ONLY when an alias of the exact same conversion bucket immediately follows norm_end.
+    if policy.analyte_id == "age" and norm_note is not None and norm_end is not None:
+        trailing = normalize_si_negative_exponents(norm_note[norm_end : norm_end + 16])
+        if any(
+            re.match(
+                rf"^\s*(?:-\s*)?{re.escape(alias)}"
+                + (r"(?![^\W\d_])" if alias[-1].isalpha() else ""),
+                trailing,
+            )
+            is not None
+            for alias in aliases
+        ):
+            return True
+
+    return False
 
 
 def _validate_numeric_field(
@@ -586,7 +614,9 @@ def _validate_numeric_field(
             )
             return
 
-    if not _check_numeric_unit_in_quote(policy, norm_quote, raw_unit):
+    if not _check_numeric_unit_in_quote(
+        policy, norm_quote, raw_unit, norm_note=norm_note, norm_end=norm_end
+    ):
         violations.append(
             GuardViolation(
                 gate="grounding_guard",
