@@ -68,6 +68,70 @@ _CYRILLIC_ANALYTE_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
     "pao2": (re.compile(r"\bpao2\b"),),
     "fio2": (re.compile(r"\bfio2\b"),),
     "paco2": (re.compile(r"\bpaco2\b"),),
+    "total_cholesterol": (
+        re.compile(r"\b(?:загальн\w*\s+|общ\w*\s+)?холестерин\w*\b"),
+        re.compile(r"\b(?:зхс?|охс?)(?=\s*(?:[:=\d]|$))"),
+    ),
+    "hdl_cholesterol": (
+        re.compile(r"\bлпв[щп]\b"),
+        re.compile(r"\bл[іи]попроте[їи]д\w*\s+висок\w*\b"),
+        re.compile(r"\bлипопротеид\w*\s+высок\w*\b"),
+    ),
+    "triglycerides": (
+        re.compile(r"\bтригл[іи]церид\w*\b"),
+        re.compile(r"\bтг(?=\s*(?:[:=\d]|$))"),
+    ),
+    "urine_sodium": (
+        re.compile(r"\bнатр[іи][йюя]\s+(?:у\s+|в\s+)?(?:сечі|моче)\b"),
+    ),
+    "urine_creatinine": (
+        re.compile(r"\bкреатин[іи]н\w*\s+(?:у\s+|в\s+)?(?:сечі|моче)\b"),
+    ),
+    "pt_prolongation": (
+        re.compile(r"\bпротромб[іи]нов\w*\s+(?:час\w*|врем\w*)\b"),
+        re.compile(r"\bп[чв](?=\s*(?:[:=\d]|$))"),
+    ),
+    "qt_interval": (
+        re.compile(r"(?:(?:інтервал\w*|интервал\w*)\s+)?\bqt\b"),
+    ),
+    "rr_interval": (
+        re.compile(
+            r"(?:(?:інтервал\w*|интервал\w*)\s+)?\brr\b\s*[:=]?\s*"
+            r"\d+(?:[.,]\d+)?\s*(?:сек|с|sec|s|ms|мс)(?![^\W\d_])"
+        ),
+    ),
+    "bands_percent": (
+        re.compile(r"\bпал(?:ичко|очко)ядерн\w*\b"),
+    ),
+}
+
+_RR_RESPIRATORY_UNIT_RE = re.compile(
+    r"(?:/\s*(?:min|хв|мин)|\b(?:breaths|дих|дых|per\s+min))",
+    re.IGNORECASE,
+)
+_RR_ECG_TIME_UNIT_RE = re.compile(
+    r"(?:interval|інтервал|интервал|\d+(?:[.,]\d+)?\s*(?:ms|мс|sec|сек|s|с)(?![^\W\d_]))",
+    re.IGNORECASE,
+)
+
+_GCS_GLOBAL_RE = re.compile(
+    r"(?:\bgcs\b|\bglasgow\s+coma\b|\bшкал\w*\s+ком[иы]\s+глазго\b|\bшкг\b|"
+    r"\be[1-4]\s*v[1-5]\s*m[1-6]\b)",
+    re.IGNORECASE,
+)
+_CRITERION_ENUM_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
+    "eye_opening": (
+        re.compile(r"\b(?:eye\s+opening|відкривання\s+очей|открывание\s+глаз)\b"),
+        _GCS_GLOBAL_RE,
+    ),
+    "verbal_response": (
+        re.compile(r"\b(?:verbal\s+response|мовн\w*\s+реакці\w*|речев\w*\s+реакци\w*)\b"),
+        _GCS_GLOBAL_RE,
+    ),
+    "motor_response": (
+        re.compile(r"\b(?:motor\s+response|рухов\w*\s+реакці\w*|двигательн\w*\s+реакци\w*)\b"),
+        _GCS_GLOBAL_RE,
+    ),
 }
 
 _JUDGMENT_ENUM_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
@@ -88,6 +152,12 @@ _JUDGMENT_ENUM_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
     ),
     "ascites": (re.compile(r"\b(?:ascites|асцит\w*)\b"),),
     "encephalopathy": (re.compile(r"\b(?:encephalopath\w*|енцефалопат\w*|энцефалопат\w*)\b"),),
+    "fibrin_marker_elevation": (
+        re.compile(
+            r"\b(?:d-?dimer|д-?д[іи]мер\w*|fdp|пдф|fibrin\s+(?:degradation|split)|"
+            r"продукт\w*\s+деградаці\w*\s+фібрин\w*|продукт\w*\s+деградаци\w*\s+фибрин\w*)\b"
+        ),
+    ),
 }
 
 
@@ -134,6 +204,13 @@ def _detect_numeric_analytes(norm_note: str) -> set[str]:
                         max(0, match.start() - 20) : min(len(sentence), match.end() + 35)
                     ]
                     if NUMBER_RE.search(win):
+                        if analyte_id == "rr_interval":
+                            right_end = min(len(sentence), match.end() + 30)
+                            right_win = sentence[match.start() : right_end]
+                            if _RR_RESPIRATORY_UNIT_RE.search(right_win) or not (
+                                _RR_ECG_TIME_UNIT_RE.search(right_win)
+                            ):
+                                continue
                         by_end.setdefault(match.end(), []).append(
                             (match.end() - match.start(), analyte_id)
                         )
@@ -203,6 +280,10 @@ def _score_calculator(
             pats = bool_patterns.get(f"{spec.slug}.{policy.name}", ())
             if any(p.search(norm_note) is not None for p in pats):
                 hit = True
+        elif policy.field_kind == "clinical_criterion" and policy.value_type == "enum":
+            pats = _CRITERION_ENUM_PATTERNS.get(policy.name, ())
+            if any(p.search(norm_note) is not None for p in pats):
+                hit = True
         elif policy.field_kind == "clinical_judgment":
             pats = _JUDGMENT_ENUM_PATTERNS.get(policy.name, ())
             if any(p.search(norm_note) is not None for p in pats):
@@ -217,21 +298,24 @@ def _score_calculator(
     if not specific_matched:
         return None
 
-    required_fields = [f.name for f in spec.fields if not f.allow_not_mentioned]
-    total_required = len(required_fields)
+    if spec.slug in {"qtc_bazett", "qtc_fridericia"}:
+        total_required = 2
+        matched_required = (1 if "qt_interval" in matched_set else 0) + (
+            1 if ("heart_rate" in matched_set or "rr_interval" in matched_set) else 0
+        )
+    else:
+        required_fields = [f.name for f in spec.fields if not f.allow_not_mentioned]
+        total_required = len(required_fields)
+        matched_required = sum(1 for req_name in required_fields if req_name in matched_set)
 
-    matched_required = 0
-    for req_name in required_fields:
-        if req_name in matched_set:
-            matched_required += 1
-        elif (
-            spec.slug in {"qtc_bazett", "qtc_fridericia"}
-            and req_name == "heart_rate"
-            and "rr_interval" in matched_set
-        ):
-            matched_required += 1
-
-    all_required_matched = total_required > 0 and matched_required == total_required
+    all_required_matched = (
+        (total_required > 0 and matched_required == total_required)
+        or (
+            total_required == 0
+            and len(spec.fields) > 0
+            and len(matched_fields) == len(spec.fields)
+        )
+    )
     return CalculatorSuggestion(
         calculator_id=spec.slug,
         display_name=spec.display_name,
