@@ -194,6 +194,26 @@ const CALCULATOR_NAMES: Record<string, Record<Locale, string>> = {
     uk: "Шкала Глазго–Блатчфорда (ШКК / GBS)",
     ru: "Шкала Глазго–Блатчфорда (ЖКК / GBS)",
   },
+  apri: {
+    en: "APRI (AST-to-Platelet Ratio Index)",
+    uk: "Індекс APRI (АСТ / тромбоцити)",
+    ru: "Индекс APRI (АСТ / тромбоциты)",
+  },
+  winter_formula: {
+    en: "Winter's Formula (Expected PaCO2)",
+    uk: "Формула Вінтера (очікуваний PaCO2)",
+    ru: "Формула Винтера (ожидаемый PaCO2)",
+  },
+  free_water_deficit: {
+    en: "Free Water Deficit (Hypernatremia)",
+    uk: "Дефіцит вільної води (гіпернатріємія)",
+    ru: "Дефицит свободной воды (гипернатриемия)",
+  },
+  centor_mcisaac: {
+    en: "Centor / McIsaac Score (Strep Pharyngitis)",
+    uk: "Шкала Центора / МакАйзека (фарингіт)",
+    ru: "Шкала Центора / МакАйзека (фарингит)",
+  },
 };
 
 const TRANSLATIONS = {

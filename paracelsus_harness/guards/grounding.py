@@ -1020,9 +1020,13 @@ def _validate_criterion_or_judgment(
         family_combined = f"{family_left}{norm_quote}"
 
         if policy.value_type == "bool" and raw_value is True:
-            negated = has_negation_without_override(
-                combined, norm_quote=norm_quote
-            ) or has_post_negation(right_window)
+            negated = (
+                not policy.name.startswith("absence_of_")
+                and (
+                    has_negation_without_override(combined, norm_quote=norm_quote)
+                    or has_post_negation(right_window)
+                )
+            )
             if negated:
                 violations.append(
                     GuardViolation(

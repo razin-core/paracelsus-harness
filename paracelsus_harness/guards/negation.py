@@ -138,7 +138,7 @@ def has_negation_without_override(segment: str, *, norm_quote: str = "") -> bool
     pseudo_spans = [(m.start(), m.end()) for m in _PSEUDO_NEGATION_RE.finditer(segment)]
     for pat in NEGATION_PATTERNS:
         for match in pat.finditer(segment):
-            if any(ps <= match.start() and match.end() <= pe for ps, pe in pseudo_spans):
+            if any(ps < match.end() and match.start() < pe for ps, pe in pseudo_spans):
                 continue
             matched_text = match.group(0)
             before = segment[: match.start()]

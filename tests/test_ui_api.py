@@ -34,13 +34,13 @@ def test_health_and_calculators(client: TestClient) -> None:
     assert body["status"] == "ok"
     assert body["paracelsus_version"] == __version__
     assert body["guard_version"] == GUARD_VERSION
-    assert body["calculators_count"] == 35
+    assert body["calculators_count"] == 39
     assert SYNTHETIC_DEMO_RUN_ID in body["available_runs"]
 
     calcs = client.get("/api/calculators")
     assert calcs.status_code == 200
     cdata = calcs.json()
-    assert cdata["total"] == 35
+    assert cdata["total"] == 39
     by_slug = {c["slug"]: c for c in cdata["calculators"]}
     assert by_slug["meld_na_2016"]["superseded_by"] == "meld_3_0"
     assert by_slug["cockcroft_gault_crcl"]["domain"] == "nephrology"
