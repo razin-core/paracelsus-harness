@@ -159,3 +159,144 @@ def test_free_water_deficit_uk_bare_age_45_answered_but_months_abstains() -> Non
         v.field_name == "age" and v.code == "unit_not_in_quote"
         for v in out_bad.turns[0].guard_result.violations
     )
+
+
+def test_gate1_age_trailing_lookahead_blocks_non_bare_quote_and_newline() -> None:
+    policy = SimpleNamespace(name="age", analyte_id="age")
+
+    # 1. Non-bare quote ("45 months.") followed by "Years later..." must fail-closed
+    note1 = "Patient 45 months. Years later she presented with fever."
+    norm_note1, _ = normalize_with_mapping(note1)
+    norm_quote1, _ = normalize_with_mapping("45 months.")
+    end1 = norm_note1.index(norm_quote1) + len(norm_quote1)
+    assert (
+        _check_numeric_unit_in_quote(
+            policy, norm_quote1, "years", norm_note=norm_note1, norm_end=end1  # type: ignore[arg-type]
+        )
+        is False
+    )
+
+    # 2. Bare quote "45" separated by newline from "Years later..." must fail-closed
+    raw_note2 = "Patient 45\nYears later she presented."
+    norm_note2, _ = normalize_with_mapping(raw_note2)
+    norm_quote2 = "45"
+    end2 = norm_note2.index(norm_quote2) + len(norm_quote2)
+    orig_end2 = raw_note2.index("45") + len("45")
+    assert (
+        _check_numeric_unit_in_quote(
+            policy,
+            norm_quote2,
+            "years",
+            norm_note=norm_note2,
+            norm_end=end2,
+            orig_trailing=raw_note2[orig_end2 : orig_end2 + 16],  # type: ignore[arg-type]
+        )
+        is False
+    )
+    # Direct unit check with uncollapsed newline in norm_note also fails via [ \t]*
+    assert (
+        _check_numeric_unit_in_quote(
+            policy,
+            "45",
+            "years",
+            norm_note="patient 45\nyears later",
+            norm_end=10,  # type: ignore[arg-type]
+        )
+        is False
+    )
+
+
+def test_gate1_aged_construct_blocks_pediatric_non_year_units() -> None:
+    policy = SimpleNamespace(name="age", analyte_id="age")
+
+    # 3. Full quote "aged 6 months": years -> False, months -> True
+    norm_q_full, _ = normalize_with_mapping("aged 6 months")
+    assert _check_numeric_unit_in_quote(policy, norm_q_full, "years") is False  # type: ignore[arg-type]
+    assert _check_numeric_unit_in_quote(policy, norm_q_full, "months") is True  # type: ignore[arg-type]
+
+    # 4. Truncated quote "aged 6" inside "Infant aged 6 months": years -> False
+    note_ped = "Infant aged 6 months with bronchiolitis."
+    norm_note_ped, _ = normalize_with_mapping(note_ped)
+    norm_q_trunc, _ = normalize_with_mapping("aged 6")
+    end_trunc = norm_note_ped.index(norm_q_trunc) + len(norm_q_trunc)
+    assert (
+        _check_numeric_unit_in_quote(
+            policy,
+            norm_q_trunc,
+            "years",
+            norm_note=norm_note_ped,
+            norm_end=end_trunc,  # type: ignore[arg-type]
+        )
+        is False
+    )
+
+    # 5. Positive control: "aged 65" in "Patient aged 65 with HTN." -> True
+    note_adult = "Patient aged 65 with HTN."
+    norm_note_adult, _ = normalize_with_mapping(note_adult)
+    norm_q_adult, _ = normalize_with_mapping("aged 65")
+    end_adult = norm_note_adult.index(norm_q_adult) + len(norm_q_adult)
+    assert (
+        _check_numeric_unit_in_quote(
+            policy,
+            norm_q_adult,
+            "years",
+            norm_note=norm_note_adult,
+            norm_end=end_adult,  # type: ignore[arg-type]
+        )
+        is True
+    )
+
+
+@pytest.mark.parametrize(
+    ("note", "age_quote"),
+    [
+        (
+            "Patient 45 months. Years later she presented, male, weight 70 kg, Na 150 mmol/L.",
+            "45 months.",
+        ),
+        ("Patient 45\nYears later she presented, male, weight 70 kg, Na 150 mmol/L.", "45"),
+        ("Infant aged 6 months, male, weight 70 kg, Na 150 mmol/L.", "aged 6"),
+        ("Infant aged 6 months, male, weight 70 kg, Na 150 mmol/L.", "aged 6 months"),
+    ],
+)
+def test_gate1_age_p2_hardening_e2e_fail_closed(note: str, age_quote: str) -> None:
+    payload = {
+        "extraction_notes": "Adversarial age unit test",
+        "parameters": {
+            "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+            "age": {
+                "status": "present",
+                "raw_quote": age_quote,
+                "value": 6.0 if "6" in age_quote else 45.0,
+                "unit": "years",
+            },
+            "weight": {
+                "status": "present",
+                "raw_quote": "weight 70 kg",
+                "value": 70.0,
+                "unit": "kg",
+            },
+            "sodium": {
+                "status": "present",
+                "raw_quote": "Na 150 mmol/L",
+                "value": 150.0,
+                "unit": "mmol/L",
+            },
+        },
+    }
+    engine = ParacelsusEngine(
+        adapter=ReplayAdapter(responses=[json.dumps(payload)]),
+        model_id="replay",
+        max_repair_turns=0,
+    )
+    out = engine.run_case(
+        case_id="p2_age_fail_closed",
+        calculator_id="free_water_deficit",
+        patient_note=note,
+    )
+    assert out.outcome == "ABSTAIN"
+    assert out.turns[0].guard_result is not None
+    assert any(
+        v.field_name == "age" and v.code == "unit_not_in_quote"
+        for v in out.turns[0].guard_result.violations
+    )
