@@ -15,7 +15,7 @@
 
 Deterministic clinical parameter extraction and verification harness for evaluating open-weight medical LLMs (`Gemma 4` vs `MedGemma 2`) across **39 versioned clinical calculators** (12 Tier-1 + 8 `v0.2.1` + 15 `v0.4.3` + 4 `v0.4.4` formula/scoring calculators with `nsk7153/MedCalc-Bench-Verified` parity, native `EN`/`UK`/`RU` Cyrillic Gate 1–3 & `Auto-Suggest`, plus a 36-case curated synthetic OOD & adversarial regression suite).
 
-## Architecture (`v0.4.4`, `GUARD_VERSION = 0.3.3`)
+## Architecture (`v0.4.5`, `GUARD_VERSION = 0.3.5`)
 
 1. **LLM Extraction Only:** The model extracts verbatim quotes (`raw_quote` / `raw_quotes`) and raw values/units via GBNF / `LL_GUIDANCE` constrained JSON Schema (`extraction_notes -> parameters -> [z_model_calculated_answer in eval mode]`). The model never performs final arithmetic or unit conversion.
 2. **Three Deterministic Gates:**
@@ -39,14 +39,14 @@ uv run paracelsus doctor
 
 ### Optional In-Process Backend (`LiteRT-LM`)
 
-For local in-process execution of `.litertlm` models (`MedGemma 2 E4B`, `Gemma 4 E4B`) without an HTTP server, install the optional `litert` extra (`litert-lm>=0.20.0`, core dependencies unchanged):
+For local in-process execution of `.litertlm` models (`MedGemma 2 E4B`, `Gemma 4 E4B`) without an HTTP server, install the optional `litert` extra (`litert-lm>=0.21.0`, LLGuidance constraint provider, core dependencies unchanged):
 
 ```bash
 uv sync --extra litert
 uv run paracelsus run --backend litert --litert-device cpu --model path/to/medgemma-2-e4b-it.litertlm -c bmi --note "Weight 80 kg, height 180 cm."
 ```
 
-> **Note:** `LiteRTAdapter` enables `NoRepeatNgramConfig(6, 16)` by default during constrained JSON decoding to prevent `LL_GUIDANCE` whitespace loops at `temperature = 0.0` (without `RepetitionPenaltyConfig`, which distorts repeated numeric literals). `26B-A4B MoE` models remain on `llama-server` (`--backend openai`, default).
+> **Note:** `LiteRTAdapter` enables `NoRepeatNgramConfig(6, 16)` by default during constrained JSON decoding to prevent `LL_GUIDANCE` whitespace loops at `temperature = 0.0` (without `RepetitionPenaltyConfig`, which distorts repeated numeric literals). When upgrading from `litert-lm 0.20.x` to `>=0.21.0`, remove stale `*.xnnpack_cache` files once so `0.21.x` rebuilds a fresh weight cache (`~0.4s` warm init). `26B-A4B MoE` models remain on `llama-server` (`--backend openai`, default).
 
 ### Optional Evidence Workbench UI (`[ui]`)
 

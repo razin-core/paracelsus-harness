@@ -513,10 +513,11 @@ def test_model_compatibility_matrix_and_doctor_fail_fast() -> None:
     assert litert_prof.supports_ll_guidance is True
     assert litert_prof.default_max_tokens == 1024
     assert litert_prof.default_include_max_length is False
-    assert litert_prof.min_runtime_version == "0.20.0"
+    assert litert_prof.min_runtime_version == "0.21.0"
 
-    assert is_version_compatible("0.20.1", "0.20.0") is True
-    assert is_version_compatible("0.19.9", "0.20.0") is False
+    assert is_version_compatible("0.21.0", "0.21.0") is True
+    assert is_version_compatible("0.20.1", "0.21.0") is False
+    assert is_version_compatible("0.19.9", "0.21.0") is False
 
     errs_thinking = validate_runtime_compatibility(
         profile_name="litert_lm",

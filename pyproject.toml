@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "paracelsus-harness"
-version = "0.4.4"
+version = "0.4.5"
 description = "Deterministic clinical parameter extraction and verification harness for research evaluation of medical LLMs."
 readme = "README.md"
 license = { text = "Apache-2.0" }
@@ -20,7 +20,7 @@ dependencies = [
 
 [project.optional-dependencies]
 litert = [
-    "litert-lm>=0.20.0",
+    "litert-lm>=0.21.0",
 ]
 ui = [
     "fastapi>=0.115",

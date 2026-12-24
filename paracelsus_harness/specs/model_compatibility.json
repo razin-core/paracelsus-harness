@@ -29,7 +29,7 @@
       "max_context_tokens": 8192,
       "default_include_max_length": false,
       "default_max_tokens": 1024,
-      "min_runtime_version": "0.20.0"
+      "min_runtime_version": "0.21.0"
     }
   }
 }
