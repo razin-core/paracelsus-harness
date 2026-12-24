@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import itertools
 import json
+import math
 import os
 from pathlib import Path
 from typing import Any
@@ -19,7 +20,11 @@ from paracelsus_harness.calculators.dispatch import compute_calculator
 from paracelsus_harness.calculators.registry import CalculatorSpec, get_calculator_spec
 from paracelsus_harness.guards.physiology import run_physiology_guard
 from paracelsus_harness.guards.pipeline import run_all_guards
-from paracelsus_harness.guards.units import compute_guard_status, run_unit_guard
+from paracelsus_harness.guards.units import (
+    compute_guard_status,
+    normalize_unit_token,
+    run_unit_guard,
+)
 from paracelsus_harness.models import (
     AnswerBounds,
     ClinicalFlag,
@@ -242,6 +247,27 @@ def _compute_partial_bounds(
     return AnswerBounds(min=min(lo, hi), max=max(lo, hi))
 
 
+_GATE1_FLAG_CODES: frozenset[str] = frozenset(
+    {
+        "documented_assumption",
+        "incomplete_score_unmentioned_criteria",
+        "temporally_unresolved",
+        "boolean_anchor_unverified",
+    }
+)
+
+
+def _sanitize_json_payload(obj: Any) -> Any:
+    """Replace non-finite floats with their string representation for strict JSON traces."""
+    if isinstance(obj, float) and not math.isfinite(obj):
+        return str(obj)
+    if isinstance(obj, dict):
+        return {k: _sanitize_json_payload(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_sanitize_json_payload(v) for v in obj]
+    return obj
+
+
 def _normalize_operator_entry(
     spec: CalculatorSpec,
     field_name: str,
@@ -267,6 +293,31 @@ def _normalize_operator_entry(
             else:
                 unit = raw_val.get("unit")
             raw_quote = raw_val.get("raw_quote")
+            is_ft_in = (
+                policy.analyte_id == "height"
+                and normalize_unit_token(unit if isinstance(unit, str) else None) == "ft_in"
+            )
+            if not is_ft_in:
+                if (
+                    isinstance(val, bool)
+                    or not isinstance(val, (int, float))
+                    or not math.isfinite(float(val))
+                ):
+                    return (
+                        None,
+                        None,
+                        GuardViolation(
+                            gate="unit_guard",
+                            field_name=field_name,
+                            code="hard_impossible_bound",
+                            message=(
+                                f"Operator numeric input for '{field_name}' must be a finite "
+                                f"number (got {val!r})."
+                            ),
+                            extracted_value=None,
+                            extracted_unit=unit if isinstance(unit, str) else None,
+                        ),
+                    )
         elif isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool):
             if not assume_canonical_units:
                 raise ValueError(
@@ -274,6 +325,22 @@ def _normalize_operator_entry(
                     "pass {'value': ..., 'unit': ...} or set assume_canonical_units=True."
                 )
             val = float(raw_val)
+            if not math.isfinite(val):
+                return (
+                    None,
+                    None,
+                    GuardViolation(
+                        gate="unit_guard",
+                        field_name=field_name,
+                        code="hard_impossible_bound",
+                        message=(
+                            f"Operator numeric input for '{field_name}' must be a finite "
+                            f"number (got {raw_val!r})."
+                        ),
+                        extracted_value=None,
+                        extracted_unit=policy.canonical_unit,
+                    ),
+                )
             unit = policy.canonical_unit
             raw_quote = None
         else:
@@ -680,6 +747,7 @@ class ParacelsusEngine:
         allow_overwrite_grounded: bool = False,
         abstain_on_incomplete: bool | None = None,
         assume_canonical_units: bool = False,
+        patient_note: str | None = None,
     ) -> EngineOutput:
         """Deterministically complete a PARTIAL or ABSTAIN output using clinician-supplied values.
 
@@ -695,9 +763,15 @@ class ParacelsusEngine:
         base_params = dict(base_guard.normalized_params)
         base_unmentioned = list(base_guard.unmentioned_fields)
         unmentioned_set = set(base_unmentioned)
-        missing_or_unmentioned = unmentioned_set | {
-            f.name for f in spec.fields if f.name not in base_params
-        }
+        violated_fields: set[str] = set()
+        for v in base_guard.violations:
+            violated_fields.add(v.field_name)
+            violated_fields.update(v.related_fields)
+        missing_or_unmentioned = (
+            unmentioned_set
+            | {f.name for f in spec.fields if f.name not in base_params}
+            | violated_fields
+        )
 
         for field_name in operator_inputs:
             if field_name not in spec.field_map:
@@ -710,7 +784,11 @@ class ParacelsusEngine:
 
         superseded_fields = set(operator_inputs.keys())
         violations: list[GuardViolation] = [
-            v for v in base_guard.violations if v.field_name not in superseded_fields
+            v
+            for v in base_guard.violations
+            if v.gate != "physiology_guard"
+            and v.field_name not in superseded_fields
+            and not (set(v.related_fields) & superseded_fields)
         ]
 
         op_numeric_raw: dict[str, Any] = {}
@@ -723,6 +801,7 @@ class ParacelsusEngine:
             )
             if err is not None:
                 violations.append(err)
+                base_params.pop(field_name, None)
             elif num_payload is not None:
                 op_numeric_raw[field_name] = num_payload
             elif direct_val is not None:
@@ -732,16 +811,7 @@ class ParacelsusEngine:
         kept_flags = [
             fl
             for fl in base_guard.clinical_flags
-            if not (
-                fl.field_name in superseded_fields
-                and fl.flag_code
-                in {"documented_assumption", "incomplete_score_unmentioned_criteria"}
-            )
-            and not (
-                fl.field_name == "age"
-                and "age" in superseded_fields
-                and fl.flag_code == "population_warning"
-            )
+            if fl.flag_code in _GATE1_FLAG_CODES and fl.field_name not in superseded_fields
         ]
 
         st_pre, passed_pre = compute_guard_status(violations, bool(kept_flags))
@@ -753,6 +823,7 @@ class ParacelsusEngine:
             unmentioned_fields=remaining_unmentioned,
             violations=violations,
             clinical_flags=kept_flags,
+            age_profile=base_guard.age_profile,
         )
 
         g2 = run_unit_guard(spec, op_numeric_raw, pre_guard)
@@ -760,6 +831,8 @@ class ParacelsusEngine:
             spec,
             g2,
             missing_criterion_policy=previous_output.missing_criterion_policy,
+            patient_note=patient_note,
+            fallback_age_profile=base_guard.age_profile,
         )
 
         final_violations = list(g3.violations)
@@ -777,6 +850,26 @@ class ParacelsusEngine:
                             message=f"Required field '{policy.name}' is still missing.",
                         )
                     )
+        if spec.slug in {"qtc_bazett", "qtc_fridericia"}:
+            if (
+                "heart_rate" not in g3.normalized_params
+                and "rr_interval" not in g3.normalized_params
+                and not any(
+                    v.field_name in {"heart_rate", "rr_interval"} for v in final_violations
+                )
+            ):
+                final_violations.append(
+                    GuardViolation(
+                        gate="grounding_guard",
+                        field_name="heart_rate",
+                        code="missing_required",
+                        message=(
+                            f"Calculator '{spec.slug}' requires either 'heart_rate' or "
+                            "'rr_interval' (both are missing)."
+                        ),
+                        related_fields=["rr_interval"],
+                    )
+                )
         final_status, final_passed = compute_guard_status(final_violations, bool(g3.clinical_flags))
         final_guard = GuardResult(
             status=final_status,
@@ -786,6 +879,7 @@ class ParacelsusEngine:
             unmentioned_fields=list(g3.unmentioned_fields),
             violations=final_violations,
             clinical_flags=list(g3.clinical_flags),
+            age_profile=g3.age_profile,
         )
 
         resume_trace = TurnTrace(
@@ -793,7 +887,7 @@ class ParacelsusEngine:
             prompt_sha256_prefix=last_turn.prompt_sha256_prefix,
             raw_response_text="[operator_resume]",
             valid_json=True,
-            parsed_payload={"operator_inputs": dict(operator_inputs)},
+            parsed_payload={"operator_inputs": _sanitize_json_payload(dict(operator_inputs))},
             guard_result=final_guard,
             repair_feedback_sent=None,
             metrics=_zero_turn_metrics(),

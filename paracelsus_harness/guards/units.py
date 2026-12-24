@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import math
 import re
 import unicodedata
 from collections.abc import Mapping
@@ -358,6 +359,19 @@ def run_unit_guard(
                     )
                 )
                 continue
+            if not math.isfinite(converted):
+                violations.append(
+                    GuardViolation(
+                        gate="unit_guard",
+                        field_name=policy.name,
+                        code="hard_impossible_bound",
+                        message=f"Converted height for '{policy.name}' is non-finite.",
+                        extracted_value=None,
+                        extracted_unit=raw_unit,
+                        raw_quote=raw_quote,
+                    )
+                )
+                continue
             normalized_params[policy.name] = converted
             continue
 
@@ -378,10 +392,42 @@ def run_unit_guard(
             )
             continue
 
+        raw_float = float(raw_value)
+        if not math.isfinite(raw_float):
+            violations.append(
+                GuardViolation(
+                    gate="unit_guard",
+                    field_name=policy.name,
+                    code="hard_impossible_bound",
+                    message=(
+                        f"Numeric value for '{policy.name}' must be finite (got {raw_value!r})."
+                    ),
+                    extracted_value=None,
+                    extracted_unit=raw_unit,
+                    raw_quote=raw_quote,
+                )
+            )
+            continue
+
         if analyte_id == "temperature" and rule.unit_from == "degF":
-            normalized_params[policy.name] = round((float(raw_value) - 32.0) * 5.0 / 9.0, 9)
+            converted_val = round((raw_float - 32.0) * 5.0 / 9.0, 9)
         else:
-            normalized_params[policy.name] = round(float(raw_value) * rule.scale + rule.offset, 9)
+            converted_val = round(raw_float * rule.scale + rule.offset, 9)
+
+        if not math.isfinite(converted_val):
+            violations.append(
+                GuardViolation(
+                    gate="unit_guard",
+                    field_name=policy.name,
+                    code="hard_impossible_bound",
+                    message=f"Converted value for '{policy.name}' is non-finite.",
+                    extracted_value=None,
+                    extracted_unit=raw_unit,
+                    raw_quote=raw_quote,
+                )
+            )
+            continue
+        normalized_params[policy.name] = converted_val
 
     status, passed = compute_guard_status(violations, bool(clinical_flags))
     return GuardResult(

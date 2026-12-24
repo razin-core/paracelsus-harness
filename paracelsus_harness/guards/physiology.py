@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import math
 import re
 from typing import Any
 
@@ -39,17 +40,30 @@ _RELATIVE_PREFIX_RE = re.compile(
     re.IGNORECASE,
 )
 _PEDIATRIC_NOTE_RE = re.compile(
-    r"(?:\b(?:"
+    r"\b(?:"
     r"newborn|neonate|neonatal|infant|toddler|pediatric|"
-    r"новорожден\w*|новонародж\w*|младен\w*|немовля\w*|грудн\w*|"
+    r"новорожден\w*|новонародж\w*|младен\w*|немовля\w*|"
+    r"груднич\w*|грудн(?:ой|ий|ого|ая|а|е)\s+(?:вік\w*|возраст\w*|дитин\w*|ребен\w*|ребён\w*|малюк\w*)|"
     r"дитин\w*|ребен\w*|ребён\w*|"
     r"педиатрическ\w*|педіатричн\w*|"
     r"\d+(?:\.\d+)?\s*(?:-|\s)?\s*(?:day|days|week|weeks|wk|wks|month|months|mo|mos)\s*(?:-|\s)?\s*old|"
     r"aged?\s+\d+(?:\.\d+)?\s*(?:day|days|week|weeks|wk|wks|month|months|mo|mos)"
-    r")\b"
-    r"|\b\d+(?:[.,]\d+)?\s*(?:дн\w*|тиж\w*|нед\w*|міс\w*|мес\w*|год\.|годин\w*)(?![^\W\d_]))",
+    r")\b",
     re.IGNORECASE,
 )
+_CYRILLIC_SUBYEAR_AGE_RE = re.compile(
+    r"(?:\b(?:віком|возраст\w*|дитин\w*|ребен\w*|ребён\w*|хлопчик\w*|дівчинк\w*|"
+    r"мальчик\w*|девочк\w*|малюк\w*|малыш\w*|немовля\w*|новонародж\w*|новорожден\w*|младен\w*)"
+    r"\s+\d+(?:[.,]\d+)?\s*(?:дн\w*|тиж\w*|нед\w*|міс\w*|мес\w*|год\.?|годин\w*)(?![^\W\d_])"
+    r"|\b\d+(?:[.,]\d+)?\s*(?:дн\w*|тиж\w*|нед\w*|міс\w*|мес\w*|год\.?|годин\w*)\s+"
+    r"(?:життя|жизни|від\s+народження|от\s+роду|віку|возраста)(?![^\W\d_]))",
+    re.IGNORECASE,
+)
+_DURATION_LEFT_RE = re.compile(
+    r"\b(?:протягом|впродовж|в\s+течение|через|останні|последние)\s+$",
+    re.IGNORECASE,
+)
+_DURATION_RIGHT_RE = re.compile(r"^\s*(?:тому|назад)\b", re.IGNORECASE)
 _PEDIATRIC_NON_PATIENT_PREFIX_RE = re.compile(
     r"(?:"
     r"\b(?:history\s+of(?:\s+a)?|hx\s+of|prior|previous|past)\s+$"
@@ -87,6 +101,17 @@ def _infer_note_age_group(patient_note: str | None) -> AgeGroup | None:
             continue
         candidates.append((match.start(), "pediatric"))
 
+    for match in _CYRILLIC_SUBYEAR_AGE_RE.finditer(patient_note):
+        left = patient_note[max(0, match.start() - 45) : match.start()]
+        right = patient_note[match.end() : match.end() + 15]
+        if (
+            _PEDIATRIC_NON_PATIENT_PREFIX_RE.search(left)
+            or _DURATION_LEFT_RE.search(left)
+            or _DURATION_RIGHT_RE.search(right)
+        ):
+            continue
+        candidates.append((match.start(), "pediatric"))
+
     for match in _NOTE_AGE_YEARS_RE.finditer(patient_note):
         left = patient_note[max(0, match.start() - 35) : match.start()]
         if _RELATIVE_PREFIX_RE.search(left):
@@ -95,6 +120,17 @@ def _infer_note_age_group(patient_note: str | None) -> AgeGroup | None:
         if raw is None:
             continue
         age_years = int(raw)
+        # Homograph guard: 'год' (singular, no 'а') is Ukrainian hours ('год.'/'24 год')
+        # unless it is grammatical Russian singular (1, 21, 31...) without '.' or UK chars.
+        if match.group("y3") is not None and re.search(r"(?<![^\W\d_])год$", match.group(0), re.I):
+            after_char = patient_note[match.end() : match.end() + 1]
+            if (
+                after_char == "."
+                or age_years % 10 != 1
+                or age_years % 100 == 11
+                or re.search(r"[іїєґІЇЄҐ]", patient_note) is not None
+            ):
+                continue
         if 0 <= age_years <= 125:
             candidates.append((match.start(), "adult" if age_years >= 18 else "pediatric"))
 
@@ -108,14 +144,18 @@ def _select_age_profile(
     spec: CalculatorSpec,
     normalized_params: dict[str, float | int | bool | str],
     patient_note: str | None = None,
+    fallback_age_profile: AgeGroup | None = None,
 ) -> tuple[AgeGroup, float | None]:
     age_raw = normalized_params.get("age")
     if isinstance(age_raw, (int, float)) and not isinstance(age_raw, bool):
         age_val = float(age_raw)
-        return ("adult" if age_val >= 18.0 else "pediatric"), age_val
+        if math.isfinite(age_val):
+            return ("adult" if age_val >= 18.0 else "pediatric"), age_val
     if spec.age_group_default == "all_ages":
         inferred = _infer_note_age_group(patient_note)
         if inferred == "adult":
+            return "adult", None
+        if inferred is None and fallback_age_profile == "adult":
             return "adult", None
     return spec.age_group_default, None
 
@@ -126,6 +166,7 @@ def run_physiology_guard(
     *,
     missing_criterion_policy: MissingCriterionPolicy = "strict_clinical",
     patient_note: str | None = None,
+    fallback_age_profile: AgeGroup | None = None,
 ) -> GuardResult:
     """Run Gate 3 (Two-Tier Physiology Guard) on canonically converted parameters."""
     bounds_root = load_physiology_bounds().get("analytes", {})
@@ -133,11 +174,24 @@ def run_physiology_guard(
     violations = list(unit_result.violations)
     clinical_flags = list(unit_result.clinical_flags)
 
-    profile_name, age_val = _select_age_profile(spec, normalized_params, patient_note=patient_note)
+    effective_fallback = (
+        fallback_age_profile
+        if fallback_age_profile is not None
+        else unit_result.age_profile
+    )
+    profile_name, age_val = _select_age_profile(
+        spec,
+        normalized_params,
+        patient_note=patient_note,
+        fallback_age_profile=effective_fallback,
+    )
 
     inferred_age_group = (
         _infer_note_age_group(patient_note) if (spec.adult_validated and age_val is None) else None
     )
+    if inferred_age_group is None and spec.adult_validated and age_val is None:
+        if effective_fallback == "pediatric":
+            inferred_age_group = "pediatric"
     if spec.adult_validated and (
         (age_val is not None and age_val < 18.0) or inferred_age_group == "pediatric"
     ):
@@ -191,7 +245,7 @@ def run_physiology_guard(
             continue
 
         low_bound, high_bound = profile_cfg["hard_impossible_bounds"]
-        if val < float(low_bound) or val > float(high_bound):
+        if not math.isfinite(val) or val < float(low_bound) or val > float(high_bound):
             violations.append(
                 GuardViolation(
                     gate="physiology_guard",
@@ -202,7 +256,7 @@ def run_physiology_guard(
                         f"is outside hard physiological bounds [{low_bound}, {high_bound}] "
                         f"(profile='{profile_name}')."
                     ),
-                    extracted_value=val,
+                    extracted_value=val if math.isfinite(val) else None,
                     extracted_unit=policy.canonical_unit,
                 )
             )
@@ -358,6 +412,45 @@ def run_physiology_guard(
                     )
                 )
 
+    if spec.slug == "cockcroft_gault_crcl":
+        h_raw = normalized_params.get("height")
+        sex_raw = normalized_params.get("sex")
+        if (
+            isinstance(h_raw, (int, float))
+            and not isinstance(h_raw, bool)
+            and math.isfinite(float(h_raw))
+            and sex_raw in ("Male", "Female")
+        ):
+            height_cm = float(h_raw)
+            height_in = (height_cm / 100.0) * 39.3701
+            ibw = (50.0 if sex_raw == "Male" else 45.5) + 2.3 * (height_in - 60.0)
+            if ibw < 10.0:
+                violations.append(
+                    GuardViolation(
+                        gate="physiology_guard",
+                        field_name="height",
+                        code="applicability_violation",
+                        message=(
+                            f"Cockcroft-Gault Devine IBW ({ibw:.2f} kg) is non-positive or "
+                            f"physiologically invalid for adult height {height_cm:.1f} cm."
+                        ),
+                        extracted_value=height_cm,
+                        extracted_unit="cm",
+                        related_fields=["weight"],
+                    )
+                )
+            elif height_cm < 152.4:
+                clinical_flags.append(
+                    ClinicalFlag(
+                        field_name="height",
+                        analyte_id="height",
+                        flag_code="devine_ibw_short_stature",
+                        canonical_value=height_cm,
+                        canonical_unit="cm",
+                        severity="warning",
+                    )
+                )
+
     status, passed = compute_guard_status(violations, bool(clinical_flags))
     return GuardResult(
         status=status,
@@ -370,4 +463,5 @@ def run_physiology_guard(
         temporal_resolution=unit_result.temporal_resolution,
         anchor_checks_total=unit_result.anchor_checks_total,
         anchor_checks_vacuous=unit_result.anchor_checks_vacuous,
+        age_profile=profile_name,
     )

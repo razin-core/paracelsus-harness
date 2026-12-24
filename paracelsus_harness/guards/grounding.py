@@ -1635,6 +1635,27 @@ def run_grounding_guard(
                 )
             )
 
+    # RT-17: QTc Bazett / Fridericia require at least one of heart_rate or rr_interval.
+    if spec.slug in {"qtc_bazett", "qtc_fridericia"}:
+        has_hr = "heart_rate" in normalized_params
+        has_rr = "rr_interval" in normalized_params
+        has_rate_violation = any(
+            v.field_name in {"heart_rate", "rr_interval"} for v in violations
+        )
+        if not has_hr and not has_rr and not has_rate_violation:
+            violations.append(
+                GuardViolation(
+                    gate="grounding_guard",
+                    field_name="heart_rate",
+                    code="missing_required",
+                    message=(
+                        f"Calculator '{spec.slug}' requires either 'heart_rate' or "
+                        "'rr_interval' (both are not mentioned)."
+                    ),
+                    related_fields=["rr_interval"],
+                )
+            )
+
     status, passed = compute_guard_status(violations, bool(clinical_flags))
     return GuardResult(
         status=status,

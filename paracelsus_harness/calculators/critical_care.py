@@ -95,11 +95,16 @@ def curb_65(
     age_years: float,
     confusion: bool = False,
 ) -> int:
-    """Compute CURB-65 score (0..5) for community-acquired pneumonia severity."""
+    """Compute CURB-65 score (0..5) for community-acquired pneumonia severity.
+
+    Note (RT-09c): The BUN threshold `bun_mgdl > 19.0` follows the MDCalc / MedCalc-Bench
+    US specification (in contrast to the UK BTS guideline threshold of urea > 7.0 mmol/L,
+    ~19.6 mg/dL BUN). Keep `19.0` intact for benchmark parity.
+    """
     score = 0
     if confusion:
         score += 1
-    if bun_mgdl > 19.0:
+    if bun_mgdl > 19.0:  # MDCalc / MedCalc-Bench US threshold (vs BTS > 7.0 mmol/L urea)
         score += 1
     if respiratory_rate >= 30.0:
         score += 1

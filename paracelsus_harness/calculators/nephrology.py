@@ -47,6 +47,12 @@ def cockcroft_gault_crcl(
     else:
         calc_weight = ibw + 0.4 * (weight_kg - ibw)
 
+    if calc_weight <= 0.0:
+        raise ValueError(
+            f"Cockcroft-Gault calc_weight must be positive, got {calc_weight:.4f} kg "
+            f"(height_cm={height_cm}, weight_kg={weight_kg})."
+        )
+
     sex_coeff = 1.0 if sex == "Male" else 0.85
     return ((140.0 - age_years) * calc_weight * sex_coeff) / (creatinine_mgdl * 72.0)
 

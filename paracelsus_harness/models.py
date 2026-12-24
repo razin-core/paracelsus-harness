@@ -168,6 +168,7 @@ class GuardResult(BaseModel):
     temporal_resolution: TemporalResolution = "resolved"
     anchor_checks_total: int = 0
     anchor_checks_vacuous: int = 0
+    age_profile: AgeGroup | None = None
 
 
 class TurnMetrics(BaseModel):
