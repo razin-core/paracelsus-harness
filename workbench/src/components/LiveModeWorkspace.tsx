@@ -859,7 +859,7 @@ export function LiveModeWorkspace({
       <FormulaGatesModal
         open={formulaModalOpen}
         slug={calculatorId}
-        detail={liveDetail}
+        detail={liveDetail?.calculator_id === calculatorId ? liveDetail : null}
         onClose={() => setFormulaModalOpen(false)}
       />
     </main>
