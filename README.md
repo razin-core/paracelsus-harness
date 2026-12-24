@@ -13,9 +13,9 @@
 
 **Core Principle:** *The model extracts the evidence. Deterministic code decides what unlocks.*
 
-Deterministic clinical parameter extraction and verification harness for evaluating open-weight medical LLMs (`Gemma 4` vs `MedGemma 2`) across **35 versioned clinical calculators** (12 Tier-1 + 8 `v0.2.1` + 15 `v0.4.3` formula/scoring calculators with `nsk7153/MedCalc-Bench-Verified` parity, plus a 36-case curated synthetic OOD & adversarial regression suite).
+Deterministic clinical parameter extraction and verification harness for evaluating open-weight medical LLMs (`Gemma 4` vs `MedGemma 2`) across **39 versioned clinical calculators** (12 Tier-1 + 8 `v0.2.1` + 15 `v0.4.3` + 4 `v0.4.4` formula/scoring calculators with `nsk7153/MedCalc-Bench-Verified` parity, native `EN`/`UK`/`RU` Cyrillic Gate 1–3 & `Auto-Suggest`, plus a 36-case curated synthetic OOD & adversarial regression suite).
 
-## Architecture (`v0.4.3`, `GUARD_VERSION = 0.3.2`)
+## Architecture (`v0.4.4`, `GUARD_VERSION = 0.3.3`)
 
 1. **LLM Extraction Only:** The model extracts verbatim quotes (`raw_quote` / `raw_quotes`) and raw values/units via GBNF / `LL_GUIDANCE` constrained JSON Schema (`extraction_notes -> parameters -> [z_model_calculated_answer in eval mode]`). The model never performs final arithmetic or unit conversion.
 2. **Three Deterministic Gates:**
