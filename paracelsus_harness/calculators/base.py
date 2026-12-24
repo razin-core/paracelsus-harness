@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
@@ -143,13 +144,22 @@ def make_judg_enum(
     )
 
 
+def require_finite(value: float, name: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        raise ValueError(f"{name} must be a finite number, got {value!r}")
+    return float(value)
+
+
 def req_float(params: Mapping[str, ParamValue], key: str) -> float:
     if key not in params:
         raise ValueError(f"Missing required numeric parameter: {key!r}")
     raw = params[key]
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         raise ValueError(f"Parameter {key!r} must be numeric, got {type(raw).__name__}")
-    return float(raw)
+    val = float(raw)
+    if not math.isfinite(val):
+        raise ValueError(f"Parameter {key!r} must be finite, got {raw!r}")
+    return val
 
 
 def req_sex(params: Mapping[str, ParamValue], key: str = "sex") -> SexLiteral:

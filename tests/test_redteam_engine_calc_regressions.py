@@ -11,7 +11,23 @@ import pytest
 from fastapi.testclient import TestClient
 
 from paracelsus_harness.adapters.replay import ReplayAdapter
-from paracelsus_harness.calculators.nephrology import cockcroft_gault_crcl
+from paracelsus_harness.calculators.critical_care import (
+    centor_mcisaac,
+    pao2_fio2,
+    parkland_burns,
+    qsofa,
+    sirs,
+)
+from paracelsus_harness.calculators.dispatch import compute_calculator
+from paracelsus_harness.calculators.hematology import isth_dic
+from paracelsus_harness.calculators.hepatology import (
+    apri,
+    bisap,
+    child_pugh,
+    fib_4,
+    glasgow_blatchford,
+)
+from paracelsus_harness.calculators.nephrology import cockcroft_gault_crcl, free_water_deficit
 from paracelsus_harness.engine import ParacelsusEngine
 from paracelsus_harness.models import EngineOutput, MissingCriterionPolicy
 from paracelsus_harness.ui.server import create_app
@@ -532,3 +548,240 @@ def test_rt17_qtc_both_hr_and_rr_missing_abstains_and_inconsistent_abstains(slug
     )
     assert o_inconsistent.outcome == "ABSTAIN"
     assert "cross_field_inconsistency" in _v_codes(o_inconsistent)
+
+
+# ---------------------------------------------------------------------------
+# Post-v0.4.5 Calculator Audit Hardening: centor <3y, fwd Na<135, isfinite
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("note", "age_quote", "age_val", "age_unit"),
+    [
+        ("6 months old infant, temp 38.5 C, no cough.", "6 months", 6.0, "months"),
+        ("2 years old toddler, temp 38.5 C, no cough.", "2 years", 2.0, "years"),
+    ],
+)
+def test_centor_mcisaac_under_3_years_blocked_and_resumable(
+    note: str, age_quote: str, age_val: float, age_unit: str
+) -> None:
+    out = _run(
+        "centor_mcisaac",
+        note,
+        {
+            "temperature": {
+                "status": "present",
+                "raw_quote": "temp 38.5 C",
+                "value": 38.5,
+                "unit": "C",
+            },
+            "age": {
+                "status": "present",
+                "raw_quote": age_quote,
+                "value": age_val,
+                "unit": age_unit,
+            },
+            "absence_of_cough": {"status": "present", "raw_quote": "no cough", "value": True},
+            "tender_anterior_cervical_adenopathy": {
+                "status": "not_mentioned",
+                "raw_quote": None,
+                "value": None,
+            },
+            "tonsillar_swelling_or_exudate": {
+                "status": "not_mentioned",
+                "raw_quote": None,
+                "value": None,
+            },
+        },
+        policy="benchmark_zero_fill",
+    )
+    assert out.outcome == "ABSTAIN"
+    assert any(
+        v.field_name == "age" and v.code == "applicability_violation"
+        for v in out.turns[-1].guard_result.violations
+    )
+
+    eng = ParacelsusEngine(ReplayAdapter(responses=[]), model_id="audit", max_repair_turns=0)
+    resumed = eng.resume_with_operator_inputs(
+        out,
+        {"age": {"value": 5.0, "unit": "years"}},
+        allow_overwrite_grounded=False,
+    )
+    assert resumed.outcome == "ANSWERED"
+    assert resumed.calculated_answer == 3.0
+
+
+def test_centor_mcisaac_boundary_3_years_passes_and_pure_rejects_under_3() -> None:
+    out = _run(
+        "centor_mcisaac",
+        "3 years old child, temp 38.5 C, no cough.",
+        {
+            "temperature": {
+                "status": "present",
+                "raw_quote": "temp 38.5 C",
+                "value": 38.5,
+                "unit": "C",
+            },
+            "age": {"status": "present", "raw_quote": "3 years", "value": 3.0, "unit": "years"},
+            "absence_of_cough": {"status": "present", "raw_quote": "no cough", "value": True},
+            "tender_anterior_cervical_adenopathy": {
+                "status": "not_mentioned",
+                "raw_quote": None,
+                "value": None,
+            },
+            "tonsillar_swelling_or_exudate": {
+                "status": "not_mentioned",
+                "raw_quote": None,
+                "value": None,
+            },
+        },
+        policy="benchmark_zero_fill",
+    )
+    assert out.outcome == "ANSWERED"
+    assert out.calculated_answer == 3.0
+
+    with pytest.raises(ValueError, match="age < 3"):
+        centor_mcisaac(temperature_c=38.5, age_years=2.9)
+
+
+@pytest.mark.parametrize("na_val", [125.0, 134.9])
+def test_free_water_deficit_hyponatremia_blocked_and_resumable(na_val: float) -> None:
+    note = f"40 yo male, weight 70 kg, sodium {na_val} mEq/L."
+    out = _run(
+        "free_water_deficit",
+        note,
+        {
+            "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+            "age": {"status": "present", "raw_quote": "40 yo", "value": 40.0, "unit": "yo"},
+            "weight": {
+                "status": "present",
+                "raw_quote": "weight 70 kg",
+                "value": 70.0,
+                "unit": "kg",
+            },
+            "sodium": {
+                "status": "present",
+                "raw_quote": f"sodium {na_val} mEq/L",
+                "value": na_val,
+                "unit": "mEq/L",
+            },
+        },
+    )
+    assert out.outcome == "ABSTAIN"
+    assert any(
+        v.field_name == "sodium" and v.code == "applicability_violation"
+        for v in out.turns[-1].guard_result.violations
+    )
+
+    if na_val == 125.0:
+        eng = ParacelsusEngine(ReplayAdapter(responses=[]), model_id="audit", max_repair_turns=0)
+        resumed = eng.resume_with_operator_inputs(
+            out,
+            {"sodium": {"value": 150.0, "unit": "mEq/L"}},
+            allow_overwrite_grounded=False,
+        )
+        assert resumed.outcome == "ANSWERED"
+
+
+@pytest.mark.parametrize(
+    ("na_val", "expect_warning"),
+    [(135.0, True), (138.0, True), (154.0, False)],
+)
+def test_free_water_deficit_normonatremia_warning_and_hypernatremia(
+    na_val: float, expect_warning: bool
+) -> None:
+    note = f"40 yo male, weight 70 kg, sodium {na_val} mEq/L."
+    out = _run(
+        "free_water_deficit",
+        note,
+        {
+            "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+            "age": {"status": "present", "raw_quote": "40 yo", "value": 40.0, "unit": "yo"},
+            "weight": {
+                "status": "present",
+                "raw_quote": "weight 70 kg",
+                "value": 70.0,
+                "unit": "kg",
+            },
+            "sodium": {
+                "status": "present",
+                "raw_quote": f"sodium {na_val} mEq/L",
+                "value": na_val,
+                "unit": "mEq/L",
+            },
+        },
+    )
+    assert out.outcome == "ANSWERED"
+    has_flag = any(
+        f.flag_code == "no_hypernatremia_deficit" and f.severity == "warning"
+        for f in out.clinical_flags
+    )
+    assert has_flag is expect_warning
+
+
+def test_free_water_deficit_pure_hyponatremia_and_boundary() -> None:
+    with pytest.raises(ValueError, match="hyponatremia"):
+        free_water_deficit(sex="Male", age_years=40.0, weight_kg=70.0, sodium_meq=134.9)
+    res = free_water_deficit(sex="Male", age_years=40.0, weight_kg=70.0, sodium_meq=135.0)
+    assert isinstance(res, float)
+
+
+@pytest.mark.parametrize("bad", [float("nan"), float("inf"), float("-inf")])
+def test_pure_calculators_and_dispatch_reject_non_finite_values(bad: float) -> None:
+    with pytest.raises(ValueError):
+        child_pugh(
+            bilirubin_mgdl=bad,
+            albumin_gdl=4.0,
+            inr=1.1,
+            ascites="none",
+            encephalopathy="none",
+        )
+    with pytest.raises(ValueError):
+        sirs(temperature_c=bad, heart_rate_bpm=80.0, respiratory_rate=16.0, wbc_10e9_l=7.0)
+    with pytest.raises(ValueError):
+        qsofa(respiratory_rate=bad, sbp_mmhg=120.0)
+    with pytest.raises(ValueError):
+        bisap(bun_mgdl=bad, age_years=50.0)
+    with pytest.raises(ValueError):
+        isth_dic(
+            platelets_10e9_l=bad,
+            fibrin_marker_elevation="no_increase",
+            pt_prolongation_sec=1.0,
+            fibrinogen_mgdl=250.0,
+        )
+    with pytest.raises(ValueError):
+        glasgow_blatchford(
+            bun_mgdl=bad,
+            hemoglobin_gdl=14.0,
+            sex="Male",
+            sbp_mmhg=120.0,
+            heart_rate_bpm=80.0,
+        )
+    with pytest.raises(ValueError):
+        fib_4(age_years=50.0, ast_ul=40.0, alt_ul=40.0, platelets_10e9_l=bad)
+    with pytest.raises(ValueError):
+        apri(ast_ul=40.0, platelets_10e9_l=bad)
+    with pytest.raises(ValueError):
+        free_water_deficit(sex="Male", age_years=40.0, weight_kg=70.0, sodium_meq=bad)
+    with pytest.raises(ValueError):
+        centor_mcisaac(temperature_c=bad, age_years=25.0)
+    with pytest.raises(ValueError):
+        compute_calculator(
+            "child_pugh",
+            {
+                "bilirubin": 1.0,
+                "albumin": 4.0,
+                "inr": bad,
+                "ascites": "none",
+                "encephalopathy": "none",
+            },
+        )
+
+
+def test_pao2_fio2_and_parkland_domain_bounds_rejected() -> None:
+    with pytest.raises(ValueError, match="fio2_fraction"):
+        pao2_fio2(pao2_mmhg=100.0, fio2_fraction=40.0)
+    with pytest.raises(ValueError, match="fio2_fraction"):
+        pao2_fio2(pao2_mmhg=100.0, fio2_fraction=0.05)
+    with pytest.raises(ValueError, match="tbsa_percent"):
+        parkland_burns(weight_kg=70.0, tbsa_percent=150.0)

@@ -15,6 +15,7 @@ from paracelsus_harness.calculators.base import (
     make_sex,
     req_float,
     req_sex,
+    require_finite,
 )
 from paracelsus_harness.models import ClinicalFlag
 
@@ -101,6 +102,10 @@ def albumin_corrected_anion_gap(
     albumin_gdl: float,
 ) -> float:
     """Compute Albumin-Corrected Anion Gap (mEq/L): (Na - (Cl + HCO3)) + 2.5 * (4.0 - Alb)."""
+    sodium_meq = require_finite(sodium_meq, "sodium_meq")
+    chloride_meq = require_finite(chloride_meq, "chloride_meq")
+    bicarbonate_meq = require_finite(bicarbonate_meq, "bicarbonate_meq")
+    albumin_gdl = require_finite(albumin_gdl, "albumin_gdl")
     return anion_gap(
         sodium_meq=sodium_meq,
         chloride_meq=chloride_meq,
@@ -119,6 +124,9 @@ def delta_gap(
     Note: Distinct from Delta-Delta ((AG - 12) - (24 - HCO3)) and
     Delta Ratio ((AG - 12) / (24 - HCO3)).
     """
+    sodium_meq = require_finite(sodium_meq, "sodium_meq")
+    chloride_meq = require_finite(chloride_meq, "chloride_meq")
+    bicarbonate_meq = require_finite(bicarbonate_meq, "bicarbonate_meq")
     return anion_gap(
         sodium_meq=sodium_meq,
         chloride_meq=chloride_meq,
@@ -128,6 +136,7 @@ def delta_gap(
 
 def maintenance_fluids_421(*, weight_kg: float) -> float:
     """Compute Holliday-Segar 4-2-1 maintenance IV fluid rate (mL/hr) per MedCalc-Bench ID 22."""
+    weight_kg = require_finite(weight_kg, "weight_kg")
     if weight_kg <= 0.0:
         raise ValueError(f"weight_kg must be positive, got {weight_kg}")
     if weight_kg <= 10.0:
@@ -139,6 +148,7 @@ def maintenance_fluids_421(*, weight_kg: float) -> float:
 
 def winter_formula(*, bicarbonate_meq: float) -> float:
     """Compute expected PaCO2 (mmHg) in metabolic acidosis via Winter's Formula: 1.5*HCO3 + 8."""
+    bicarbonate_meq = require_finite(bicarbonate_meq, "bicarbonate_meq")
     return 1.5 * bicarbonate_meq + 8.0
 
 
@@ -154,10 +164,19 @@ def free_water_deficit(
     TBW factor: child (<18) 0.6, adult male (18-64) 0.6, adult female (18-64) 0.5,
     elderly male (>=65) 0.5, elderly female (>=65) 0.45.
     """
+    age_years = require_finite(age_years, "age_years")
+    weight_kg = require_finite(weight_kg, "weight_kg")
+    sodium_meq = require_finite(sodium_meq, "sodium_meq")
     if sex not in ("Male", "Female"):
         raise ValueError(f"Invalid sex for Free Water Deficit: {sex!r}")
+    if age_years < 0.0:
+        raise ValueError(f"age_years must be non-negative, got {age_years}")
     if weight_kg <= 0.0:
         raise ValueError(f"weight_kg must be positive, got {weight_kg}")
+    if sodium_meq < 135.0:
+        raise ValueError(
+            f"free_water_deficit is inapplicable in hyponatremia (sodium_meq={sodium_meq} < 135.0)"
+        )
     if age_years < 18.0:
         tbw_factor = 0.6
     elif age_years < 65.0:
