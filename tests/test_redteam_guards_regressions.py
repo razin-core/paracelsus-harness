@@ -1182,3 +1182,39 @@ def test_pr10_fp2_absent_with_trailing_period_in_quote_still_passes() -> None:
     )
     assert o_uk.outcome == "ANSWERED"
     assert "absent_without_negation_evidence" not in _v_codes(o_uk)
+
+    # Glued multi-field quote ("CHF: absent, Cough: present") must NOT satisfy absent for Cough
+    o_glued = _run(
+        "centor_mcisaac",
+        (
+            "22 yo male, Temp 38.5 C, tonsillar exudates, tender cervical nodes. "
+            "CHF: absent, Cough: present."
+        ),
+        {
+            "temperature": {
+                "status": "present",
+                "raw_quote": "Temp 38.5 C",
+                "value": 38.5,
+                "unit": "C",
+            },
+            "age": {"status": "present", "raw_quote": "22 yo", "value": 22, "unit": "yo"},
+            "absence_of_cough": {
+                "status": "present",
+                "raw_quote": "CHF: absent, Cough: present",
+                "value": True,
+            },
+            "tender_anterior_cervical_adenopathy": {
+                "status": "present",
+                "raw_quote": "tender cervical nodes",
+                "value": True,
+            },
+            "tonsillar_swelling_or_exudate": {
+                "status": "present",
+                "raw_quote": "tonsillar exudates",
+                "value": True,
+            },
+        },
+        policy="benchmark_zero_fill",
+    )
+    assert o_glued.outcome == "ABSTAIN"
+    assert "absent_without_negation_evidence" in _v_codes(o_glued)
