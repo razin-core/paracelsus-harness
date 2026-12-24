@@ -451,6 +451,9 @@ def run_physiology_guard(
                     )
                 )
 
+    persisted_age_profile: AgeGroup = (
+        "pediatric" if inferred_age_group == "pediatric" else profile_name
+    )
     status, passed = compute_guard_status(violations, bool(clinical_flags))
     return GuardResult(
         status=status,
@@ -463,5 +466,5 @@ def run_physiology_guard(
         temporal_resolution=unit_result.temporal_resolution,
         anchor_checks_total=unit_result.anchor_checks_total,
         anchor_checks_vacuous=unit_result.anchor_checks_vacuous,
-        age_profile=profile_name,
+        age_profile=persisted_age_profile,
     )

@@ -727,6 +727,9 @@ class ReplayStore:
             reverse=True,
         )
         for path in json_files:
+            stem_id = path.stem
+            if not _SAFE_CASE_ID_RE.match(stem_id):
+                continue
             try:
                 raw_obj = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, json.JSONDecodeError):
@@ -735,7 +738,9 @@ class ReplayStore:
                 continue
             out_dict = {k: v for k, v in raw_obj["output"].items() if k in allowed_keys}
             try:
-                output = EngineOutput.model_validate(out_dict)
+                output = EngineOutput.model_validate(out_dict).model_copy(
+                    update={"case_id": stem_id}
+                )
             except Exception:
                 continue
             note_text = str(raw_obj.get("patient_note") or "")
@@ -751,7 +756,7 @@ class ReplayStore:
                 upper_limit=None,
             )
             stored = StoredCase(
-                case_id=output.case_id,
+                case_id=stem_id,
                 output=output,
                 patient_note=note_text,
                 note_available=note_available,
@@ -792,23 +797,24 @@ class ReplayStore:
     ) -> StoredCase:
         """Persist a Live Mode result into runs/live_sessions/<case_id>.json."""
         target = self._safe_live_session_path(case_id)
+        synced_output = output.model_copy(update={"case_id": case_id})
         target.parent.mkdir(parents=True, exist_ok=True)
         record = {
             "case_id": case_id,
             "patient_note": patient_note,
-            "output": output.model_dump(mode="json"),
+            "output": synced_output.model_dump(mode="json"),
         }
         target.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         self._loaded_runs.pop(LIVE_SESSIONS_RUN_ID, None)
         is_correct, mode, was_repaired, has_warnings, has_error = _infer_case_flags(
-            output,
+            synced_output,
             ground_truth=None,
             lower_limit=None,
             upper_limit=None,
         )
         return StoredCase(
             case_id=case_id,
-            output=output,
+            output=synced_output,
             patient_note=patient_note,
             note_available=bool(patient_note.strip()),
             question=None,
