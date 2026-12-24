@@ -445,3 +445,138 @@ def test_centor_mcisaac_math_and_partial_bounds() -> None:
     assert out.answer_bounds is not None
     assert out.answer_bounds.min == 3.0
     assert out.answer_bounds.max == 5.0
+
+
+# ---------------------------------------------------------------------------
+# 6. v0.4.4-fix P1/P2 audit regression tests
+# ---------------------------------------------------------------------------
+
+
+def test_ukrainian_cholovik_adult_male_not_excluded_and_blocks_impossible_weight() -> None:
+    note = "Чоловік 62 років, зріст 176 см, вага 4 кг."
+    assert _infer_note_age_group(note) == "adult"
+    out = _run_replay(
+        "bmi",
+        note,
+        {
+            "height": {
+                "status": "present",
+                "raw_quote": "зріст 176 см",
+                "value": 176.0,
+                "unit": "см",
+            },
+            "weight": {
+                "status": "present",
+                "raw_quote": "вага 4 кг",
+                "value": 4.0,
+                "unit": "кг",
+            },
+        },
+    )
+    assert out.outcome == "ABSTAIN"
+    codes = {v.code for v in out.turns[0].guard_result.violations}
+    assert "hard_impossible_bound" in codes
+
+
+@pytest.mark.parametrize(
+    ("cough_note", "cough_quote", "cough_status", "cough_val", "expected_outcome", "expected_ans"),
+    [
+        ("без кашлю", "без кашлю", "present", True, "ANSWERED", 3),
+        ("сухий кашель", "сухий кашель", "present", True, "ABSTAIN", None),
+        ("сухий кашель", "сухий кашель", "absent", False, "ANSWERED", 2),
+        ("без кашлю", "без кашлю", "absent", False, "ABSTAIN", None),
+    ],
+)
+def test_centor_absence_of_cough_four_way_polarity_matrix(
+    cough_note: str,
+    cough_quote: str,
+    cough_status: str,
+    cough_val: bool,
+    expected_outcome: str,
+    expected_ans: int | None,
+) -> None:
+    note = (
+        f"Дитина 10 років, температура 38,5 °С, {cough_note}. "
+        "Лімфаденопатія відсутня, мигдалики без нальоту."
+    )
+    out = _run_replay(
+        "centor_mcisaac",
+        note,
+        {
+            "temperature": {
+                "status": "present",
+                "raw_quote": "температура 38,5 °С",
+                "value": 38.5,
+                "unit": "°С",
+            },
+            "age": {
+                "status": "present",
+                "raw_quote": "10 років",
+                "value": 10.0,
+                "unit": "років",
+            },
+            "absence_of_cough": {
+                "status": cough_status,
+                "raw_quote": cough_quote,
+                "value": cough_val,
+            },
+            "tender_anterior_cervical_adenopathy": {
+                "status": "absent",
+                "raw_quote": "Лімфаденопатія відсутня",
+                "value": False,
+            },
+            "tonsillar_swelling_or_exudate": {
+                "status": "absent",
+                "raw_quote": "мигдалики без нальоту",
+                "value": False,
+            },
+        },
+    )
+    assert out.outcome == expected_outcome
+    assert out.calculated_answer == expected_ans
+
+
+def test_ukrainian_age_abbreviation_r_dot_boundary() -> None:
+    from paracelsus_harness.guards.anchors import _SELF_ANCHORING_UNIT_RE
+    from paracelsus_harness.ui.suggest import _AGE_SELF_RE
+
+    assert _SELF_ANCHORING_UNIT_RE["age"].search("64 р.") is not None
+    assert _SELF_ANCHORING_UNIT_RE["age"].search("64 р., ат 140/90 мм рт. ст.") is not None
+    assert _AGE_SELF_RE.search("64 р.") is not None
+    assert _AGE_SELF_RE.search("64 р., ат 140/90 мм рт. ст.") is not None
+    sugs, _ = suggest_calculators("Пацієнт 64 р., АТ 140/90 мм рт. ст., ЧСС 88 уд/хв.", limit=5)
+    assert any(s.calculator_id in {"map", "shock_index"} for s in sugs)
+
+
+@pytest.mark.parametrize(
+    ("note", "bare_quote", "val"),
+    [
+        ("Чоловік 55 років, зріст 175 см, схуд на 5 кг за місяць.", "5 кг", 5.0),
+        ("Пациент 60 лет, рост 178 см, потерял 4 кг.", "4 кг", 4.0),
+        ("Пацієнт 50 років, зріст 175 см, втратив 5 кг.", "5 кг", 5.0),
+        ("Пацієнт 48 років, зріст 175 см, схуднув на 6 кг.", "6 кг", 6.0),
+    ],
+)
+def test_cyrillic_bare_weight_delta_quote_and_verbs_blocked(
+    note: str, bare_quote: str, val: float
+) -> None:
+    h_quote = "зріст 175 см" if "зріст 175 см" in note else "рост 178 см"
+    h_val = 175.0 if "175" in h_quote else 178.0
+    out = _run_replay(
+        "bmi",
+        note,
+        {
+            "height": {"status": "present", "raw_quote": h_quote, "value": h_val, "unit": "см"},
+            "weight": {"status": "present", "raw_quote": bare_quote, "value": val, "unit": "кг"},
+        },
+    )
+    assert out.outcome == "ABSTAIN"
+    codes = {v.code for v in out.turns[0].guard_result.violations}
+    assert "non_patient_target_value" in codes
+
+
+def test_cyrillic_icu_auto_suggest_pao2_fio2() -> None:
+    sugs, _ = suggest_calculators(
+        "Реанімація: PaO2 85 мм рт. ст., FiO2 50%, калій 4,5 ммоль/л.", limit=5
+    )
+    assert "pao2_fio2" in [s.calculator_id for s in sugs]

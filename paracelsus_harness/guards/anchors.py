@@ -164,7 +164,7 @@ _SELF_ANCHORING_UNIT_RE: dict[str, re.Pattern[str]] = {
     ),
     "age": re.compile(
         r"(?:\b|\d)(?:yo|y/o|y\.o\.|year-?old|years?\s+old|yrs?|years?|months?|"
-        r"лет|года?|років|роки|рік|р\.|мес|міс)\b"
+        r"лет|года?|років|роки|рік|р\.|мес|міс)(?![^\W\d_])"
     ),
     "heart_rate": re.compile(
         r"\b(?:bpm|beats\s*(?:/|per)\s*min(?:ute)?|уд/мин|уд/хв)\b"

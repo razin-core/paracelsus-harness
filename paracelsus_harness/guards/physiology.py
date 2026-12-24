@@ -28,10 +28,12 @@ def load_physiology_bounds() -> dict[str, Any]:
 _RELATIVE_SUFFIX = (
     r"(?:mother|father|parent|maternal|paternal|daughter|son|child|"
     r"sibling|brother|sister|wife|husband|spouse|partner|"
-    r"мать|мати|отец|батько|сын|син|дочь|донька|ребенок|дитина|муж|чоловік|жена|дружина)"
+    r"мать|мати|отец|батько|сын|син|дочь|донька|ребенок|дитина|муж|жена|дружина|"
+    r"її\s+чоловік|чоловік\s+пацієнтки)"
 )
 _RELATIVE_PREFIX_RE = re.compile(
-    r"\b(?:мать|мати|отец|батько|сын|син|дочь|донька|муж|чоловік|жена|дружина)\s+$",
+    r"\b(?:мать|мати|отец|батько|сын|син|дочь|донька|муж|жена|дружина|"
+    r"її\s+чоловік|чоловік\s+пацієнтки)\s+$",
     re.IGNORECASE,
 )
 _PEDIATRIC_NOTE_RE = re.compile(

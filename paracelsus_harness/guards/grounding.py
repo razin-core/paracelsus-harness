@@ -96,7 +96,8 @@ _WEIGHT_DELTA_LEFT_RE = re.compile(
     r"|\b(?:delta[\s-]+weight|weight[\s-]+(?:loss|gain|reduction|decrease|change))\s*[:=]?\s*[-+]?\s*$"
     r"|\b(?:потеря\s+веса|снижение\s+веса|прибавка\s+веса|втрата\s+ваги|зниження\s+ваги|набір\s+ваги)"
     r"(?:\s+на)?\s*[:=]?\s*(?:около|близько|~)?\s*[-+]?\s*$"
-    r"|\b(?:похудел[а]?|набрал[а]?|схуд(?:ла)?|набрав)\s+на\s*(?:около|близько|~)?\s*[-+]?\s*$"
+    r"|\b(?:похудел[а]?|набрал[а]?|схуд(?:ла|нув|нула)?|набрав)\s+на\s*(?:около|близько|~)?\s*[-+]?\s*$"
+    r"|\b(?:втратив|втратила|потерял|потеряла)(?:\s+на)?\s*(?:около|близько|~)?\s*[-+]?\s*$"
     r")",
     re.IGNORECASE,
 )
@@ -104,7 +105,8 @@ _WEIGHT_DELTA_IN_QUOTE_RE = re.compile(
     r"(?:\b(?:weight[\s-]+(?:loss|gain|reduction|decrease|change)|delta[\s-]+weight|"
     r"lost\s+\d|gained\s+\d|down\s+\d|dropped\s+\d)\b"
     r"|\b(?:потеря\s+веса|снижение\s+веса|прибавка\s+веса|втрата\s+ваги|зниження\s+ваги|набір\s+ваги|"
-    r"похудел[а]?\s+на\s+\d|набрал[а]?\s+на\s+\d|схуд(?:ла)?\s+на\s+\d|набрав\s+на\s+\d))",
+    r"похудел[а]?\s+на\s+\d|набрал[а]?\s+на\s+\d|схуд(?:ла|нув|нула)?\s+на\s+\d|набрав\s+на\s+\d|"
+    r"(?:втратив|втратила|потерял|потеряла)(?:\s+на)?\s+\d))",
     re.IGNORECASE,
 )
 _BIRTH_WEIGHT_DIRECT_LEFT_RE = re.compile(
@@ -970,6 +972,28 @@ def _validate_criterion_or_judgment(
                         )
                     )
                     return
+                if policy.name.startswith("absence_of_"):
+                    for norm_start, norm_end, _, _, q in found_spans:
+                        norm_quote = norm_note[norm_start:norm_end]
+                        left_win = left_sentence_window(norm_note, norm_start, max_chars=160)
+                        right_win = right_sentence_window(norm_note, norm_end, max_chars=40)
+                        if has_negation_without_override(
+                            f"{left_win}{norm_quote}", norm_quote=norm_quote
+                        ) or has_post_negation(right_win):
+                            violations.append(
+                                GuardViolation(
+                                    gate="grounding_guard",
+                                    field_name=policy.name,
+                                    code="conflicting_evidence",
+                                    message=(
+                                        f"Inverted criterion '{policy.name}' marked absent/False "
+                                        "despite negation marker in quote or sentence context."
+                                    ),
+                                    extracted_value=raw_value,
+                                    raw_quote=q,
+                                )
+                            )
+                            return
             normalized_params[policy.name] = False
             return
         if (
@@ -1019,14 +1043,46 @@ def _validate_criterion_or_judgment(
         family_left = left_sentence_window(norm_note, norm_start, max_chars=35)
         family_combined = f"{family_left}{norm_quote}"
 
-        if policy.value_type == "bool" and raw_value is True:
-            negated = (
-                not policy.name.startswith("absence_of_")
-                and (
-                    has_negation_without_override(combined, norm_quote=norm_quote)
-                    or has_post_negation(right_window)
-                )
+        if policy.value_type == "bool" and policy.name.startswith("absence_of_"):
+            has_neg = (
+                has_explicit_negation_evidence(left_window, norm_quote, right_window)
+                or has_negation_without_override(combined, norm_quote=norm_quote)
+                or has_post_negation(right_window)
             )
+            if raw_value is True and not has_neg:
+                violations.append(
+                    GuardViolation(
+                        gate="grounding_guard",
+                        field_name=policy.name,
+                        code="absent_without_negation_evidence",
+                        message=(
+                            f"Inverted criterion '{policy.name}' marked True (symptom absent) "
+                            "without explicit negation evidence in quote or sentence context."
+                        ),
+                        extracted_value=raw_value,
+                        raw_quote=q,
+                    )
+                )
+                return
+            if raw_value is False and has_neg:
+                violations.append(
+                    GuardViolation(
+                        gate="grounding_guard",
+                        field_name=policy.name,
+                        code="conflicting_evidence",
+                        message=(
+                            f"Inverted criterion '{policy.name}' marked False (symptom present) "
+                            "despite negation marker in quote or sentence context."
+                        ),
+                        extracted_value=raw_value,
+                        raw_quote=q,
+                    )
+                )
+                return
+        elif policy.value_type == "bool" and raw_value is True:
+            negated = has_negation_without_override(
+                combined, norm_quote=norm_quote
+            ) or has_post_negation(right_window)
             if negated:
                 violations.append(
                     GuardViolation(

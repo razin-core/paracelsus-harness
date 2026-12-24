@@ -23,7 +23,7 @@ _SEX_RE = re.compile(
 )
 _AGE_SELF_RE = re.compile(
     r"(?:\b|\d)(?:yo|y/o|y\.o\.|year-?old|years?\s+old|yrs?\s+old|"
-    r"лет|года?|років|роки|рік|р\.)\b"
+    r"лет|года?|років|роки|рік|р\.)(?![^\W\d_])"
 )
 _WEIGHT_SELF_RE = re.compile(r"\b\d+(?:[.,]\d+)?\s*(?:kg|kgs|kilograms?|lbs?|pounds?|кг)\b")
 _HEIGHT_SELF_RE = re.compile(
@@ -64,6 +64,10 @@ _CYRILLIC_ANALYTE_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
     "temperature": (re.compile(r"\bтемператур\w*\b|\bt\s*[:=]?\s*\d{2}[.,]\d"),),
     "heart_rate": (re.compile(r"\b(?:чсс|пульс)\b"),),
     "tbsa": (re.compile(r"\b(?:опік\w*|ожог\w*|tbsa)\b"),),
+    "potassium": (re.compile(r"\bкал[іи][йюя]\b"),),
+    "pao2": (re.compile(r"\bpao2\b"),),
+    "fio2": (re.compile(r"\bfio2\b"),),
+    "paco2": (re.compile(r"\bpaco2\b"),),
 }
 
 _JUDGMENT_ENUM_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
