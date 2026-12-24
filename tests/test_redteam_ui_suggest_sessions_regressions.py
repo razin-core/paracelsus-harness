@@ -117,6 +117,11 @@ def test_rt18_gcs_en_and_uk_reachable_in_suggest() -> None:
     assert ru_comp[0].calculator_id == "gcs"
     assert ru_comp[0].all_required_matched is True
 
+    # Bare total "GCS 15" in a qSOFA note must NOT falsely mark gcs all_required_matched=True
+    qsofa_sugg, qsofa_auto = suggest_calculators("GCS 15, RR 24/min, BP 95/60 mmHg.", limit=10)
+    assert all(s.calculator_id != "gcs" for s in qsofa_sugg)
+    assert qsofa_auto == "qsofa"
+
 
 def test_rt18_cyrillic_ldl_fena_isth_dic_and_rr_negative_control() -> None:
     ldl_sugg, ldl_auto = suggest_calculators(

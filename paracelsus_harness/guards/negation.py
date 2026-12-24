@@ -256,7 +256,8 @@ def has_explicit_negation_evidence(
         return True
     if has_post_negation(right_window):
         return True
-    if any(has_post_negation(seg) for seg in norm_quote.split(":")):
+    last_clause = re.split(r"[,;]", norm_quote)[-1]
+    if has_post_negation(last_clause.split(":")[-1]):
         return True
     # S-01: exclude generic standalone 'normal'/'not' without left/post negation or normal_antonym.
     if re.search(

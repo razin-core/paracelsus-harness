@@ -114,23 +114,19 @@ _RR_ECG_TIME_UNIT_RE = re.compile(
     re.IGNORECASE,
 )
 
-_GCS_GLOBAL_RE = re.compile(
-    r"(?:\bgcs\b|\bglasgow\s+coma\b|\bшкал\w*\s+ком[иы]\s+глазго\b|\bшкг\b|"
-    r"\be[1-4]\s*v[1-5]\s*m[1-6]\b)",
-    re.IGNORECASE,
-)
+_GCS_COMPACT_RE = re.compile(r"\be[1-4]\s*v[1-5]\s*m[1-6]\b", re.IGNORECASE)
 _CRITERION_ENUM_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
     "eye_opening": (
         re.compile(r"\b(?:eye\s+opening|відкривання\s+очей|открывание\s+глаз)\b"),
-        _GCS_GLOBAL_RE,
+        _GCS_COMPACT_RE,
     ),
     "verbal_response": (
         re.compile(r"\b(?:verbal\s+response|мовн\w*\s+реакці\w*|речев\w*\s+реакци\w*)\b"),
-        _GCS_GLOBAL_RE,
+        _GCS_COMPACT_RE,
     ),
     "motor_response": (
         re.compile(r"\b(?:motor\s+response|рухов\w*\s+реакці\w*|двигательн\w*\s+реакци\w*)\b"),
-        _GCS_GLOBAL_RE,
+        _GCS_COMPACT_RE,
     ),
 }
 
