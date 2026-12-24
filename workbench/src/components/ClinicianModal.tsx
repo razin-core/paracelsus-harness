@@ -118,6 +118,8 @@ export function ClinicianModal({ disclaimer, onAcknowledge }: ClinicianModalProp
       <form onSubmit={handleConfirm} className="operator-modal-form">
         <label className="operator-checkbox-row">
           <input
+            id="clinician-ack-checkbox"
+            name="clinician_acknowledged"
             type="checkbox"
             checked={checked}
             onChange={(e) => {

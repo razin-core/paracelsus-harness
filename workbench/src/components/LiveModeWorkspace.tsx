@@ -4,6 +4,7 @@ import {
   AlertCircle,
   BookmarkPlus,
   CheckCircle2,
+  Code2,
   Cpu,
   Edit3,
   History,
@@ -30,6 +31,7 @@ import type {
 } from "../types/api";
 import { CalculatorPicker } from "./CalculatorPicker";
 import { EvidenceNoteViewer } from "./EvidenceNoteViewer";
+import { FormulaGatesModal } from "./FormulaGatesModal";
 import { VerificationPanel } from "./VerificationPanel";
 
 const LIVE_PREFS_KEY = "paracelsus_live_prefs_v1";
@@ -136,6 +138,7 @@ export function LiveModeWorkspace({
   const [originalDetail, setOriginalDetail] = useState<CaseDetailResponse | null>(null);
   const [isOverridden, setIsOverridden] = useState(false);
   const [editingNote, setEditingNote] = useState(true);
+  const [formulaModalOpen, setFormulaModalOpen] = useState(false);
 
   const [submittingResume, setSubmittingResume] = useState(false);
   const [resumeError, setResumeError] = useState<string | null>(null);
@@ -510,9 +513,19 @@ export function LiveModeWorkspace({
                     <span>
                       {t("liveCalculatorLabel")} ({calculators.length})
                     </span>
-                    {autoSelectedCalc && (
-                      <span className="pill pill-indigo mono">{t("liveAutoBadge")}</span>
-                    )}
+                    <span className="live-label-actions">
+                      {autoSelectedCalc && (
+                        <span className="pill pill-indigo mono">{t("liveAutoBadge")}</span>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-xs"
+                        onClick={() => setFormulaModalOpen(true)}
+                      >
+                        <Code2 size={12} aria-hidden="true" />
+                        <span>{t("viewFormulaGatesBtn")}</span>
+                      </button>
+                    </span>
                   </span>
                   <CalculatorPicker
                     calculators={calculators}
@@ -685,6 +698,8 @@ export function LiveModeWorkspace({
                   <span className="mono muted">{t("liveCmdEnter")}</span>
                 </div>
                 <textarea
+                  id="live-clinical-note"
+                  name="clinical_note"
                   className="live-textarea"
                   value={patientNote}
                   onChange={(e) => setPatientNote(e.target.value)}
@@ -772,6 +787,8 @@ export function LiveModeWorkspace({
               <div className="live-footer-actions">
                 <label className="live-checkbox-label">
                   <input
+                    id="live-abstain-incomplete"
+                    name="abstain_on_incomplete"
                     type="checkbox"
                     checked={abstainOnIncomplete}
                     onChange={(e) => setAbstainOnIncomplete(e.target.checked)}
@@ -839,6 +856,12 @@ export function LiveModeWorkspace({
           </section>
         )}
       </div>
+      <FormulaGatesModal
+        open={formulaModalOpen}
+        slug={calculatorId}
+        detail={liveDetail?.calculator_id === calculatorId ? liveDetail : null}
+        onClose={() => setFormulaModalOpen(false)}
+      />
     </main>
   );
 }

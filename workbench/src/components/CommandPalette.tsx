@@ -48,6 +48,7 @@ export function CommandPalette({
   const { t, calcName } = useI18n();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const triggerElRef = useRef<HTMLElement | null>(null);
   const [query, setQuery] = useState("");
   const [selectedIdx, setSelectedIdx] = useState(0);
 
@@ -55,12 +56,15 @@ export function CommandPalette({
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (open && !dialog.open) {
+      triggerElRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setQuery("");
       setSelectedIdx(0);
       dialog.showModal();
       requestAnimationFrame(() => inputRef.current?.focus());
     } else if (!open && dialog.open) {
       dialog.close();
+      triggerElRef.current?.focus();
     }
   }, [open]);
 
@@ -183,8 +187,9 @@ export function CommandPalette({
   };
 
   const handleDialogClick = (e: React.MouseEvent<HTMLDialogElement>) => {
+    if ("closedBy" in HTMLDialogElement.prototype) return;
     const dialog = dialogRef.current;
-    if (!dialog) return;
+    if (!dialog || e.target !== dialog) return;
     const rect = dialog.getBoundingClientRect();
     const outside =
       e.clientX < rect.left ||
@@ -203,13 +208,18 @@ export function CommandPalette({
       ref={dialogRef}
       className="command-palette"
       aria-label="Quick Switcher"
-      onClose={onClose}
+      onClose={() => {
+        onClose();
+        triggerElRef.current?.focus();
+      }}
       onClick={handleDialogClick}
       {...({ closedby: "any" } as Record<string, string>)}
     >
       <div className="palette-input-wrap" onKeyDown={handleKeyDown}>
         <Search size={15} className="palette-search-icon" aria-hidden="true" />
         <input
+          id="command-palette-search"
+          name="command_palette_search"
           ref={inputRef}
           type="search"
           value={query}

@@ -23,16 +23,20 @@ export function CalculatorPicker({ calculators, value, onChange }: CalculatorPic
   const [query, setQuery] = useState("");
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
+  const triggerElRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (open && !dialog.open) {
+      triggerElRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setQuery("");
       dialog.showModal();
       requestAnimationFrame(() => searchRef.current?.focus());
     } else if (!open && dialog.open) {
       dialog.close();
+      triggerElRef.current?.focus();
     }
   }, [open]);
 
@@ -76,8 +80,9 @@ export function CalculatorPicker({ calculators, value, onChange }: CalculatorPic
   }, [calculators, query, calcName, t]);
 
   const handleBackdropClick = (e: React.MouseEvent<HTMLDialogElement>) => {
+    if ("closedBy" in HTMLDialogElement.prototype) return;
     const dialog = dialogRef.current;
-    if (!dialog) return;
+    if (!dialog || e.target !== dialog) return;
     const rect = dialog.getBoundingClientRect();
     const outside =
       e.clientX < rect.left ||
@@ -88,6 +93,11 @@ export function CalculatorPicker({ calculators, value, onChange }: CalculatorPic
       setOpen(false);
     }
   };
+
+  const pickerPlaceholder = t("calcPickerPlaceholder").replace(
+    "{count}",
+    String(calculators.length)
+  );
 
   return (
     <>
@@ -111,20 +121,25 @@ export function CalculatorPicker({ calculators, value, onChange }: CalculatorPic
         ref={dialogRef}
         className="calc-picker-dialog"
         aria-label={t("liveCalculatorLabel")}
-        onClose={() => setOpen(false)}
+        onClose={() => {
+          setOpen(false);
+          triggerElRef.current?.focus();
+        }}
         onClick={handleBackdropClick}
         {...({ closedby: "any" } as Record<string, string>)}
       >
         <div className="calc-picker-head">
           <Search size={14} className="palette-search-icon" aria-hidden="true" />
           <input
+            id="calc-picker-search"
+            name="calc_picker_search"
             ref={searchRef}
             type="search"
             className="palette-input"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("calcPickerPlaceholder")}
-            aria-label={t("calcPickerPlaceholder")}
+            placeholder={pickerPlaceholder}
+            aria-label={pickerPlaceholder}
           />
           <button
             type="button"
