@@ -19,13 +19,48 @@ NEGATION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bnever\b"),
     re.compile(r"\bnon-"),
     re.compile(r"\bnot\s+"),
+    # RU negation triggers
+    re.compile(r"\bотрицает\b"),
+    re.compile(r"\bнет\b"),
+    re.compile(r"\bбез\s+"),
+    re.compile(r"\bне\s+выявлено\b"),
+    re.compile(r"\bне\s+обнаружено\b"),
+    re.compile(r"\bне\s+отмечается\b"),
+    re.compile(r"\bисключен[оа]?\b"),
+    re.compile(r"\bотсутству(?:ет|ют)\b"),
+    re.compile(r"\bв\s+норме\b"),
+    re.compile(r"\bне\s+страдает\b"),
+    re.compile(r"\bне\s+принимает\b"),
+    re.compile(r"\bне\s+курит\b"),
+    # UK negation triggers
+    re.compile(r"\bзаперечує\b"),
+    re.compile(r"\bнемає\b"),
+    re.compile(r"\bнема\b"),
+    re.compile(r"\bне\s+виявлено\b"),
+    re.compile(r"\bне\s+відзначається\b"),
+    re.compile(r"\bвиключен[оа]\b"),
+    re.compile(r"\bвідсутн(?:ій|я|і)\b"),
+    re.compile(r"\bв\s+нормі\b"),
+    re.compile(r"\bне\s+страждає\b"),
+    re.compile(r"\bне\s+приймає\b"),
+    re.compile(r"\bне\s+палить\b"),
+)
+
+_PSEUDO_NEGATION_RE = re.compile(
+    r"(?:"
+    r"\bнельзя\s+исключить\b"
+    r"|\bне\s+можна\s+виключити\b"
+    r"|\bне\s+без\b"
+    r"|\bбез\s+(?:динамики|динаміки|улучшения|покращення)\b"
+    r")",
+    re.IGNORECASE,
 )
 
 NEGATION_OVERRIDE_RE = re.compile(
     r"(?:\bbut\s+positive\s+for\b"
-    r"|(?:,|;)\s*(?:but|however|although|though)\b"
+    r"|(?:,|;)\s*(?:but|however|although|though|но|однако|але|проте)\b"
     r"|\bhowever\s*,?\s*(?:positive\s+for|has|with|history\s+of)\b"
-    r"|\bexcept\s+for\b"
+    r"|\b(?:except\s+for|кроме|окрім)\b"
     r"|,\s*(?:with|history\s+of|pmh|past\s+medical\s+history|diagnosed\s+with|known|"
     r"significant\s+for|notable\s+for|positive\s+for|has)\b)",
     re.IGNORECASE,
@@ -54,6 +89,12 @@ POST_NEGATION_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bexcluded\b"),
     re.compile(r"\babsent\b"),
     re.compile(r"\bnegative\b"),
+    # RU/UK post-negation
+    re.compile(r"\bне\s+(?:выявлено|обнаружено|отмечается|виявлено|відзначається)\b"),
+    re.compile(r"\b(?:исключен[оа]?|виключен[оа])\b"),
+    re.compile(r"\b(?:отсутству(?:ет|ют)|відсутн(?:ій|я|і))\b"),
+    re.compile(r"\b(?:нет|немає|нема)\b"),
+    re.compile(r"\bв\s+(?:норме|нормі)\b"),
 )
 
 FAMILY_HISTORY_PATTERNS: tuple[re.Pattern[str], ...] = (
@@ -67,6 +108,8 @@ FAMILY_HISTORY_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bsister\b"),
     re.compile(r"\bmaternal\b"),
     re.compile(r"\bpaternal\b"),
+    re.compile(r"\b(?:семейный|сімейний)\s+анамнез\b"),
+    re.compile(r"\b(?:мать|мати|отец|батько|брат|сестра)\b"),
 )
 
 
@@ -92,8 +135,11 @@ def right_sentence_window(text: str, span_end: int, max_chars: int = 40) -> str:
 
 def has_negation_without_override(segment: str, *, norm_quote: str = "") -> bool:
     """Return True if segment contains an active negation scope covering norm_quote."""
+    pseudo_spans = [(m.start(), m.end()) for m in _PSEUDO_NEGATION_RE.finditer(segment)]
     for pat in NEGATION_PATTERNS:
         for match in pat.finditer(segment):
+            if any(ps < match.end() and match.start() < pe for ps, pe in pseudo_spans):
+                continue
             matched_text = match.group(0)
             before = segment[: match.start()]
             after = segment[match.end() :]
@@ -138,11 +184,14 @@ def has_negation_without_override(segment: str, *, norm_quote: str = "") -> bool
 def has_post_negation(right_window: str) -> bool:
     """Return True if a post-quote negation marker follows within the same clause (S-03)."""
     clause = re.split(r"[,;:]", right_window, maxsplit=1)[0]
+    pseudo_spans = [(m.start(), m.end()) for m in _PSEUDO_NEGATION_RE.finditer(clause)]
     for pat in POST_NEGATION_PATTERNS:
         match = pat.search(clause)
         if match is not None:
+            if any(ps <= match.start() and match.end() <= pe for ps, pe in pseudo_spans):
+                continue
             before = clause[: match.start()]
-            if not re.search(r"\b(?:but|however|although|though)\b", before):
+            if not re.search(r"\b(?:but|however|although|though|но|однако|але|проте)\b", before):
                 return True
     return False
 

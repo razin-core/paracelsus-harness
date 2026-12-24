@@ -294,6 +294,46 @@ def _run_qsofa(params: Mapping[str, ParamValue]) -> CalculationResult:
     )
 
 
+def centor_mcisaac(
+    *,
+    temperature_c: float,
+    age_years: float,
+    absence_of_cough: bool = False,
+    tender_anterior_cervical_adenopathy: bool = False,
+    tonsillar_swelling_or_exudate: bool = False,
+) -> int:
+    """Compute Modified Centor (McIsaac) Score (-1..5) for strep pharyngitis (MedCalc ID 20)."""
+    score = 0
+    if temperature_c > 38.0:
+        score += 1
+    if absence_of_cough:
+        score += 1
+    if tender_anterior_cervical_adenopathy:
+        score += 1
+    if tonsillar_swelling_or_exudate:
+        score += 1
+    if age_years < 15.0:
+        score += 1
+    elif age_years >= 45.0:
+        score -= 1
+    return score
+
+
+def _run_centor_mcisaac(params: Mapping[str, ParamValue]) -> CalculationResult:
+    return (
+        centor_mcisaac(
+            temperature_c=req_float(params, "temperature"),
+            age_years=req_float(params, "age"),
+            absence_of_cough=opt_bool(params, "absence_of_cough"),
+            tender_anterior_cervical_adenopathy=opt_bool(
+                params, "tender_anterior_cervical_adenopathy"
+            ),
+            tonsillar_swelling_or_exudate=opt_bool(params, "tonsillar_swelling_or_exudate"),
+        ),
+        [],
+    )
+
+
 def _run_gcs(params: Mapping[str, ParamValue]) -> CalculationResult:
     return (
         gcs(
@@ -673,5 +713,33 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
             ),
         ),
         handler=_run_gcs,
+    ),
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="centor_mcisaac",
+            medcalc_id=20,
+            display_name="Centor Score (Modified / McIsaac) for Strep Pharyngitis",
+            category="score",
+            adult_validated=False,
+            age_group_default="all_ages",
+            fields=(
+                make_num("temperature", "temperature", "degC", "Body temperature (°C or °F)."),
+                make_num("age", "age", "years", "Patient age in years."),
+                make_crit(
+                    "absence_of_cough",
+                    "Absence of cough (True if patient has no cough).",
+                    require_explicit_negation_for_absent=False,
+                ),
+                make_crit(
+                    "tender_anterior_cervical_adenopathy",
+                    "Swollen, tender anterior cervical lymph nodes.",
+                ),
+                make_crit(
+                    "tonsillar_swelling_or_exudate",
+                    "Tonsillar swelling or exudates.",
+                ),
+            ),
+        ),
+        handler=_run_centor_mcisaac,
     ),
 )

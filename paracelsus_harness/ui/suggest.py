@@ -17,31 +17,77 @@ from paracelsus_harness.guards.grounding import normalize_with_mapping
 
 _DEMOGRAPHIC_FIELDS: frozenset[str] = frozenset({"age", "sex"})
 
-_SEX_RE = re.compile(r"\b(?:male|female|man|woman|gentleman|lady)\b")
-_AGE_SELF_RE = re.compile(
-    r"(?:\b|\d)(?:yo|y/o|y\.o\.|year-?old|years?\s+old|yrs?\s+old)\b"
+_SEX_RE = re.compile(
+    r"\b(?:male|female|man|woman|gentleman|lady|"
+    r"чоловік|жінка|мужчина|женщина|пацієнт|пацієнтка|пациент|пациентка|хворий|хвора|больной|больная)\b"
 )
-_WEIGHT_SELF_RE = re.compile(r"\b\d+(?:\.\d+)?\s*(?:kg|kgs|kilograms?|lbs?|pounds?)\b")
+_AGE_SELF_RE = re.compile(
+    r"(?:\b|\d)(?:yo|y/o|y\.o\.|year-?old|years?\s+old|yrs?\s+old|"
+    r"лет|года?|років|роки|рік|р\.)(?![^\W\d_])"
+)
+_WEIGHT_SELF_RE = re.compile(r"\b\d+(?:[.,]\d+)?\s*(?:kg|kgs|kilograms?|lbs?|pounds?|кг)\b")
 _HEIGHT_SELF_RE = re.compile(
-    r"(?:\b\d+(?:\.\d+)?\s*(?:cm|centimeters?|centimetres?|meters?|metres?)\b"
+    r"(?:\b\d+(?:[.,]\d+)?\s*(?:cm|centimeters?|centimetres?|meters?|metres?|см)\b"
     r"|\b\d+\s*(?:ft|')\s*\d+(?:\s*(?:in|\"))?)"
 )
-_HR_SELF_RE = re.compile(r"\b\d+(?:\.\d+)?\s*(?:bpm|beats\s*(?:/|per)\s*min(?:ute)?)\b")
-_RR_SELF_RE = re.compile(r"\b\d+(?:\.\d+)?\s*(?:breaths\s*(?:/|per)\s*min(?:ute)?)\b")
-_BP_SLASH_RE = re.compile(
-    r"\b(?:bp|blood\s+pressure)?\s*\d{2,3}\s*/\s*\d{2,3}\s*(?:mm\s*hg|mmhg)?\b"
+_HR_SELF_RE = re.compile(
+    r"\b\d+(?:[.,]\d+)?\s*(?:bpm|beats\s*(?:/|per)\s*min(?:ute)?|уд/мин|уд/хв)\b"
 )
+_RR_SELF_RE = re.compile(
+    r"(?:\b\d+(?:[.,]\d+)?\s*(?:breaths\s*(?:/|per)\s*min(?:ute)?)\b"
+    r"|\b(?:чд|чдд)\s*[:=]?\s*\d+)"
+)
+_BP_SLASH_RE = re.compile(
+    r"\b(?:bp|blood\s+pressure|ад|ат)?\s*\d{2,3}\s*/\s*\d{2,3}\s*(?:mm\s*hg|mmhg|мм\.?\s*рт\.?\s*ст\.?)?\b"
+)
+_TEMP_SELF_RE = re.compile(r"\b\d{2}(?:[.,]\d)?\s*°\s*[cfс]\b")
+
+_CYRILLIC_ANALYTE_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
+    "creatinine": (re.compile(r"\bкреатин[іи]н\w*\b"),),
+    "sodium": (re.compile(r"\bнатр[іи][йюя]\b"),),
+    "chloride": (re.compile(r"\bхлор(?:ид\w*)?\b"),),
+    "bicarbonate": (re.compile(r"\b(?:бікарбонат\w*|бикарбонат\w*|hco3)\b"),),
+    "albumin": (re.compile(r"\bальбум[іи]н\w*\b"),),
+    "bilirubin": (re.compile(r"\bб[іи]л[іи]руб[іи]н\w*\b"),),
+    "inr": (re.compile(r"\b(?:мнв|мно)\b"),),
+    "bun": (re.compile(r"\b(?:сечовин\w*|мочевин\w*)\b"),),
+    "glucose": (re.compile(r"\bглюкоз\w*\b"),),
+    "calcium": (re.compile(r"\bкальц[іи][йюя]\b"),),
+    "ast": (re.compile(r"\bаст\b"),),
+    "alt": (re.compile(r"\bалт\b"),),
+    "platelets": (re.compile(r"\bтромбоцит\w*\b"),),
+    "hemoglobin": (re.compile(r"\bгемоглоб[іи]н\w*\b"),),
+    "wbc": (re.compile(r"\bлейкоцит\w*\b"),),
+    "mcv": (re.compile(r"\bmcv\b"),),
+    "rbc": (re.compile(r"\bеритроцит\w*\b|\bэритроцит\w*\b"),),
+    "fibrinogen": (re.compile(r"\bф[іи]бриноген\w*\b"),),
+    "temperature": (re.compile(r"\bтемператур\w*\b|\bt\s*[:=]?\s*\d{2}[.,]\d"),),
+    "heart_rate": (re.compile(r"\b(?:чсс|пульс)\b"),),
+    "tbsa": (re.compile(r"\b(?:опік\w*|ожог\w*|tbsa)\b"),),
+    "potassium": (re.compile(r"\bкал[іи][йюя]\b"),),
+    "pao2": (re.compile(r"\bpao2\b"),),
+    "fio2": (re.compile(r"\bfio2\b"),),
+    "paco2": (re.compile(r"\bpaco2\b"),),
+}
 
 _JUDGMENT_ENUM_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
     "ecg": (
-        re.compile(r"\b(?:ecg|ekg|electrocardiogram|st[\s-]?segment|st\s+elevation|st\s+depression|t[\s-]?wave)\b"),
+        re.compile(
+            r"\b(?:ecg|ekg|electrocardiogram|st[\s-]?segment|st\s+elevation|"
+            r"st\s+depression|t[\s-]?wave|екг|экг)\b"
+        ),
     ),
     "initial_troponin": (
-        re.compile(r"\btroponin\b"),
+        re.compile(r"\b(?:troponin|тропон[іи]н\w*)\b"),
     ),
     "suspicion_history": (
-        re.compile(r"\b(?:chest\s+pain|angina|substernal|retrosternal)\b"),
+        re.compile(
+            r"\b(?:chest\s+pain|angina|substernal|retrosternal|"
+            r"біль\s+у\s+груд|боль\s+в\s+груд|стенокард\w*)\b"
+        ),
     ),
+    "ascites": (re.compile(r"\b(?:ascites|асцит\w*)\b"),),
+    "encephalopathy": (re.compile(r"\b(?:encephalopath\w*|енцефалопат\w*|энцефалопат\w*)\b"),),
 }
 
 
@@ -114,6 +160,24 @@ def _detect_numeric_analytes(norm_note: str) -> set[str]:
     if _BP_SLASH_RE.search(norm_note):
         detected.add("sbp")
         detected.add("dbp")
+    if _TEMP_SELF_RE.search(norm_note):
+        detected.add("temperature")
+
+    # Cyrillic (UK/RU) analyte keyword detection with nearby number
+    for sentence in re.split(r"[.;!?\n]+", norm_note):
+        if not sentence.strip():
+            continue
+        for aid, pats in _CYRILLIC_ANALYTE_PATTERNS.items():
+            if aid in detected:
+                continue
+            for pat in pats:
+                for m in pat.finditer(sentence):
+                    win = sentence[max(0, m.start() - 20) : min(len(sentence), m.end() + 35)]
+                    if NUMBER_RE.search(win):
+                        detected.add(aid)
+                        break
+                if aid in detected:
+                    break
 
     return detected
 
