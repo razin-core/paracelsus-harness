@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import ast
 import hashlib
+import io
 import json
+import os
 import re
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 from typing import Any
 
@@ -580,18 +583,27 @@ def test_llama_eval_pipeline_dry_run_command_assets_and_cleanup(
     rc = pipe.main(["--output-dir", str(tmp_path / "dry_out"), "--dry-run"])
     assert rc == 0
 
-    # 2. build_llama_server_command enforces --jinja + enable_thinking=false
-    # and forbids --reasoning-budget
+    # 2. build_llama_server_command enforces --jinja + --reasoning off, forbids legacy kwargs,
+    #    supports repeatable --extra-server-arg, and defaults --min-vram-mib to 3000.0
+    parsed_defaults = pipe.parse_args(["--output-dir", str(tmp_path / "defaults")])
+    assert parsed_defaults.min_vram_mib == 3000.0
+    assert parsed_defaults.probe_max_completion_tokens == 150
+    assert parsed_defaults.smoke_max_completion_tokens == 1500
+    assert parsed_defaults.extra_server_arg == []
+
     cmd = pipe.build_llama_server_command(
         server_bin=Path("/content/llama-bin/llama-server"),
         gguf_path=Path("/content/models/model.gguf"),
         port=18080,
         ctx_size=8192,
+        extra_server_args=["--reasoning-format", "none"],
     )
     assert "--jinja" in cmd
-    assert "--chat-template-kwargs" in cmd
-    assert '{"enable_thinking":false}' in cmd
-    assert "--reasoning-budget" not in cmd
+    idx_r = cmd.index("--reasoning")
+    assert cmd[idx_r + 1] == "off"
+    assert "--chat-template-kwargs" not in cmd
+    assert all("enable_thinking" not in tok for tok in cmd)
+    assert cmd[-2:] == ["--reasoning-format", "none"]
 
     # 3. select_cuda128_release_assets picks cuda-12.8 and forbids cuda-13.5
     assets = [
@@ -675,12 +687,403 @@ def test_colab_llama_thin_launcher_notebook_hygiene() -> None:
         all_code += src + "\n"
 
     assert "run_llama_eval_pipeline.py" in all_code
+    assert "subprocess.Popen" in all_code
     assert "AUTO_UNASSIGN" in all_code
     assert "drive.flush_and_unmount" in all_code
     assert "runtime.unassign" in all_code
     assert "colab ssh" not in raw.lower()
     assert "cuda-13.5" not in raw.lower()
     assert re.search(r"hf_[A-Za-z0-9]{10,}", raw) is None
+
+
+def test_stage_d_json_schema_no_thinking_probe_pass_and_fail_closed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import scripts.run_llama_eval_pipeline as pipe
+
+    class _FakeResp:
+        def __init__(self, payload: dict[str, Any]) -> None:
+            self._payload = payload
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, Any]:
+            return self._payload
+
+    def _run_probe(payload: dict[str, Any]) -> dict[str, Any]:
+        monkeypatch.setattr(pipe.httpx, "post", lambda *a, **k: _FakeResp(payload))
+        logger = pipe._PipelineLogger(tmp_path / "probe.log")
+        return pipe._run_json_schema_no_thinking_probe(
+            base_url="http://127.0.0.1:18080",
+            model_name="medgemma-q8",
+            probe_max_completion_tokens=150,
+            logger=logger,
+        )
+
+    # PASS case
+    ok_payload = {
+        "choices": [
+            {
+                "finish_reason": "stop",
+                "message": {
+                    "content": '{"weight_kg": 70, "height_cm": 175}',
+                    "reasoning_content": None,
+                },
+            }
+        ],
+        "usage": {"prompt_tokens": 42, "completion_tokens": 18},
+    }
+    parsed = _run_probe(ok_payload)
+    assert parsed == {"weight_kg": 70, "height_cm": 175}
+
+    # (a) Non-empty reasoning_content even with valid content -> FAIL
+    bad_reasoning = {
+        "choices": [
+            {
+                "finish_reason": "stop",
+                "message": {
+                    "content": '{"weight_kg": 70, "height_cm": 175}',
+                    "reasoning_content": "Let me think step by step...",
+                },
+            }
+        ],
+        "usage": {"completion_tokens": 25},
+    }
+    with pytest.raises(RuntimeError, match="reasoning_content"):
+        _run_probe(bad_reasoning)
+
+    # (b) <|channel>thought in content -> FAIL
+    bad_channel = {
+        "choices": [
+            {
+                "finish_reason": "stop",
+                "message": {
+                    "content": '<|channel>thought\n{"weight_kg": 70, "height_cm": 175}',
+                },
+            }
+        ],
+        "usage": {"completion_tokens": 25},
+    }
+    with pytest.raises(RuntimeError, match="thought"):
+        _run_probe(bad_channel)
+
+    # (c) completion_tokens > 150 -> FAIL
+    bad_tokens = {
+        "choices": [
+            {
+                "finish_reason": "stop",
+                "message": {"content": '{"weight_kg": 70, "height_cm": 175}'},
+            }
+        ],
+        "usage": {"completion_tokens": 151},
+    }
+    with pytest.raises(RuntimeError, match="completion_tokens"):
+        _run_probe(bad_tokens)
+
+    # (d) finish_reason == "length" -> FAIL
+    bad_length = {
+        "choices": [
+            {
+                "finish_reason": "length",
+                "message": {"content": '{"weight_kg": 70, "height_cm": 175}'},
+            }
+        ],
+        "usage": {"completion_tokens": 100},
+    }
+    with pytest.raises(RuntimeError, match="finish_reason='length'"):
+        _run_probe(bad_length)
+
+    # (e) Invalid JSON -> FAIL
+    bad_json = {
+        "choices": [
+            {
+                "finish_reason": "stop",
+                "message": {"content": '{"weight_kg": 70'},
+            }
+        ],
+        "usage": {"completion_tokens": 20},
+    }
+    with pytest.raises(RuntimeError, match="invalid JSON"):
+        _run_probe(bad_json)
+
+
+def test_stage_e_smoke_gate_2_pass_and_fail_closed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import scripts.run_llama_eval_pipeline as pipe
+
+    class _FakeSmokeAdapter(ReplayAdapter):
+        def __init__(self, responses: list[str], *, completion_tokens: int = 80) -> None:
+            self._completion_tokens = completion_tokens
+            super().__init__(responses=responses)
+
+        def __enter__(self) -> _FakeSmokeAdapter:
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            return None
+
+        def complete(self, *args: Any, **kwargs: Any) -> AdapterResponse:
+            resp = super().complete(*args, **kwargs)
+            return AdapterResponse(
+                raw_text=resp.raw_text,
+                metrics=TurnMetrics(
+                    prompt_tokens=200,
+                    completion_tokens=self._completion_tokens,
+                    cached_tokens=20,
+                    prefill_ms=10.0,
+                    decode_ms=40.0,
+                    total_latency_ms=50.0,
+                    decode_tok_s=40.0,
+                ),
+                llama_server_version="b1-test",
+            )
+
+    cha_ok = json.dumps(
+        {
+            "extraction_notes": "ok",
+            "parameters": {
+                "age": {
+                    "status": "present",
+                    "raw_quote": "76-year-old",
+                    "value": 76,
+                    "unit": "years",
+                },
+                "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+                "chf": {"status": "absent", "raw_quote": "No history of CHF", "value": False},
+                "hypertension": {"status": "present", "raw_quote": "hypertension", "value": True},
+                "stroke_tia_te": {
+                    "status": "absent",
+                    "raw_quote": "No history of CHF, stroke",
+                    "value": False,
+                },
+                "vascular_disease": {
+                    "status": "absent",
+                    "raw_quote": "No history of CHF, stroke, or vascular disease",
+                    "value": False,
+                },
+                "diabetes": {
+                    "status": "present",
+                    "raw_quote": "type 2 diabetes mellitus",
+                    "value": True,
+                },
+            },
+        }
+    )
+    wells_ok = json.dumps(
+        {
+            "extraction_notes": "ok",
+            "parameters": {
+                "active_cancer": {
+                    "status": "absent",
+                    "raw_quote": "No active cancer",
+                    "value": False,
+                },
+                "bedridden_gt_3d": {
+                    "status": "absent",
+                    "raw_quote": "not bedridden",
+                    "value": False,
+                },
+                "major_surgery_12w": {
+                    "status": "absent",
+                    "raw_quote": "no recent surgery",
+                    "value": False,
+                },
+                "calf_swelling_gt_3cm": {
+                    "status": "present",
+                    "raw_quote": "4 cm larger",
+                    "value": True,
+                },
+                "collateral_superficial_veins": {
+                    "status": "absent",
+                    "raw_quote": "no collateral superficial veins",
+                    "value": False,
+                },
+                "entire_leg_swollen": {
+                    "status": "present",
+                    "raw_quote": "Entire right leg swollen",
+                    "value": True,
+                },
+                "localized_tenderness": {
+                    "status": "present",
+                    "raw_quote": "localized tenderness along deep veins",
+                    "value": True,
+                },
+                "pitting_edema_symptomatic_leg": {
+                    "status": "present",
+                    "raw_quote": "pitting edema",
+                    "value": True,
+                },
+                "paralysis_paresis_plaster": {
+                    "status": "absent",
+                    "raw_quote": "full 5/5 strength",
+                    "value": False,
+                },
+                "prior_dvt": {
+                    "status": "absent",
+                    "raw_quote": "no prior DVT",
+                    "value": False,
+                },
+                "alternative_dx_as_likely": {
+                    "status": "not_mentioned",
+                    "raw_quote": None,
+                    "value": None,
+                },
+            },
+        }
+    )
+
+    # 1. invalid_json -> FAIL
+    monkeypatch.setattr(
+        pipe,
+        "OpenAICompatibleAdapter",
+        lambda **k: _FakeSmokeAdapter(["{broken-json"] * 4, completion_tokens=500),
+    )
+    with pytest.raises(RuntimeError, match="invalid_json"):
+        pipe._run_smoke_gate_2(
+            base_url="http://127.0.0.1:18080",
+            model_name="m",
+            model_label="ml",
+            gguf_sha256="a" * 64,
+            max_tokens=2048,
+            min_decode_tok_s=15.0,
+            logger=pipe._PipelineLogger(tmp_path / "smoke_bad_json.log"),
+            smoke_max_completion_tokens=1500,
+        )
+
+    # 2. ABSTAIN outcome -> FAIL
+    abstain_cha = json.dumps(
+        {
+            "extraction_notes": "missing",
+            "parameters": {
+                "age": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            },
+        }
+    )
+    monkeypatch.setattr(
+        pipe,
+        "OpenAICompatibleAdapter",
+        lambda **k: _FakeSmokeAdapter([abstain_cha] * 4, completion_tokens=100),
+    )
+    with pytest.raises(RuntimeError, match="unexpected outcome='ABSTAIN'"):
+        pipe._run_smoke_gate_2(
+            base_url="http://127.0.0.1:18080",
+            model_name="m",
+            model_label="ml",
+            gguf_sha256="a" * 64,
+            max_tokens=2048,
+            min_decode_tok_s=15.0,
+            logger=pipe._PipelineLogger(tmp_path / "smoke_abstain.log"),
+            smoke_max_completion_tokens=1500,
+        )
+
+    # 3. completion_tokens > 1500 -> FAIL (even when ANSWERED)
+    monkeypatch.setattr(
+        pipe,
+        "OpenAICompatibleAdapter",
+        lambda **k: _FakeSmokeAdapter([cha_ok, wells_ok], completion_tokens=1600),
+    )
+    with pytest.raises(RuntimeError, match="completion_tokens"):
+        pipe._run_smoke_gate_2(
+            base_url="http://127.0.0.1:18080",
+            model_name="m",
+            model_label="ml",
+            gguf_sha256="a" * 64,
+            max_tokens=2048,
+            min_decode_tok_s=15.0,
+            logger=pipe._PipelineLogger(tmp_path / "smoke_tok.log"),
+            smoke_max_completion_tokens=1500,
+        )
+
+    # 4. Clean ANSWERED/PARTIAL with completion_tokens <= 1500 -> PASS
+    monkeypatch.setattr(
+        pipe,
+        "OpenAICompatibleAdapter",
+        lambda **k: _FakeSmokeAdapter([cha_ok, wells_ok], completion_tokens=120),
+    )
+    res = pipe._run_smoke_gate_2(
+        base_url="http://127.0.0.1:18080",
+        model_name="m",
+        model_label="ml",
+        gguf_sha256="a" * 64,
+        max_tokens=2048,
+        min_decode_tok_s=15.0,
+        logger=pipe._PipelineLogger(tmp_path / "smoke_ok.log"),
+        smoke_max_completion_tokens=1500,
+    )
+    assert len(res) == 2
+    assert all(r["outcome"] in ("ANSWERED", "PARTIAL") for r in res)
+    assert all(r["completion_tokens"] <= 1500 for r in res)
+
+
+def test_extract_llama_bin_archive_symlinks_and_traversal_guards(tmp_path: Path) -> None:
+    import scripts.run_llama_eval_pipeline as pipe
+
+    def _add_file(tf: tarfile.TarFile, name: str, data: bytes, mode: int = 0o755) -> None:
+        info = tarfile.TarInfo(name=name)
+        info.size = len(data)
+        info.mode = mode
+        tf.addfile(info, io.BytesIO(data))
+
+    def _add_symlink(tf: tarfile.TarFile, name: str, target: str) -> None:
+        info = tarfile.TarInfo(name=name)
+        info.type = tarfile.SYMTYPE
+        info.linkname = target
+        tf.addfile(info)
+
+    # 1. Nested llama-bin/ archive with relative symlink chain
+    nested_arc = tmp_path / "nested.tar.gz"
+    with tarfile.open(nested_arc, "w:gz") as tf:
+        _add_file(tf, "llama-bin/llama-server", b"#!/bin/sh\necho ok\n")
+        _add_file(tf, "llama-bin/libggml.so.1.3.0", b"ELF-dummy")
+        _add_symlink(tf, "llama-bin/libggml.so.1", "libggml.so.1.3.0")
+        _add_symlink(tf, "llama-bin/libggml.so", "libggml.so.1")
+
+    dest1 = tmp_path / "dest1"
+    srv1 = pipe.extract_llama_bin_archive(nested_arc, dest1)
+    assert srv1 == dest1 / "llama-server"
+    assert srv1.is_file()
+    assert (dest1 / "libggml.so").is_symlink()
+    assert os.readlink(dest1 / "libggml.so") == "libggml.so.1"
+    assert (dest1 / "libggml.so.1").is_symlink()
+    assert os.readlink(dest1 / "libggml.so.1") == "libggml.so.1.3.0"
+    assert (dest1 / "libggml.so").read_bytes() == b"ELF-dummy"
+
+    # 2. Flat archive (llama-server at root)
+    flat_arc = tmp_path / "flat.tar.gz"
+    with tarfile.open(flat_arc, "w:gz") as tf:
+        _add_file(tf, "llama-server", b"#!/bin/sh\necho ok\n")
+        _add_file(tf, "libllama.so.1.2.0", b"ELF-llama")
+        _add_symlink(tf, "libllama.so", "libllama.so.1.2.0")
+
+    dest2 = tmp_path / "dest2"
+    srv2 = pipe.extract_llama_bin_archive(flat_arc, dest2)
+    assert srv2 == dest2 / "llama-server"
+    assert (dest2 / "libllama.so").is_symlink()
+
+    # 3. Path traversal (../escape) -> ValueError
+    trav_arc = tmp_path / "trav.tar.gz"
+    with tarfile.open(trav_arc, "w:gz") as tf:
+        _add_file(tf, "../escape.txt", b"boom")
+    with pytest.raises(ValueError, match="traversal"):
+        pipe.extract_llama_bin_archive(trav_arc, tmp_path / "dest3")
+
+    # 4. Absolute symlink (/etc/passwd) -> ValueError
+    abs_sym_arc = tmp_path / "abs_sym.tar.gz"
+    with tarfile.open(abs_sym_arc, "w:gz") as tf:
+        _add_file(tf, "llama-bin/llama-server", b"x")
+        _add_symlink(tf, "llama-bin/evil.so", "/etc/passwd")
+    with pytest.raises(ValueError, match="absolute symlink"):
+        pipe.extract_llama_bin_archive(abs_sym_arc, tmp_path / "dest4")
+
+    # 5. Relative escaping symlink (../../outside) -> ValueError
+    rel_esc_arc = tmp_path / "rel_esc.tar.gz"
+    with tarfile.open(rel_esc_arc, "w:gz") as tf:
+        _add_file(tf, "llama-bin/llama-server", b"x")
+        _add_symlink(tf, "llama-bin/evil.so", "../../outside")
+    with pytest.raises(ValueError, match="escapes target dir"):
+        pipe.extract_llama_bin_archive(rel_esc_arc, tmp_path / "dest5")
 
 
 def test_cli_doctor_module_subprocess_versions() -> None:

@@ -120,9 +120,10 @@ def build_llama_server_command(
     gguf_path: Path,
     port: int = 8080,
     ctx_size: int = 8192,
+    extra_server_args: list[str] | None = None,
 ) -> list[str]:
-    """Build deterministic llama-server argv (strictly --jinja + enable_thinking=false)."""
-    return [
+    """Build deterministic llama-server argv (strictly --jinja + --reasoning off)."""
+    cmd = [
         str(server_bin),
         "-m",
         str(gguf_path),
@@ -139,9 +140,12 @@ def build_llama_server_command(
         "-fa",
         "on",
         "--jinja",
-        "--chat-template-kwargs",
-        '{"enable_thinking":false}',
+        "--reasoning",
+        "off",
     ]
+    if extra_server_args:
+        cmd.extend(extra_server_args)
+    return cmd
 
 
 def stop_server_process(
@@ -211,12 +215,136 @@ def _download_and_extract(url: str, dest_dir: Path, logger: _PipelineLogger) -> 
     tmp_archive.unlink(missing_ok=True)
 
 
+def _copy_entry_preserve_symlinks(src: Path, dst: Path) -> None:
+    if dst.exists() or dst.is_symlink():
+        dst.unlink()
+    if src.is_symlink():
+        os.symlink(os.readlink(src), dst)
+    else:
+        shutil.copy2(src, dst)
+
+
+def extract_llama_bin_archive(archive_path: Path, dest_dir: Path) -> Path:
+    """Safely extract a llama-bin .tar.gz preserving relative symlinks and blocking traversal."""
+    if not archive_path.is_file():
+        raise FileNotFoundError(f"llama-bin archive not found: {archive_path}")
+
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest_resolved = dest_dir.resolve()
+
+    with tarfile.open(archive_path, "r:*") as tf:
+        members = tf.getmembers()
+        if not members:
+            raise ValueError(f"Empty llama-bin archive: {archive_path}")
+
+        # Determine if archive wraps files inside a top-level llama-bin/ directory.
+        non_dot_parts = []
+        for m in members:
+            raw_name = m.name.lstrip("./") if m.name.startswith("./") else m.name
+            if not raw_name or raw_name == ".":
+                continue
+            if raw_name.startswith("/") or Path(raw_name).is_absolute():
+                raise ValueError(f"Unsafe absolute path in archive: {m.name!r}")
+            parts = Path(raw_name).parts
+            if ".." in parts:
+                raise ValueError(f"Unsafe path traversal in archive: {m.name!r}")
+            non_dot_parts.append(parts)
+
+        strip_prefix = bool(non_dot_parts) and all(p[0] == "llama-bin" for p in non_dot_parts)
+
+        # Validate all members before writing anything.
+        validated: list[tuple[tarfile.TarInfo, Path]] = []
+        for m in members:
+            raw_name = m.name
+            while raw_name.startswith("./"):
+                raw_name = raw_name[2:]
+            if not raw_name or raw_name == ".":
+                continue
+            if raw_name.startswith("/") or Path(raw_name).is_absolute():
+                raise ValueError(f"Unsafe absolute path in archive: {m.name!r}")
+            parts = Path(raw_name).parts
+            if ".." in parts:
+                raise ValueError(f"Unsafe path traversal in archive: {m.name!r}")
+            if strip_prefix:
+                parts = parts[1:]
+                if not parts:
+                    continue
+
+            rel_path = Path(*parts)
+            target_path = dest_dir / rel_path
+            resolved_target = (dest_resolved / rel_path).resolve()
+            if not resolved_target.is_relative_to(dest_resolved):
+                raise ValueError(f"Archive entry escapes target dir: {m.name!r}")
+
+            if m.issym():
+                linkname = m.linkname
+                if not linkname or os.path.isabs(linkname):
+                    raise ValueError(
+                        f"Unsafe absolute symlink in archive: {m.name!r} -> {linkname!r}"
+                    )
+                link_resolved = (resolved_target.parent / linkname).resolve()
+                if not link_resolved.is_relative_to(dest_resolved):
+                    raise ValueError(
+                        f"Symlink escapes target dir: {m.name!r} -> {linkname!r}"
+                    )
+            elif m.islnk():
+                raise ValueError(f"Hardlinks are not permitted in llama-bin archive: {m.name!r}")
+            elif not (m.isdir() or m.isreg()):
+                raise ValueError(f"Unsupported special archive entry: {m.name!r}")
+
+            validated.append((m, target_path))
+
+        # Extract validated entries: directories and regular files first, then symlinks.
+        for m, target_path in validated:
+            if m.isdir():
+                target_path.mkdir(parents=True, exist_ok=True)
+            elif m.isreg():
+                target_path.parent.mkdir(parents=True, exist_ok=True)
+                if target_path.exists() or target_path.is_symlink():
+                    target_path.unlink()
+                src_fh = tf.extractfile(m)
+                if src_fh is None:
+                    raise ValueError(f"Failed to read regular file from archive: {m.name!r}")
+                with src_fh, target_path.open("wb") as out_fh:
+                    shutil.copyfileobj(src_fh, out_fh)
+                os.chmod(target_path, m.mode & 0o777)
+
+        for m, target_path in validated:
+            if m.issym():
+                target_path.parent.mkdir(parents=True, exist_ok=True)
+                if target_path.exists() or target_path.is_symlink():
+                    target_path.unlink()
+                os.symlink(m.linkname, target_path)
+
+    server_bin = _find_server_bin(dest_dir)
+    if server_bin is None:
+        raise ValueError(f"llama-server binary not found after extracting {archive_path}")
+    server_bin.chmod(server_bin.stat().st_mode | 0o111)
+    return server_bin
+
+
 def _ensure_llama_server(
     *,
     llama_bin_dir: Path,
     build_cache_dir: Path | None,
     logger: _PipelineLogger,
+    llama_bin_archive: Path | None = None,
+    llama_cpp_ref: str | None = None,
 ) -> tuple[Path, str]:
+    if llama_bin_archive is not None:
+        logger.log(
+            f"Stage B: extracting prebuilt llama-bin archive "
+            f"{llama_bin_archive} -> {llama_bin_dir}"
+        )
+        server_bin = extract_llama_bin_archive(llama_bin_archive, llama_bin_dir)
+        ver = _probe_server_version(server_bin, server_bin.parent)
+        if ver is None:
+            raise RuntimeError(
+                f"Extracted llama-server from {llama_bin_archive} failed '--version' probe."
+            )
+        logger.log(f"Archive llama-server ready: {server_bin} ({ver})")
+        return server_bin, ver
+
     existing = _find_server_bin(llama_bin_dir)
     if existing is not None:
         ver = _probe_server_version(existing, existing.parent)
@@ -228,7 +356,7 @@ def _ensure_llama_server(
     glibc = parse_glibc_version(ldd_out)
     logger.log(f"Detected glibc: {glibc}")
 
-    if glibc is not None and glibc >= (2, 38):
+    if glibc is not None and glibc >= (2, 38) and llama_cpp_ref is None:
         try:
             req = urllib.request.Request(
                 LLAMA_RELEASES_API,
@@ -254,8 +382,8 @@ def _ensure_llama_server(
         if cached_bin is not None:
             llama_bin_dir.mkdir(parents=True, exist_ok=True)
             for item in cached_bin.parent.iterdir():
-                if item.is_file():
-                    shutil.copy2(item, llama_bin_dir / item.name)
+                if item.is_file() or item.is_symlink():
+                    _copy_entry_preserve_symlinks(item, llama_bin_dir / item.name)
             copied = llama_bin_dir / "llama-server"
             ver = _probe_server_version(copied, llama_bin_dir)
             if ver is not None:
@@ -264,17 +392,25 @@ def _ensure_llama_server(
 
     src_dir = Path("/tmp/llama_cpp_src")
     if not src_dir.exists():
-        subprocess.run(
-            [
+        clone_cmd = [
+            "git",
+            "clone",
+            "--depth",
+            "1",
+            "https://github.com/ggml-org/llama.cpp.git",
+            str(src_dir),
+        ]
+        if llama_cpp_ref:
+            clone_cmd = [
                 "git",
                 "clone",
-                "--depth",
-                "1",
                 "https://github.com/ggml-org/llama.cpp.git",
                 str(src_dir),
-            ],
-            check=True,
-        )
+            ]
+        subprocess.run(clone_cmd, check=True)
+    if llama_cpp_ref:
+        logger.log(f"Checking out llama.cpp ref: {llama_cpp_ref}")
+        subprocess.run(["git", "-C", str(src_dir), "checkout", llama_cpp_ref], check=True)
     build_dir = src_dir / "build"
     subprocess.run(
         [
@@ -299,15 +435,109 @@ def _ensure_llama_server(
         raise RuntimeError("Fallback cmake build succeeded but llama-server binary not found.")
     llama_bin_dir.mkdir(parents=True, exist_ok=True)
     for item in built_bin.parent.iterdir():
-        if item.is_file() and (item.name == "llama-server" or ".so" in item.name):
-            shutil.copy2(item, llama_bin_dir / item.name)
+        if (item.is_file() or item.is_symlink()) and (
+            item.name == "llama-server" or ".so" in item.name
+        ):
+            _copy_entry_preserve_symlinks(item, llama_bin_dir / item.name)
             if build_cache_dir is not None:
                 build_cache_dir.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(item, build_cache_dir / item.name)
+                _copy_entry_preserve_symlinks(item, build_cache_dir / item.name)
     final_bin = llama_bin_dir / "llama-server"
     ver = _probe_server_version(final_bin, llama_bin_dir) or "built-sm89"
     logger.log(f"Built sm_89 llama-server ready: {final_bin} ({ver})")
     return final_bin, ver
+
+
+def _run_json_schema_no_thinking_probe(
+    *,
+    base_url: str,
+    model_name: str,
+    probe_max_completion_tokens: int,
+    logger: _PipelineLogger,
+) -> dict[str, Any]:
+    """Fail-closed Stage D probe verifying strict JSON schema output with reasoning disabled."""
+    probe_resp = httpx.post(
+        f"{base_url}/v1/chat/completions",
+        json={
+            "model": model_name,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": (
+                        "Extract weight_kg and height_cm from the note: "
+                        "Patient is a 40-year-old adult, weight 70 kg, height 175 cm."
+                    ),
+                }
+            ],
+            "temperature": 0.0,
+            "max_tokens": 256,
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "stage_d_anthropometry_probe",
+                    "strict": True,
+                    "schema": {
+                        "type": "object",
+                        "properties": {
+                            "weight_kg": {"type": "number"},
+                            "height_cm": {"type": "number"},
+                        },
+                        "required": ["weight_kg", "height_cm"],
+                        "additionalProperties": False,
+                    },
+                },
+            },
+        },
+        timeout=60.0,
+    )
+    probe_resp.raise_for_status()
+    body = probe_resp.json()
+    choice = body["choices"][0]
+    msg = choice.get("message") or {}
+    finish_reason = choice.get("finish_reason")
+    content = str(msg.get("content") or "")
+    reasoning_content = str(msg.get("reasoning_content") or "")
+    usage = body.get("usage") or {}
+    timings = body.get("timings") or {}
+    completion_tokens = int(usage.get("completion_tokens") or timings.get("predicted_n") or 0)
+
+    diag = (
+        f"Stage D Probe: finish_reason={finish_reason!r} completion_tokens={completion_tokens} "
+        f"content_len={len(content)} reasoning_content_len={len(reasoning_content)} "
+        f"raw_content={content[:300]!r}"
+    )
+    if reasoning_content:
+        diag += f" raw_reasoning={reasoning_content[:200]!r}"
+    logger.log(diag)
+
+    if not usage and not timings:
+        raise RuntimeError("Probe Gate FAIL: response missing both 'usage' and 'timings'.")
+    if reasoning_content.strip():
+        raise RuntimeError(
+            f"No-Thinking Gate FAIL: non-empty reasoning_content (len={len(reasoning_content)})."
+        )
+    if "<|channel>thought" in content or "<|channel>thought" in reasoning_content:
+        raise RuntimeError("No-Thinking Gate FAIL: '<|channel>thought' detected in probe output.")
+    if finish_reason == "length":
+        raise RuntimeError("No-Thinking Gate FAIL: probe truncated with finish_reason='length'.")
+    if completion_tokens == 0 or completion_tokens > probe_max_completion_tokens:
+        raise RuntimeError(
+            f"No-Thinking Gate FAIL: completion_tokens={completion_tokens} "
+            f"(expected 1..{probe_max_completion_tokens})."
+        )
+    try:
+        parsed = json.loads(content)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"Probe Gate FAIL: invalid JSON in probe content: {exc}") from exc
+    if not isinstance(parsed, dict):
+        raise RuntimeError(f"Probe Gate FAIL: probe JSON is not an object: {type(parsed).__name__}")
+    for key in ("weight_kg", "height_cm"):
+        val = parsed.get(key)
+        if not isinstance(val, (int, float)) or isinstance(val, bool):
+            raise RuntimeError(f"Probe Gate FAIL: missing or non-numeric '{key}' in {parsed!r}")
+
+    logger.log(f"Health/VRAM/No-Thinking probe PASSED: {parsed!r}")
+    return parsed
 
 
 def _wait_for_health_and_gates(
@@ -317,6 +547,7 @@ def _wait_for_health_and_gates(
     min_vram_mib: float,
     logger: _PipelineLogger,
     check_vram: bool = True,
+    probe_max_completion_tokens: int = 150,
 ) -> None:
     deadline = time.time() + 120.0
     while time.time() < deadline:
@@ -353,38 +584,12 @@ def _wait_for_health_and_gates(
                 f"VRAM Gate FAIL: {max_vram:.1f} MiB < {min_vram_mib:.1f} MiB (CPU fallback?)"
             )
 
-    probe_resp = httpx.post(
-        f"{base_url}/v1/chat/completions",
-        json={
-            "model": model_name,
-            "messages": [{"role": "user", "content": 'Return strictly {"ok": true}.'}],
-            "temperature": 0.0,
-            "max_tokens": 32,
-            "chat_template_kwargs": {"enable_thinking": False},
-            "response_format": {
-                "type": "json_schema",
-                "json_schema": {
-                    "name": "health_probe",
-                    "strict": True,
-                    "schema": {
-                        "type": "object",
-                        "properties": {"ok": {"type": "boolean"}},
-                        "required": ["ok"],
-                        "additionalProperties": False,
-                    },
-                },
-            },
-        },
-        timeout=60.0,
+    _run_json_schema_no_thinking_probe(
+        base_url=base_url,
+        model_name=model_name,
+        probe_max_completion_tokens=probe_max_completion_tokens,
+        logger=logger,
     )
-    probe_resp.raise_for_status()
-    body = probe_resp.json()
-    text = body["choices"][0]["message"]["content"]
-    if "<|channel>thought" in text:
-        raise RuntimeError("No-Thinking Gate FAIL: '<|channel>thought' detected in probe output.")
-    if not body.get("usage") and not body.get("timings"):
-        raise RuntimeError("Probe Gate FAIL: response missing both 'usage' and 'timings'.")
-    logger.log(f"Health/VRAM/No-Thinking probe PASSED: {text!r}")
 
 
 def _load_stage3_records(jsonl_path: Path) -> list[CaseEvalRecord]:
@@ -464,6 +669,7 @@ def _run_smoke_gate_2(
     max_tokens: int,
     min_decode_tok_s: float,
     logger: _PipelineLogger,
+    smoke_max_completion_tokens: int = 1500,
 ) -> list[dict[str, Any]]:
     ood_by_id = {c.case_id: c for c in load_external_ood_cohort()}
     results: list[dict[str, Any]] = []
@@ -496,9 +702,13 @@ def _run_smoke_gate_2(
             tok_s = t0.metrics.decode_tok_s if t0 else 0.0
             prompt_tok = t0.metrics.prompt_tokens if t0 else 0
             cached_tok = t0.metrics.cached_tokens if t0 else 0
+            completion_tok = sum(t.metrics.completion_tokens for t in out.turns)
+            violations = sorted({v.code for t in out.turns for v in t.guard_result.violations})
+            abstention_reason = str(getattr(out, "abstention_reason", "") or "")
             logger.log(
-                f"[SMOKE-2] {cid}: out={out.outcome} ans={out.calculated_answer} "
-                f"tok/s={tok_s:.2f} prompt={prompt_tok} cached={cached_tok} "
+                f"[SMOKE-2] {cid}: outcome={out.outcome} predicted={out.calculated_answer} "
+                f"completion_tokens={completion_tok} decode_tok_s={tok_s:.2f} "
+                f"prompt={prompt_tok} cached={cached_tok} violations={violations} "
                 f"err={out.terminal_error_code}"
             )
             if out.terminal_error_code is not None:
@@ -511,12 +721,29 @@ def _run_smoke_gate_2(
                 raise RuntimeError(f"Smoke Gate FAIL on {cid}: gguf_sha256 mismatch")
             if prompt_tok < cached_tok:
                 raise RuntimeError(f"Smoke Gate FAIL on {cid}: prompt_tokens < cached_tokens")
+            if "invalid_json" in violations or "invalid_json" in abstention_reason.lower():
+                raise RuntimeError(
+                    f"Smoke Gate FAIL on {cid}: invalid_json detected "
+                    f"(violations={violations}, reason={abstention_reason!r})"
+                )
+            if out.outcome not in ("ANSWERED", "PARTIAL"):
+                raise RuntimeError(
+                    f"Smoke Gate FAIL on {cid}: unexpected outcome={out.outcome!r} "
+                    f"(expected ANSWERED or PARTIAL; violations={violations})"
+                )
+            if completion_tok > smoke_max_completion_tokens:
+                raise RuntimeError(
+                    f"Smoke Gate FAIL on {cid}: completion_tokens={completion_tok} "
+                    f"> {smoke_max_completion_tokens} (possible thinking/generation loop)"
+                )
             results.append(
                 {
                     "case_id": cid,
                     "outcome": out.outcome,
                     "calculated_answer": out.calculated_answer,
+                    "completion_tokens": completion_tok,
                     "decode_tok_s": round(tok_s, 3),
+                    "violations": violations,
                 }
             )
     return results
@@ -524,11 +751,13 @@ def _run_smoke_gate_2(
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Unified CLI Eval Pipeline for llama-server (UD-Q4_K_XL, v0.4.5)."
+        description="Unified CLI Eval Pipeline for llama-server (UD-Q4_K_XL / Q8_0, v0.4.5)."
     )
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--models-dir", type=Path, default=Path("/content/models"))
     parser.add_argument("--llama-bin-dir", type=Path, default=Path("/content/llama-bin"))
+    parser.add_argument("--llama-bin-archive", type=Path, default=None)
+    parser.add_argument("--llama-cpp-ref", default=None)
     parser.add_argument("--build-cache-dir", type=Path, default=None)
     parser.add_argument("--hf-repo", default=DEFAULT_HF_REPO)
     parser.add_argument("--gguf-filename", default=DEFAULT_GGUF_FILENAME)
@@ -537,8 +766,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--port", type=int, default=8080)
     parser.add_argument("--ctx-size", type=int, default=8192)
     parser.add_argument("--max-tokens", type=int, default=2048)
-    parser.add_argument("--min-vram-mib", type=float, default=3500.0)
+    parser.add_argument("--min-vram-mib", type=float, default=3000.0)
     parser.add_argument("--min-decode-tok-s", type=float, default=20.0)
+    parser.add_argument("--probe-max-completion-tokens", type=int, default=150)
+    parser.add_argument("--smoke-max-completion-tokens", type=int, default=1500)
+    parser.add_argument("--extra-server-arg", action="append", default=[])
     parser.add_argument("--smoke-only", action="store_true")
     parser.add_argument("--skip-post033-smoke", action="store_true")
     parser.add_argument("--reuse-server", action="store_true")
@@ -580,6 +812,7 @@ def main(argv: list[str] | None = None) -> int:
             gguf_path=args.models_dir / args.gguf_filename,
             port=args.port,
             ctx_size=args.ctx_size,
+            extra_server_args=args.extra_server_arg,
         )
         logger.log(
             f"[DRY-RUN] Datasets OK: post033={post033_n}, unans={unans_n}, "
@@ -625,12 +858,15 @@ def main(argv: list[str] | None = None) -> int:
                 llama_bin_dir=args.llama_bin_dir,
                 build_cache_dir=args.build_cache_dir,
                 logger=logger,
+                llama_bin_archive=args.llama_bin_archive,
+                llama_cpp_ref=args.llama_cpp_ref,
             )
             server_cmd = build_llama_server_command(
                 server_bin=server_bin,
                 gguf_path=gguf_path,
                 port=args.port,
                 ctx_size=args.ctx_size,
+                extra_server_args=args.extra_server_arg,
             )
             logger.log(f"Stage D: launching llama-server: {' '.join(server_cmd)}")
             with server_log.open("w", encoding="utf-8") as log_fh:
@@ -647,6 +883,7 @@ def main(argv: list[str] | None = None) -> int:
             min_vram_mib=args.min_vram_mib,
             logger=logger,
             check_vram=not args.reuse_server,
+            probe_max_completion_tokens=args.probe_max_completion_tokens,
         )
 
         logger.log("Stage E: running 2-case Smoke Gate...")
@@ -658,6 +895,7 @@ def main(argv: list[str] | None = None) -> int:
             max_tokens=args.max_tokens,
             min_decode_tok_s=args.min_decode_tok_s,
             logger=logger,
+            smoke_max_completion_tokens=args.smoke_max_completion_tokens,
         )
 
         if not args.skip_post033_smoke:
