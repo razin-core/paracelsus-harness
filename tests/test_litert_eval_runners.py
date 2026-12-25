@@ -128,6 +128,68 @@ def test_run_stage3_eval_litert_adapter_wiring(
     assert "terminal_error_code" in rows[0]
     assert "total_latency_ms" in rows[0]
     assert "decode_tok_s" in rows[0]
+    assert "gguf_sha256" in rows[0]
+    assert rows[0]["gguf_sha256"] is None
+
+
+def test_run_stage3_eval_records_gguf_sha256_in_jsonl(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import scripts.run_stage3_eval as stage3_mod
+    from paracelsus_harness.adapters.base import AdapterResponse
+    from paracelsus_harness.models import TurnMetrics
+
+    expected_sha = "a" * 64
+
+    class _HashedLiteRT(_ContextReplayAdapter):
+        def __init__(self, **kwargs: Any) -> None:
+            self._compute_sha = kwargs.get("compute_sha256", True)
+            self.model_sha256 = expected_sha if self._compute_sha else None
+            super().__init__(responses=[_valid_cha2ds2_response()] * 4)
+
+        def complete(self, *args: Any, **kwargs: Any) -> AdapterResponse:
+            resp = super().complete(*args, **kwargs)
+            return AdapterResponse(
+                raw_text=resp.raw_text,
+                metrics=TurnMetrics(
+                    prompt_tokens=10,
+                    completion_tokens=10,
+                    cached_tokens=0,
+                    prefill_ms=1.0,
+                    decode_ms=1.0,
+                    total_latency_ms=2.0,
+                    decode_tok_s=10.0,
+                ),
+                llama_server_version="litert-lm/0.21.0 (ngram=6x16)",
+                model_sha256=expected_sha if self._compute_sha else None,
+            )
+
+    monkeypatch.setattr(stage3_mod, "LiteRTAdapter", _HashedLiteRT)
+    out_dir = tmp_path / "out_sha"
+    rc = stage3_mod.main(
+        [
+            "--suite",
+            "external_ood",
+            "--backend",
+            "litert",
+            "--litert-model",
+            str(tmp_path / "model.litertlm"),
+            "--model-label",
+            "medgemma_sha_test",
+            "--output-dir",
+            str(out_dir),
+            "--case-ids",
+            "ood_cha2ds2_01",
+        ]
+    )
+    assert rc == 0
+    rows = [
+        json.loads(line)
+        for line in (out_dir / "external_ood.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert len(rows) == 1
+    assert rows[0]["gguf_sha256"] == expected_sha
 
 
 def test_run_stage3_eval_idempotent_resume_and_fail_closed(

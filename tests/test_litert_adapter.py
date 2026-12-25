@@ -658,6 +658,54 @@ def test_litert_adapter_empty_string_is_not_unexpected_shape() -> None:
         assert resp.terminal_error_code is None
 
 
+def test_litert_adapter_compact_json_whitespace_injection_and_immutability() -> None:
+    fake_mod = _make_fake_litert_module()
+    fake_engine = _FakeEngine(["{}", "{}", "{}"])
+    original_schema: dict[str, Any] = {"type": "object", "properties": {"a": {"type": "string"}}}
+
+    with LiteRTAdapter(
+        "medgemma-2-e4b-it.litertlm",
+        engine=fake_engine,
+        litert_module=fake_mod,
+    ) as adapter:
+        adapter.complete(
+            [{"role": "system", "content": "sys"}, {"role": "user", "content": "note"}],
+            json_schema=original_schema,
+        )
+        sent_schema = fake_engine.conversations[0].sent_messages[0][1]["response_format"].schema
+        assert sent_schema["x-guidance"] == {"whitespace_pattern": "[ ]?"}
+        # Input dict must never be mutated
+        assert "x-guidance" not in original_schema
+
+        # Existing caller x-guidance must be preserved verbatim
+        custom_schema: dict[str, Any] = {
+            "type": "object",
+            "x-guidance": {"whitespace_flexible": False},
+        }
+        adapter.set_context("case_custom", turn_index=0)
+        adapter.complete(
+            [{"role": "system", "content": "sys"}, {"role": "user", "content": "note"}],
+            json_schema=custom_schema,
+        )
+        sent_custom = fake_engine.conversations[1].sent_messages[0][1]["response_format"].schema
+        assert sent_custom["x-guidance"] == {"whitespace_flexible": False}
+
+    # Disabled mode must not inject x-guidance
+    fake_engine_off = _FakeEngine(["{}"])
+    with LiteRTAdapter(
+        "medgemma-2-e4b-it.litertlm",
+        compact_json_whitespace=False,
+        engine=fake_engine_off,
+        litert_module=fake_mod,
+    ) as adapter_off:
+        adapter_off.complete(
+            [{"role": "system", "content": "sys"}, {"role": "user", "content": "note"}],
+            json_schema=original_schema,
+        )
+        sent_off = fake_engine_off.conversations[0].sent_messages[0][1]["response_format"].schema
+        assert "x-guidance" not in sent_off
+
+
 @pytest.mark.litert_live
 def test_litert_live_smoke_all_12_schemas() -> None:
     model_path = os.environ.get("PARACELSUS_LITERT_MODEL")

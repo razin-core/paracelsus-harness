@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib
 import importlib.metadata
+import json
 import logging
 import time
 from pathlib import Path
@@ -181,6 +182,28 @@ def _extract_turn_metrics(conversation: Any, total_latency_ms: float) -> TurnMet
     )
 
 
+def _prepare_json_schema(
+    schema: dict[str, Any] | str,
+    *,
+    compact_json_whitespace: bool,
+) -> dict[str, Any] | str:
+    """Inject llguidance compact-whitespace directive on a copy when enabled."""
+    if not compact_json_whitespace:
+        return schema
+    if isinstance(schema, str):
+        parsed = json.loads(schema)
+        if isinstance(parsed, dict) and "x-guidance" not in parsed:
+            updated = dict(parsed)
+            updated["x-guidance"] = {"whitespace_pattern": "[ ]?"}
+            return json.dumps(updated, separators=(",", ":"))
+        return schema
+    if "x-guidance" in schema:
+        return schema
+    updated = dict(schema)
+    updated["x-guidance"] = {"whitespace_pattern": "[ ]?"}
+    return updated
+
+
 class LiteRTAdapter:
     """In-process ModelAdapter backed by `litert-lm` (`litert-lm-api>=0.20.0`)."""
 
@@ -194,6 +217,7 @@ class LiteRTAdapter:
         cache_dir: str | Path | None = None,
         no_repeat_ngram_size: int | None = 6,
         no_repeat_ngram_window: int = 16,
+        compact_json_whitespace: bool = True,
         compute_sha256: bool = True,
         engine: Any | None = None,
         litert_module: ModuleType | None = None,
@@ -222,6 +246,7 @@ class LiteRTAdapter:
         self.cache_dir = Path(cache_dir) if cache_dir is not None else None
         self.no_repeat_ngram_size = no_repeat_ngram_size
         self.no_repeat_ngram_window = no_repeat_ngram_window
+        self.compact_json_whitespace = compact_json_whitespace
         self.model_sha256: str | None = (
             _compute_cached_sha256(resolved_path) if compute_sha256 else None
         )
@@ -457,7 +482,11 @@ class LiteRTAdapter:
                 "thinking_config": thinking_cfg,
             }
             if json_schema is not None:
-                send_kwargs["response_format"] = mod.ResponseFormat.json(json_schema)
+                prepared_schema = _prepare_json_schema(
+                    json_schema,
+                    compact_json_whitespace=self.compact_json_whitespace,
+                )
+                send_kwargs["response_format"] = mod.ResponseFormat.json(prepared_schema)
                 if self.no_repeat_ngram_size is not None:
                     send_kwargs["no_repeat_ngram_config"] = mod.NoRepeatNgramConfig(
                         no_repeat_ngram_size=self.no_repeat_ngram_size,

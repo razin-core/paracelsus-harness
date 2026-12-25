@@ -187,6 +187,7 @@ def main(argv: list[str] | None = None) -> int:
                     model_id=display_model_id,
                     max_repair_turns=args.max_repair_turns,
                     include_max_length=eff_include_max_length,
+                    gguf_sha256=getattr(adapter, "model_sha256", None),
                 )
                 for idx, case in enumerate(pending, start=1):
                     out = engine.run_case(

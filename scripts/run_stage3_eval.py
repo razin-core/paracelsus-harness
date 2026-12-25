@@ -272,6 +272,7 @@ def _extract_turn_record(
         "prompt_tokens": prompt_tokens,
         "completion_tokens": completion_tokens,
         "llama_server_version": out.provenance.llama_server_version,
+        "gguf_sha256": out.provenance.gguf_sha256,
         "guard_version": out.provenance.guard_version,
         "exact_match": exact_match,
         "tolerance_match": tolerance_match,
@@ -589,12 +590,14 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
 
     with _build_adapter(args) as adapter:
+        adapter_sha = getattr(adapter, "model_sha256", None)
         if args.suite == "sanity5":
             engine0 = ParacelsusEngine(
                 adapter=adapter,
                 model_id=args.model_label,
                 max_repair_turns=0,
                 include_max_length=eff_include_max_length,
+                gguf_sha256=adapter_sha,
             )
             sanity_cases = _filter_cases(
                 _load_sanity5_cases(args.dev_eval_dataset),
@@ -665,6 +668,7 @@ def main(argv: list[str] | None = None) -> int:
             model_id=args.model_label,
             max_repair_turns=args.max_repair_turns,
             include_max_length=eff_include_max_length,
+            gguf_sha256=adapter_sha,
         )
         for sname, scases in suite_cases_map.items():
             _run_suite_cases(
