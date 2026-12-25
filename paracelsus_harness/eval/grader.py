@@ -6,10 +6,14 @@ import math
 import re
 
 _ANSWER_LINE_RE = re.compile(
-    r"answer\s*[:=]\s*[*_`]*\s*([+-]?\d+(?:,\d{3})*(?:\.\d+)?)",
+    r"answer\s*[:=]\s*[*_`]*\s*([+-]?\d+(?:,\d{3})*(?:\.\d+)?(?:[eE][+-]?\d+)?)",
     re.IGNORECASE,
 )
-_NUMBER_RE = re.compile(r"(?<![A-Za-z0-9_])([+-]?\d+(?:,\d{3})*(?:\.\d+)?)(?![A-Za-z0-9_])")
+_NUMBER_RE = re.compile(
+    r"(?<![A-Za-z0-9_])(?<!\d\.)([+-]?\d+(?:,\d{3})*(?:\.\d+)?(?:[eE][+-]?\d+)?)"
+    r"(?!(?:\d|_|\.\d|(?:st|nd|rd|th)(?![A-Za-z0-9_])))",
+    re.IGNORECASE,
+)
 
 
 def grade_prediction(
@@ -23,11 +27,21 @@ def grade_prediction(
     if pred is None:
         return False
     val = float(pred)
-    if not math.isfinite(val):
+    gt = float(ground_truth)
+    raw_lo = float(lower_limit)
+    raw_hi = float(upper_limit)
+    if not (
+        math.isfinite(val)
+        and math.isfinite(gt)
+        and math.isfinite(raw_lo)
+        and math.isfinite(raw_hi)
+    ):
         return False
-    if abs(lower_limit - upper_limit) < 1e-9:
-        return abs(val - float(ground_truth)) < 1e-6
-    return (float(lower_limit) - 1e-9) <= val <= (float(upper_limit) + 1e-9)
+    lo = min(raw_lo, raw_hi)
+    hi = max(raw_lo, raw_hi)
+    if abs(hi - lo) < 1e-9:
+        return abs(val - gt) < 1e-6
+    return (lo - 1e-9) <= val <= (hi + 1e-9)
 
 
 def parse_m0_answer(raw_text: str) -> float | None:

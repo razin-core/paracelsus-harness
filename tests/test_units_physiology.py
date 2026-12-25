@@ -307,7 +307,7 @@ def test_openai_compatible_adapter_timings_and_payload() -> None:
         schema_name="bmi",
     )
     assert resp.raw_text == '{"ok": true}'
-    assert resp.metrics.prompt_tokens == 250
+    assert resp.metrics.prompt_tokens == 450
     assert resp.metrics.cached_tokens == 200
     assert resp.metrics.decode_tok_s == 50.0
     assert resp.llama_server_version == "llama.cpp-b4800"

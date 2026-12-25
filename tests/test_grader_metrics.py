@@ -5,7 +5,12 @@ from __future__ import annotations
 import pytest
 
 from paracelsus_harness.eval.grader import grade_prediction, parse_m0_answer
-from paracelsus_harness.eval.metrics import CaseEvalRecord, compute_eval_metrics, wilson_ci95
+from paracelsus_harness.eval.metrics import (
+    CaseEvalRecord,
+    compute_eval_metrics,
+    compute_mcnemar_test,
+    wilson_ci95,
+)
 
 
 def test_grader_accepts_wells_pe_decimals_and_wells_dvt_integers() -> None:
@@ -163,3 +168,79 @@ def test_eval_metrics_stamps_policy_and_guard_version() -> None:
     assert m.missing_criterion_policy == "strict_clinical"
     assert m.gate_trigger_counts["gate1_grounding"] == 3
     assert m.gate_false_reject_counts["gate1_grounding"] == 1
+
+
+def test_grader_negative_inverted_bounds_and_non_finite_limits() -> None:
+    # Negative formula answers in MedCalc-Bench have lower_limit = 0.95*gt > upper_limit = 1.05*gt
+    assert grade_prediction(-10.0, ground_truth=-10.0, lower_limit=-9.5, upper_limit=-10.5) is True
+    assert grade_prediction(-9.6, ground_truth=-10.0, lower_limit=-9.5, upper_limit=-10.5) is True
+    assert grade_prediction(-8.0, ground_truth=-10.0, lower_limit=-9.5, upper_limit=-10.5) is False
+    for bad in (float("nan"), float("inf"), float("-inf")):
+        assert (
+            grade_prediction(-10.0, ground_truth=bad, lower_limit=-9.5, upper_limit=-10.5)
+            is False
+        )
+        assert (
+            grade_prediction(-10.0, ground_truth=-10.0, lower_limit=bad, upper_limit=-10.5)
+            is False
+        )
+        assert (
+            grade_prediction(-10.0, ground_truth=-10.0, lower_limit=-9.5, upper_limit=bad)
+            is False
+        )
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Answer: 1.2e3", 1200.0),
+        ("Answer: -2.5E-2", -0.025),
+        ("Estimated CrCl is 45mL/min", 45.0),
+        ("Patient weighs 72kg.", 72.0),
+        ("The final score is 45.", 45.0),
+        ("2nd", None),
+        ("3rd", None),
+        ("CKD2", None),
+        ("v0.4.1", None),
+        ("0.4.1", None),
+    ],
+)
+def test_m0_answer_parser_scientific_glued_and_rejects_ordinals_versions(
+    text: str, expected: float | None
+) -> None:
+    assert parse_m0_answer(text) == expected
+
+
+def test_compute_eval_metrics_filters_zero_speed_but_keeps_error_latency() -> None:
+    records = [
+        CaseEvalRecord("ok1", True, True, True, 100.0, 20.0, 50.0),
+        CaseEvalRecord("ok2", True, True, True, 200.0, 40.0, 70.0),
+        CaseEvalRecord("timeout", False, False, False, 600000.0, 0.0, 0.0),
+    ]
+    metrics = compute_eval_metrics(model_id="m", ablation_mode="M3", records=records)
+    assert metrics.mean_prefill_ms == pytest.approx(30.0)
+    assert metrics.mean_decode_tok_s == pytest.approx(60.0)
+    assert metrics.latency_p50_ms == pytest.approx(200.0)
+    assert metrics.latency_p95_ms > 500000.0
+
+
+def test_compute_mcnemar_test_strict_duplicates_and_mismatch() -> None:
+    r_a1 = CaseEvalRecord("c1", True, True, True, 100.0, 10.0, 50.0)
+    r_a2 = CaseEvalRecord("c2", True, False, True, 100.0, 10.0, 50.0)
+    r_b1 = CaseEvalRecord("c1", True, False, True, 100.0, 10.0, 50.0)
+    r_b2 = CaseEvalRecord("c2", True, True, True, 100.0, 10.0, 50.0)
+    r_b3 = CaseEvalRecord("c3", True, True, True, 100.0, 10.0, 50.0)
+
+    with pytest.raises(ValueError, match="Duplicate case_id.*records_a"):
+        compute_mcnemar_test([r_a1, r_a1], [r_b1, r_b2])
+
+    with pytest.raises(ValueError, match="Duplicate case_id.*records_b"):
+        compute_mcnemar_test([r_a1, r_a2], [r_b1, r_b1])
+
+    with pytest.raises(ValueError, match="Mismatched case_id sets"):
+        compute_mcnemar_test([r_a1, r_a2], [r_b1, r_b2, r_b3])
+
+    res = compute_mcnemar_test([r_a1, r_a2], [r_b1, r_b2, r_b3], strict=False)
+    assert res.n_paired == 2
+    assert res.b_only_a_correct == 1
+    assert res.c_only_b_correct == 1
