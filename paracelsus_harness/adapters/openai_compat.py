@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import email.utils
+import math
 import time
+from datetime import UTC, datetime
 from types import TracebackType
 from typing import Any, Literal
 from urllib.parse import urlparse
@@ -14,7 +17,28 @@ from paracelsus_harness.models import TurnMetrics
 
 BackendProfile = Literal["llama_server", "openai_strict"]
 _MAX_RESPONSE_BYTES = 2 * 1024 * 1024  # 2 MiB hard upper bound on response body
-_RETRYABLE_STATUS_CODES = frozenset({502, 503, 504})
+_RETRYABLE_STATUS_CODES = frozenset({429, 502, 503, 504})
+_MAX_RETRY_AFTER_SEC = 60.0
+
+
+def _parse_retry_after_seconds(header_value: str | None) -> float | None:
+    """Parse HTTP Retry-After header (delta-seconds or HTTP-date) into non-negative seconds."""
+    if not header_value or not header_value.strip():
+        return None
+    raw = header_value.strip()
+    try:
+        secs = float(raw)
+        return secs if math.isfinite(secs) and secs >= 0.0 else None
+    except ValueError:
+        pass
+    try:
+        dt = email.utils.parsedate_to_datetime(raw)
+    except (TypeError, ValueError):
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    delta = (dt - datetime.now(UTC)).total_seconds()
+    return max(0.0, delta)
 
 
 def _validate_base_url(base_url: str) -> str:
@@ -139,8 +163,17 @@ class OpenAICompatibleAdapter:
                 continue
 
             if response.status_code in _RETRYABLE_STATUS_CODES and attempt + 1 < self.max_retries:
-                if self.retry_backoff_sec > 0:
-                    time.sleep(self.retry_backoff_sec * (2**attempt))
+                if response.status_code == 429:
+                    ra = _parse_retry_after_seconds(response.headers.get("Retry-After"))
+                    delay = (
+                        min(ra, _MAX_RETRY_AFTER_SEC)
+                        if ra is not None
+                        else self.retry_backoff_sec * (2**attempt)
+                    )
+                else:
+                    delay = self.retry_backoff_sec * (2**attempt)
+                if delay > 0:
+                    time.sleep(delay)
                 continue
             break
 
@@ -170,13 +203,25 @@ class OpenAICompatibleAdapter:
         raw_usage = body.get("usage")
         usage: dict[str, Any] = raw_usage if isinstance(raw_usage, dict) else {}
 
-        prompt_tokens = int(
-            timings.get("prompt_n", usage.get("prompt_tokens", 0)) or 0
-        )
+        if timings.get("cache_n") is not None:
+            cached_tokens = int(timings["cache_n"] or 0)
+        elif isinstance(usage.get("prompt_tokens_details"), dict):
+            cached_tokens = int(usage["prompt_tokens_details"].get("cached_tokens", 0) or 0)
+        else:
+            cached_tokens = 0
+
+        usage_prompt = int(usage.get("prompt_tokens", 0) or 0)
+        timings_prompt = int(timings.get("prompt_n", 0) or 0)
+        if usage_prompt > 0:
+            prompt_tokens = max(usage_prompt, cached_tokens)
+        elif timings_prompt > 0 or cached_tokens > 0:
+            prompt_tokens = timings_prompt + cached_tokens
+        else:
+            prompt_tokens = 0
+
         completion_tokens = int(
             timings.get("predicted_n", usage.get("completion_tokens", 0)) or 0
         )
-        cached_tokens = int(timings.get("cache_n", 0) or 0)
         prefill_ms = float(timings.get("prompt_ms", 0.0) or 0.0)
         decode_ms = float(timings.get("predicted_ms", 0.0) or 0.0)
         decode_tok_s = float(timings.get("predicted_per_second", 0.0) or 0.0)

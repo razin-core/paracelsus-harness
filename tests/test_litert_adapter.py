@@ -523,6 +523,141 @@ def test_litert_l06_l07_l08_l09_hardening(tmp_path: Any) -> None:
             )
 
 
+def test_litert_adapter_rejects_nonempty_history_on_new_conversation() -> None:
+    fake_mod = _make_fake_litert_module()
+    fake_engine = _FakeEngine([_bmi_json(1.80, "m"), _bmi_json(1.80, "m")])
+    with LiteRTAdapter(
+        "medgemma-2-e4b-it.litertlm",
+        engine=fake_engine,
+        litert_module=fake_mod,
+    ) as adapter:
+        # Calling complete() with history_prefix without an active conversation -> ValueError
+        with pytest.raises(ValueError, match="prior history message"):
+            adapter.complete(
+                [
+                    {"role": "system", "content": "sys"},
+                    {"role": "user", "content": "turn 0"},
+                    {"role": "assistant", "content": "{}"},
+                    {"role": "user", "content": "repair turn"},
+                ],
+                json_schema={"type": "object"},
+            )
+
+        # Active conversation with changed temperature forces need_new_conv=True -> ValueError
+        adapter.set_context("c1", turn_index=0)
+        resp0 = adapter.complete(
+            [{"role": "system", "content": "sys"}, {"role": "user", "content": "turn 0"}],
+            json_schema={"type": "object"},
+            temperature=0.0,
+        )
+        adapter.set_context("c1", turn_index=1)
+        with pytest.raises(ValueError, match="prior history message"):
+            adapter.complete(
+                [
+                    {"role": "system", "content": "sys"},
+                    {"role": "user", "content": "turn 0"},
+                    {"role": "assistant", "content": resp0.raw_text},
+                    {"role": "user", "content": "repair turn"},
+                ],
+                json_schema={"type": "object"},
+                temperature=0.5,
+            )
+
+
+def test_litert_adapter_total_latency_includes_create_conversation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_mod = _make_fake_litert_module()
+    fake_engine = _FakeEngine([_bmi_json(1.80, "m")])
+    # perf_counter() ticks: t0=10.0, end=10.35 -> 350.0 ms (includes create_conversation)
+    ticks = iter([10.0, 10.35])
+    monkeypatch.setattr(
+        "paracelsus_harness.adapters.litert_lm.time.perf_counter",
+        lambda: next(ticks),
+    )
+
+    with LiteRTAdapter(
+        "medgemma-2-e4b-it.litertlm",
+        engine=fake_engine,
+        litert_module=fake_mod,
+    ) as adapter:
+        resp = adapter.complete(
+            [{"role": "system", "content": "sys"}, {"role": "user", "content": "note"}],
+            json_schema={"type": "object"},
+        )
+        assert resp.metrics.total_latency_ms == pytest.approx(350.0)
+
+
+@pytest.mark.parametrize(
+    "bad_message",
+    [
+        {"unexpected": 123},
+        {"content": [{"type": "image", "data": b"xyz"}]},
+    ],
+)
+def test_litert_adapter_unexpected_message_shape_fail_closed_in_engine(bad_message: Any) -> None:
+    fake_mod = _make_fake_litert_module()
+
+    class _WeirdConversation:
+        def __init__(self, create_kwargs: dict[str, Any]) -> None:
+            self.create_kwargs = create_kwargs
+            self.closed = False
+
+        def send_message(self, _message: str, **_kwargs: Any) -> Any:
+            return bad_message
+
+        def get_benchmark_info(self) -> _FakeBenchmarkInfo:
+            return _FakeBenchmarkInfo()
+
+        def close(self) -> None:
+            self.closed = True
+
+    class _WeirdEngine:
+        def __init__(self) -> None:
+            self.conversations: list[_WeirdConversation] = []
+
+        def create_conversation(self, **kwargs: Any) -> _WeirdConversation:
+            conv = _WeirdConversation(kwargs)
+            self.conversations.append(conv)
+            return conv
+
+    fake_engine = _WeirdEngine()
+    with LiteRTAdapter(
+        "medgemma-2-e4b-it.litertlm",
+        engine=fake_engine,
+        litert_module=fake_mod,
+    ) as adapter:
+        engine = ParacelsusEngine(adapter, model_id="litert", max_repair_turns=2)
+        out = engine.run_case(
+            case_id="shape_err",
+            calculator_id="bmi",
+            patient_note="Weight 80 kg, height 180 cm.",
+        )
+        assert out.outcome == "ABSTAIN"
+        assert len(out.turns) == 1
+        assert fake_engine.conversations[0].closed is True
+        assert any(
+            v.code == "adapter_terminal_error" and "UNEXPECTED_MESSAGE_SHAPE" in v.message
+            for v in out.turns[0].guard_result.violations
+        )
+
+
+def test_litert_adapter_empty_string_is_not_unexpected_shape() -> None:
+    fake_mod = _make_fake_litert_module()
+    fake_engine = _FakeEngine([""])
+    with LiteRTAdapter(
+        "medgemma-2-e4b-it.litertlm",
+        engine=fake_engine,
+        litert_module=fake_mod,
+    ) as adapter:
+        resp = adapter.complete(
+            [{"role": "system", "content": "sys"}, {"role": "user", "content": "note"}],
+            json_schema={"type": "object"},
+        )
+        assert resp.raw_text == ""
+        assert resp.terminal_error_code is None
+
+
 @pytest.mark.litert_live
 def test_litert_live_smoke_all_12_schemas() -> None:
     model_path = os.environ.get("PARACELSUS_LITERT_MODEL")

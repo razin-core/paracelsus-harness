@@ -81,19 +81,23 @@ def _classify_terminal_runtime_error(exc: RuntimeError) -> str | None:
     return None
 
 
-def _extract_message_text(message: Any) -> str:
-    """Extract raw assistant text from a LiteRT-LM Message or mapping without repr fallbacks."""
+def _extract_message_text_checked(message: Any) -> tuple[str, bool]:
+    """Extract raw assistant text from a LiteRT-LM Message and report shape validity."""
     if isinstance(message, str):
-        return message
+        return message, True
     content: Any = None
+    has_content = False
     if isinstance(message, dict):
-        content = message.get("content")
+        if "content" in message:
+            has_content = True
+            content = message.get("content")
     elif hasattr(message, "content"):
+        has_content = True
         content = message.content
 
-    if isinstance(content, str):
-        return content
-    if isinstance(content, list):
+    if has_content and isinstance(content, str):
+        return content, True
+    if has_content and isinstance(content, list):
         parts: list[str] = []
         unexpected_count = 0
         for item in content:
@@ -110,13 +114,20 @@ def _extract_message_text(message: Any) -> str:
                 "LiteRT message contained %d non-text content block(s); ignoring them.",
                 unexpected_count,
             )
-        return "".join(parts)
+            if not parts:
+                return "", False
+        return "".join(parts), True
 
     logger.warning(
         "LiteRT message had unexpected structure (%s); returning empty text.",
         type(message).__name__,
     )
-    return ""
+    return "", False
+
+
+def _extract_message_text(message: Any) -> str:
+    """Extract raw assistant text from a LiteRT-LM Message or mapping without repr fallbacks."""
+    return _extract_message_text_checked(message)[0]
 
 
 def _zero_metrics(total_latency_ms: float) -> TurnMetrics:
@@ -395,6 +406,15 @@ class LiteRTAdapter:
                 or history_prefix != self._active_history
             )
 
+            if need_new_conv and history_prefix:
+                raise ValueError(
+                    f"LiteRTAdapter cannot initialize a new conversation with "
+                    f"{len(history_prefix)} prior history message(s): LiteRT-LM conversations do "
+                    "not support replaying arbitrary multi-turn history. Keep case_id, "
+                    "system_prompt, constrained mode, temperature, and max_tokens consistent "
+                    "across repair turns via set_context()."
+                )
+
             t0 = time.perf_counter()
             if need_new_conv:
                 self._close_conversation()
@@ -429,7 +449,7 @@ class LiteRTAdapter:
                 self._active_constrained = wants_constrained
                 self._active_temperature = temperature
                 self._active_max_tokens = max_tokens
-                self._active_history = list(history_prefix)
+                self._active_history = []
 
             assert self._conversation is not None
             send_kwargs: dict[str, Any] = {
@@ -444,13 +464,12 @@ class LiteRTAdapter:
                         window_size=self.no_repeat_ngram_window,
                     )
 
-            t_send = time.perf_counter()
             try:
                 raw_message = self._conversation.send_message(user_payload, **send_kwargs)
             except RuntimeError as exc:
                 code = _classify_terminal_runtime_error(exc)
                 if code is not None:
-                    elapsed_ms = (time.perf_counter() - t_send) * 1000.0
+                    elapsed_ms = (time.perf_counter() - t0) * 1000.0
                     logger.warning("LiteRT send_message failed fail-closed (%s).", code)
                     self._close_conversation()
                     return AdapterResponse(
@@ -461,9 +480,18 @@ class LiteRTAdapter:
                         model_sha256=self.model_sha256,
                     )
                 raise
-            elapsed_ms = (time.perf_counter() - t_send) * 1000.0
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
 
-            raw_text = _extract_message_text(raw_message)
+            raw_text, shape_ok = _extract_message_text_checked(raw_message)
+            if not shape_ok:
+                self._close_conversation()
+                return AdapterResponse(
+                    raw_text="",
+                    metrics=_zero_metrics(elapsed_ms),
+                    llama_server_version=self._runtime_version,
+                    terminal_error_code="UNEXPECTED_MESSAGE_SHAPE",
+                    model_sha256=self.model_sha256,
+                )
             metrics = _extract_turn_metrics(self._conversation, elapsed_ms)
             self._active_history.append(("user", user_payload))
             self._active_history.append(("assistant", raw_text))

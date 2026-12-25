@@ -95,11 +95,46 @@ def mcnemar_exact_pvalue(b: int, c: int) -> float:
 def compute_mcnemar_test(
     records_a: list[CaseEvalRecord],
     records_b: list[CaseEvalRecord],
+    *,
+    strict: bool = True,
 ) -> McNemarResult:
     """Compute exact two-sided McNemar test on overall correctness for shared case_ids."""
-    a_by_id = {r.case_id: (r.answered and r.is_correct) for r in records_a}
-    b_by_id = {r.case_id: (r.answered and r.is_correct) for r in records_b}
-    shared = sorted(set(a_by_id.keys()) & set(b_by_id.keys()))
+    a_by_id: dict[str, bool] = {}
+    dup_a: list[str] = []
+    for r in records_a:
+        if r.case_id in a_by_id:
+            dup_a.append(r.case_id)
+        else:
+            a_by_id[r.case_id] = r.answered and r.is_correct
+    if dup_a:
+        raise ValueError(
+            f"Duplicate case_id(s) in records_a: {sorted(set(dup_a))[:10]}"
+        )
+
+    b_by_id: dict[str, bool] = {}
+    dup_b: list[str] = []
+    for r in records_b:
+        if r.case_id in b_by_id:
+            dup_b.append(r.case_id)
+        else:
+            b_by_id[r.case_id] = r.answered and r.is_correct
+    if dup_b:
+        raise ValueError(
+            f"Duplicate case_id(s) in records_b: {sorted(set(dup_b))[:10]}"
+        )
+
+    keys_a = set(a_by_id.keys())
+    keys_b = set(b_by_id.keys())
+    if strict and keys_a != keys_b:
+        missing_in_b = sorted(keys_a - keys_b)
+        missing_in_a = sorted(keys_b - keys_a)
+        raise ValueError(
+            "Mismatched case_id sets in compute_mcnemar_test (strict=True): "
+            f"{len(missing_in_b)} missing in records_b ({missing_in_b[:5]}), "
+            f"{len(missing_in_a)} missing in records_a ({missing_in_a[:5]})."
+        )
+
+    shared = sorted(keys_a & keys_b)
     only_a = 0
     only_b = 0
     for cid in shared:
@@ -231,8 +266,8 @@ def compute_eval_metrics(
     )
 
     latencies = [r.total_latency_ms for r in records]
-    prefills = [r.prefill_ms for r in records]
-    tok_s = [r.decode_tok_s for r in records]
+    prefills = [r.prefill_ms for r in records if r.prefill_ms > 0.0]
+    tok_s = [r.decode_tok_s for r in records if r.decode_tok_s > 0.0]
     ram_values = [r.peak_ram_mb for r in records if r.peak_ram_mb is not None]
 
     return EvalMetrics(
