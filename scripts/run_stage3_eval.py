@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Stage 3 One-Shot Holdout, External OOD & Synthetic Unanswerable Eval Runner (GBNF + K=2 Repair).
 
-Runs against an OpenAI-compatible `llama-server` endpoint with strict GBNF JSON schema,
---no-enable-thinking, temperature=0.0, line-by-line JSONL flush, --resume by case_id,
-and mandatory 5-case eval_dev GGUF sanity gate before holdout.
+Supports both OpenAI-compatible servers (`llama-server`, vLLM) and in-process LiteRT-LM
+(`.litertlm` on CPU/GPU/NPU), with line-by-line JSONL flush+fsync, strict idempotent
+--resume by case_id, optional --case-ids/--limit filtering, and 5-case sanity gate.
 """
 
 from __future__ import annotations
@@ -11,12 +11,16 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import subprocess
 import time
+from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
+from paracelsus_harness.adapters.base import ModelAdapter
+from paracelsus_harness.adapters.litert_lm import LiteRTAdapter, LiteRTBackendName
 from paracelsus_harness.adapters.openai_compat import OpenAICompatibleAdapter
 from paracelsus_harness.engine import ParacelsusEngine
 from paracelsus_harness.eval.dataset import load_holdout_cases
@@ -53,19 +57,98 @@ def _git_sha() -> str:
 
 
 def _load_existing_case_ids(path: Path) -> set[str]:
+    """Read completed case_ids from an existing JSONL file, failing closed on corruption/dups."""
     if not path.is_file():
         return set()
     seen: set[str] = set()
-    for line in path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        try:
-            row = json.loads(line)
-            if row.get("case_id"):
-                seen.add(str(row["case_id"]))
-        except Exception:
-            continue
+    with path.open("r", encoding="utf-8") as fh:
+        for lineno, raw_line in enumerate(fh, start=1):
+            stripped = raw_line.strip()
+            if not stripped:
+                continue
+            try:
+                row = json.loads(stripped)
+            except json.JSONDecodeError as exc:
+                raise ValueError(
+                    f"Corrupt or truncated JSONL at {path}:{lineno} ({exc.msg}). "
+                    "Remove or repair the incomplete line before running with --resume."
+                ) from exc
+            if not isinstance(row, dict) or not row.get("case_id"):
+                raise ValueError(
+                    f"Invalid JSONL record without case_id at {path}:{lineno}. "
+                    "Repair the file before running with --resume."
+                )
+            cid = str(row["case_id"])
+            if cid in seen:
+                raise ValueError(
+                    f"Duplicate case_id {cid!r} detected in existing JSONL {path}:{lineno}. "
+                    "Deduplicate the file before running with --resume."
+                )
+            seen.add(cid)
     return seen
+
+
+def _parse_case_ids(raw: str | None) -> list[str] | None:
+    if raw is None:
+        return None
+    ids = [part.strip() for part in raw.split(",") if part.strip()]
+    return ids or None
+
+
+def _filter_cases(
+    cases: list[dict[str, Any]],
+    *,
+    case_ids: list[str] | None,
+    limit: int | None,
+) -> list[dict[str, Any]]:
+    filtered = cases
+    if case_ids is not None:
+        wanted = set(case_ids)
+        filtered = [c for c in filtered if str(c["case_id"]) in wanted]
+    if limit is not None:
+        filtered = filtered[: max(0, limit)]
+    return filtered
+
+
+def _resolve_runtime_options(args: argparse.Namespace) -> tuple[int, bool]:
+    if args.backend == "litert":
+        eff_max_tokens = 1024 if args.max_tokens is None else int(args.max_tokens)
+        eff_include_max_length = (
+            False if args.include_max_length is None else bool(args.include_max_length)
+        )
+    else:
+        eff_max_tokens = 2048 if args.max_tokens is None else int(args.max_tokens)
+        eff_include_max_length = (
+            True if args.include_max_length is None else bool(args.include_max_length)
+        )
+    return eff_max_tokens, eff_include_max_length
+
+
+def _build_adapter(args: argparse.Namespace) -> AbstractContextManager[ModelAdapter]:
+    if args.backend == "openai":
+        if not args.model:
+            raise ValueError("--model is required when --backend openai.")
+        return OpenAICompatibleAdapter(
+            base_url=args.base_url,
+            model=args.model,
+            timeout_sec=args.timeout_sec,
+            backend_profile="llama_server",
+        )
+    if args.backend == "litert":
+        model_path = args.litert_model or (Path(args.model) if args.model else None)
+        if model_path is None:
+            raise ValueError("--litert-model (or --model) is required when --backend litert.")
+        ngram_size = None if args.litert_ngram_size == 0 else int(args.litert_ngram_size)
+        return LiteRTAdapter(
+            model_path=model_path,
+            backend=cast(LiteRTBackendName, args.litert_device),
+            max_num_tokens=int(args.litert_max_num_tokens),
+            cache_dir=args.litert_cache_dir,
+            no_repeat_ngram_size=ngram_size,
+            no_repeat_ngram_window=int(args.litert_ngram_window),
+            compute_sha256=not bool(args.skip_model_sha256),
+        )
+    raise ValueError(f"Unsupported backend: {args.backend!r}")
 
 
 def _classify_block(calculator_id: str, suite: str) -> str:
@@ -162,6 +245,13 @@ def _extract_turn_record(
         except Exception:
             reward_val = None
 
+    terminal_error_code = out.terminal_error_code
+    total_latency_ms = sum(t.metrics.total_latency_ms for t in turns)
+    prefill_ms = t0.metrics.prefill_ms if t0 else 0.0
+    decode_tok_s = t0.metrics.decode_tok_s if t0 else 0.0
+    prompt_tokens = t0.metrics.prompt_tokens if t0 else 0
+    completion_tokens = sum(t.metrics.completion_tokens for t in turns)
+
     return {
         "case_id": out.case_id,
         "calculator": calculator_id,
@@ -175,6 +265,14 @@ def _extract_turn_record(
         "num_turns_used": num_turns,
         "repaired_from_turn0": repaired_from_turn0,
         "wall_time_sec": round(wall_time_sec, 3),
+        "terminal_error_code": terminal_error_code,
+        "total_latency_ms": round(total_latency_ms, 3),
+        "prefill_ms": round(prefill_ms, 3),
+        "decode_tok_s": round(decode_tok_s, 3),
+        "prompt_tokens": prompt_tokens,
+        "completion_tokens": completion_tokens,
+        "llama_server_version": out.provenance.llama_server_version,
+        "guard_version": out.provenance.guard_version,
         "exact_match": exact_match,
         "tolerance_match": tolerance_match,
         "false_answer_on_unanswerable": false_answer_on_unans,
@@ -203,6 +301,7 @@ def _run_suite_cases(
     suite: str,
     out_path: Path,
     resume: bool,
+    max_tokens: int | None = None,
 ) -> list[dict[str, Any]]:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     seen = _load_existing_case_ids(out_path) if resume else set()
@@ -216,15 +315,18 @@ def _run_suite_cases(
             if cid in seen:
                 continue
             t0 = time.perf_counter()
-            out = engine.run_case(
-                case_id=cid,
-                calculator_id=str(c["calculator_id"]),
-                patient_note=str(c["patient_note"]),
-                question=str(c.get("question") or ""),
-                temporal_mode="admission_baseline",
-                missing_criterion_policy=c.get("missing_criterion_policy", "strict_clinical"),
-                mode="eval",
-            )
+            run_kwargs: dict[str, Any] = {
+                "case_id": cid,
+                "calculator_id": str(c["calculator_id"]),
+                "patient_note": str(c["patient_note"]),
+                "question": str(c.get("question") or ""),
+                "temporal_mode": "admission_baseline",
+                "missing_criterion_policy": c.get("missing_criterion_policy", "strict_clinical"),
+                "mode": "eval",
+            }
+            if max_tokens is not None:
+                run_kwargs["max_tokens"] = max_tokens
+            out = engine.run_case(**run_kwargs)
             dt = time.perf_counter() - t0
             rec = _extract_turn_record(
                 out=out,
@@ -240,11 +342,14 @@ def _run_suite_cases(
             )
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
             fh.flush()
+            os.fsync(fh.fileno())
+            seen.add(cid)
             records.append(rec)
             print(
                 f"[{suite} {idx:03d}/{len(cases):03d}] {cid} ({c['calculator_id']}): "
                 f"t0={rec['turn0_verdict']} -> final={rec['final_verdict']} "
-                f"turns={rec['num_turns_used']} dt={dt:.1f}s",
+                f"turns={rec['num_turns_used']} dt={dt:.1f}s "
+                f"tok/s={rec['decode_tok_s']:.2f} err={rec['terminal_error_code']}",
                 flush=True,
             )
     return records
@@ -342,13 +447,30 @@ def main(argv: list[str] | None = None) -> int:
         choices=("sanity5", "synthetic_unans", "external_ood", "holdout", "all"),
         required=True,
     )
+    parser.add_argument("--backend", choices=("openai", "litert"), default="openai")
     parser.add_argument("--base-url", default="http://127.0.0.1:8080")
-    parser.add_argument("--model", required=True)
+    parser.add_argument("--model", default=None)
     parser.add_argument("--model-label", required=True)
     parser.add_argument("--output-dir", type=Path, required=True)
     parser.add_argument("--max-repair-turns", type=int, default=2)
     parser.add_argument("--timeout-sec", type=float, default=180.0)
     parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--case-ids", default=None, help="Optional comma-separated case_id filter.")
+    parser.add_argument("--limit", type=int, default=None, help="Optional max cases per suite.")
+    parser.add_argument("--litert-model", type=Path, default=None)
+    parser.add_argument("--litert-device", choices=("cpu", "gpu", "npu"), default="cpu")
+    parser.add_argument("--litert-max-num-tokens", type=int, default=8192)
+    parser.add_argument("--litert-ngram-size", type=int, default=6)
+    parser.add_argument("--litert-ngram-window", type=int, default=16)
+    parser.add_argument("--litert-cache-dir", type=Path, default=None)
+    parser.add_argument("--skip-model-sha256", action="store_true")
+    parser.add_argument("--max-tokens", type=int, default=None)
+    parser.add_argument(
+        "--include-max-length",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Include maxLength in JSON Schema (default: False for litert, True for openai).",
+    )
     parser.add_argument("--gguf-path", type=Path, default=None)
     parser.add_argument("--gguf-quant", default="Q8_0")
     parser.add_argument("--adapter-path", type=Path, default=None)
@@ -379,6 +501,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    eff_max_tokens, eff_include_max_length = _resolve_runtime_options(args)
+    case_ids = _parse_case_ids(args.case_ids)
+
     def _pkg_ver(name: str) -> str | None:
         import importlib.metadata
 
@@ -388,22 +513,34 @@ def main(argv: list[str] | None = None) -> int:
             return None
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
+    effective_model = (
+        str(args.litert_model) if args.backend == "litert" and args.litert_model else args.model
+    )
     manifest = {
+        "backend": args.backend,
         "model_label": args.model_label,
-        "model": args.model,
+        "model": effective_model,
         "git_sha": _git_sha(),
         "gguf_path": str(args.gguf_path) if args.gguf_path else None,
-        "gguf_quant": args.gguf_quant,
+        "gguf_quant": args.gguf_quant if args.backend == "openai" else None,
         "gguf_sha256": _sha256_file(args.gguf_path),
         "adapter_path": str(args.adapter_path) if args.adapter_path else None,
         "adapter_sha256": _sha256_file(
             args.adapter_path / "adapter_model.safetensors" if args.adapter_path else None
         ),
-        "llama_server_version": args.llama_server_version,
+        "litert_device": args.litert_device if args.backend == "litert" else None,
+        "litert_max_num_tokens": args.litert_max_num_tokens if args.backend == "litert" else None,
+        "litert_ngram_size": args.litert_ngram_size if args.backend == "litert" else None,
+        "litert_ngram_window": args.litert_ngram_window if args.backend == "litert" else None,
+        "litert_cache_dir": str(args.litert_cache_dir) if args.litert_cache_dir else None,
+        "litert_lm_version": _pkg_ver("litert-lm"),
+        "llama_server_version": args.llama_server_version if args.backend == "openai" else None,
         "transformers_version": _pkg_ver("transformers"),
         "peft_version": _pkg_ver("peft"),
         "torch_version": _pkg_ver("torch"),
         "max_repair_turns": args.max_repair_turns,
+        "max_tokens": eff_max_tokens,
+        "include_max_length": eff_include_max_length,
         "temperature_turn0": 0.0,
         "enable_thinking": False,
         "timestamp_utc": datetime.now(UTC).isoformat(),
@@ -412,22 +549,65 @@ def main(argv: list[str] | None = None) -> int:
         json.dumps(manifest, indent=2) + "\n", encoding="utf-8"
     )
 
-    with OpenAICompatibleAdapter(
-        base_url=args.base_url,
-        model=args.model,
-        timeout_sec=args.timeout_sec,
-        backend_profile="llama_server",
-    ) as adapter:
+    if args.suite != "sanity5":
+        suites = (
+            ("synthetic_unans", "external_ood", "holdout")
+            if args.suite == "all"
+            else (args.suite,)
+        )
+        suite_cases_map: dict[str, list[dict[str, Any]]] = {}
+        matched_ids: set[str] = set()
+        for sname in suites:
+            if sname == "synthetic_unans":
+                raw_cases = _load_synthetic_unans_cases()
+            elif sname == "external_ood":
+                raw_cases = _load_external_ood_cases()
+            else:
+                raw_cases = _load_holdout_suite_cases(args.test_csv, args.split_manifest)
+            filtered = _filter_cases(raw_cases, case_ids=case_ids, limit=args.limit)
+            if filtered:
+                suite_cases_map[sname] = filtered
+                matched_ids.update(str(c["case_id"]) for c in filtered)
+        if case_ids is not None:
+            missing_ids = [cid for cid in case_ids if cid not in matched_ids]
+            if missing_ids:
+                print(
+                    f"[FATAL] Unknown --case-ids for suite={args.suite}: {missing_ids}",
+                    flush=True,
+                )
+                return 2
+        if args.resume:
+            pending_total = 0
+            for sname, scases in suite_cases_map.items():
+                seen = _load_existing_case_ids(args.output_dir / f"{sname}.jsonl")
+                pending_total += sum(1 for c in scases if str(c["case_id"]) not in seen)
+            if pending_total == 0:
+                print(
+                    "[resume] All requested cases already completed (0 new model calls).",
+                    flush=True,
+                )
+                return 0
+
+    with _build_adapter(args) as adapter:
         if args.suite == "sanity5":
             engine0 = ParacelsusEngine(
-                adapter=adapter, model_id=args.model_label, max_repair_turns=0
+                adapter=adapter,
+                model_id=args.model_label,
+                max_repair_turns=0,
+                include_max_length=eff_include_max_length,
+            )
+            sanity_cases = _filter_cases(
+                _load_sanity5_cases(args.dev_eval_dataset),
+                case_ids=case_ids,
+                limit=args.limit,
             )
             recs = _run_suite_cases(
                 engine=engine0,
-                cases=_load_sanity5_cases(args.dev_eval_dataset),
+                cases=sanity_cases,
                 suite="sanity5",
                 out_path=args.output_dir / "sanity5.jsonl",
                 resume=False,
+                max_tokens=eff_max_tokens,
             )
             valid_n = sum(1 for r in recs if r["valid_json_turn0"])
             print(f"[sanity5] valid_json={valid_n}/{len(recs)}", flush=True)
@@ -484,25 +664,16 @@ def main(argv: list[str] | None = None) -> int:
             adapter=adapter,
             model_id=args.model_label,
             max_repair_turns=args.max_repair_turns,
+            include_max_length=eff_include_max_length,
         )
-        suites = (
-            ("synthetic_unans", "external_ood", "holdout")
-            if args.suite == "all"
-            else (args.suite,)
-        )
-        for sname in suites:
-            if sname == "synthetic_unans":
-                cases = _load_synthetic_unans_cases()
-            elif sname == "external_ood":
-                cases = _load_external_ood_cases()
-            else:
-                cases = _load_holdout_suite_cases(args.test_csv, args.split_manifest)
+        for sname, scases in suite_cases_map.items():
             _run_suite_cases(
                 engine=engine,
-                cases=cases,
+                cases=scases,
                 suite=sname,
                 out_path=args.output_dir / f"{sname}.jsonl",
                 resume=args.resume,
+                max_tokens=eff_max_tokens,
             )
     return 0
 
