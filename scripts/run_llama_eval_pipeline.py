@@ -562,12 +562,18 @@ def main(argv: list[str] | None = None) -> int:
         )
         unans_n = len(load_spec_json("synthetic_anthropometry_unanswerable.json")["cases"])
         ood_n = len(load_external_ood_cohort())
-        holdout_n = len(
-            load_holdout_cases(
-                test_csv=REPO_ROOT / "data/medcalc_bench_verified/test_data.csv",
-                manifest_path=REPO_ROOT / "data/medcalc_bench_verified/split_manifest.json",
-                include_note=False,
+        test_csv = REPO_ROOT / "data/medcalc_bench_verified/test_data.csv"
+        manifest_path = REPO_ROOT / "data/medcalc_bench_verified/split_manifest.json"
+        holdout_n: int | str = (
+            len(
+                load_holdout_cases(
+                    test_csv=test_csv,
+                    manifest_path=manifest_path,
+                    include_note=False,
+                )
             )
+            if test_csv.is_file() and manifest_path.is_file()
+            else "not_present_in_checkout"
         )
         plan_cmd = build_llama_server_command(
             server_bin=args.llama_bin_dir / "llama-server",
