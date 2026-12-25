@@ -250,6 +250,7 @@ def _extract_turn_record(
     prefill_ms = t0.metrics.prefill_ms if t0 else 0.0
     decode_tok_s = t0.metrics.decode_tok_s if t0 else 0.0
     prompt_tokens = t0.metrics.prompt_tokens if t0 else 0
+    cached_tokens = t0.metrics.cached_tokens if t0 else 0
     completion_tokens = sum(t.metrics.completion_tokens for t in turns)
 
     return {
@@ -270,6 +271,7 @@ def _extract_turn_record(
         "prefill_ms": round(prefill_ms, 3),
         "decode_tok_s": round(decode_tok_s, 3),
         "prompt_tokens": prompt_tokens,
+        "cached_tokens": cached_tokens,
         "completion_tokens": completion_tokens,
         "llama_server_version": out.provenance.llama_server_version,
         "gguf_sha256": out.provenance.gguf_sha256,
@@ -517,6 +519,7 @@ def main(argv: list[str] | None = None) -> int:
     effective_model = (
         str(args.litert_model) if args.backend == "litert" and args.litert_model else args.model
     )
+    gguf_sha = None if args.skip_model_sha256 else _sha256_file(args.gguf_path)
     manifest = {
         "backend": args.backend,
         "model_label": args.model_label,
@@ -524,7 +527,7 @@ def main(argv: list[str] | None = None) -> int:
         "git_sha": _git_sha(),
         "gguf_path": str(args.gguf_path) if args.gguf_path else None,
         "gguf_quant": args.gguf_quant if args.backend == "openai" else None,
-        "gguf_sha256": _sha256_file(args.gguf_path),
+        "gguf_sha256": gguf_sha,
         "adapter_path": str(args.adapter_path) if args.adapter_path else None,
         "adapter_sha256": _sha256_file(
             args.adapter_path / "adapter_model.safetensors" if args.adapter_path else None
@@ -590,7 +593,7 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
 
     with _build_adapter(args) as adapter:
-        adapter_sha = getattr(adapter, "model_sha256", None)
+        adapter_sha = getattr(adapter, "model_sha256", None) or gguf_sha
         if args.suite == "sanity5":
             engine0 = ParacelsusEngine(
                 adapter=adapter,

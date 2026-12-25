@@ -8,6 +8,7 @@ Supports both OpenAI-compatible servers (`llama-server`, vLLM) and LiteRT-LM
 from __future__ import annotations
 
 import argparse
+import hashlib
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any, cast
@@ -25,6 +26,16 @@ from paracelsus_harness.eval.external_ood import (
     summarize_external_ood_outputs,
 )
 from paracelsus_harness.models import EngineOutput
+
+
+def _sha256_file(path: Path | None) -> str | None:
+    if path is None or not path.is_file():
+        return None
+    h = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 
 def _load_existing_traces(path: Path) -> tuple[list[EngineOutput], set[str]]:
@@ -122,6 +133,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--litert-ngram-size", type=int, default=6)
     parser.add_argument("--litert-ngram-window", type=int, default=16)
     parser.add_argument("--litert-cache-dir", type=Path, default=None)
+    parser.add_argument("--gguf-path", type=Path, default=None)
     parser.add_argument("--skip-model-sha256", action="store_true")
     parser.add_argument("--max-tokens", type=int, default=None)
     parser.add_argument(
@@ -180,6 +192,7 @@ def main(argv: list[str] | None = None) -> int:
         display_model_id = args.model_id or (
             Path(args.model).name if args.backend == "litert" else args.model
         )
+        gguf_sha = None if args.skip_model_sha256 else _sha256_file(args.gguf_path)
         if pending:
             with _build_adapter(args) as adapter:
                 engine = ParacelsusEngine(
@@ -187,7 +200,7 @@ def main(argv: list[str] | None = None) -> int:
                     model_id=display_model_id,
                     max_repair_turns=args.max_repair_turns,
                     include_max_length=eff_include_max_length,
-                    gguf_sha256=getattr(adapter, "model_sha256", None),
+                    gguf_sha256=getattr(adapter, "model_sha256", None) or gguf_sha,
                 )
                 for idx, case in enumerate(pending, start=1):
                     out = engine.run_case(

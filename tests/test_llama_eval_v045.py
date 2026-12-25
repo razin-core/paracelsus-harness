@@ -1,0 +1,696 @@
+"""Offline tests for v0.4.5 llama-server CLI eval pipeline, Post-v0.3.3 Smoke Suite & launcher."""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from paracelsus_harness import GUARD_VERSION, __version__
+from paracelsus_harness.adapters.base import AdapterResponse
+from paracelsus_harness.adapters.replay import ReplayAdapter
+from paracelsus_harness.calculators.dispatch import CALCULATOR_DISPATCH
+from paracelsus_harness.engine import ParacelsusEngine
+from paracelsus_harness.models import TurnMetrics
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+class _CtxOpenAIStub(ReplayAdapter):
+    def __init__(self, responses: list[str], *, cached_tokens: int = 12) -> None:
+        self._cached = cached_tokens
+        super().__init__(responses=responses)
+
+    def __enter__(self) -> _CtxOpenAIStub:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        return None
+
+    def complete(self, *args: Any, **kwargs: Any) -> AdapterResponse:
+        resp = super().complete(*args, **kwargs)
+        return AdapterResponse(
+            raw_text=resp.raw_text,
+            metrics=TurnMetrics(
+                prompt_tokens=64,
+                completion_tokens=20,
+                cached_tokens=self._cached,
+                prefill_ms=12.0,
+                decode_ms=40.0,
+                total_latency_ms=52.0,
+                decode_tok_s=50.0,
+            ),
+            llama_server_version="llama-server/b5000",
+        )
+
+
+def _valid_bmi_json() -> str:
+    return json.dumps(
+        {
+            "extraction_notes": "ok",
+            "parameters": {
+                "weight": {"status": "present", "raw_quote": "72 kg", "value": 72, "unit": "kg"},
+                "height": {"status": "present", "raw_quote": "180 cm", "value": 180, "unit": "cm"},
+            },
+        }
+    )
+
+
+def _abstain_bmi_json() -> str:
+    return json.dumps(
+        {
+            "extraction_notes": "missing weight",
+            "parameters": {
+                "weight": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "height": {"status": "present", "raw_quote": "175 cm", "value": 175, "unit": "cm"},
+            },
+        }
+    )
+
+
+def test_openai_backend_gguf_sha256_and_resume_in_stage3_and_ood(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import scripts.run_external_ood as ood_mod
+    import scripts.run_stage3_eval as stage3_mod
+
+    dummy_gguf = tmp_path / "dummy.gguf"
+    dummy_gguf.write_bytes(b"gguf-bytes-for-sha256-test")
+    expected_sha = hashlib.sha256(b"gguf-bytes-for-sha256-test").hexdigest()
+
+    stage3_inits = 0
+
+    def _stage3_stub(**kwargs: Any) -> _CtxOpenAIStub:
+        nonlocal stage3_inits
+        stage3_inits += 1
+        return _CtxOpenAIStub([_abstain_bmi_json()] * 4)
+
+    monkeypatch.setattr(stage3_mod, "OpenAICompatibleAdapter", _stage3_stub)
+    out_dir = tmp_path / "stage3_out"
+    argv = [
+        "--suite",
+        "synthetic_unans",
+        "--backend",
+        "openai",
+        "--model",
+        "medgemma-test",
+        "--model-label",
+        "medgemma_test",
+        "--gguf-path",
+        str(dummy_gguf),
+        "--output-dir",
+        str(out_dir),
+        "--case-ids",
+        "synth_bmi_no_weight_01",
+        "--resume",
+    ]
+    assert stage3_mod.main(argv) == 0
+    assert stage3_inits == 1
+    # Idempotent --resume -> 0 new calls
+    assert stage3_mod.main(argv) == 0
+    assert stage3_inits == 1
+
+    rows = [
+        json.loads(ln)
+        for ln in (out_dir / "synthetic_unans.jsonl").read_text(encoding="utf-8").splitlines()
+        if ln.strip()
+    ]
+    assert len(rows) == 1
+    assert rows[0]["final_verdict"] == "ABSTAIN"
+    assert rows[0]["gguf_sha256"] == expected_sha
+    assert rows[0]["cached_tokens"] == 12
+    assert rows[0]["prompt_tokens"] >= rows[0]["cached_tokens"]
+
+    # External OOD runner with --backend openai + --gguf-path
+    ood_inits = 0
+
+    def _ood_stub(**kwargs: Any) -> _CtxOpenAIStub:
+        nonlocal ood_inits
+        ood_inits += 1
+        return _CtxOpenAIStub([_abstain_bmi_json()] * 4)
+
+    monkeypatch.setattr(ood_mod, "OpenAICompatibleAdapter", _ood_stub)
+    ood_out = tmp_path / "ood_out"
+    ood_argv = [
+        "--backend",
+        "openai",
+        "--model",
+        "medgemma-test",
+        "--model-id",
+        "medgemma_ood_sha",
+        "--gguf-path",
+        str(dummy_gguf),
+        "--output-dir",
+        str(ood_out),
+        "--case-ids",
+        "ood_cha2ds2_01",
+        "--resume",
+    ]
+    assert ood_mod.main(ood_argv) == 0
+    assert ood_inits == 1
+    assert ood_mod.main(ood_argv) == 0
+    assert ood_inits == 1
+    trace_lines = [
+        json.loads(ln)
+        for ln in (ood_out / "external_ood_medgemma_ood_sha.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if ln.strip()
+    ]
+    assert len(trace_lines) == 1
+    assert trace_lines[0]["provenance"]["gguf_sha256"] == expected_sha
+
+
+def _scripted_post033_responses() -> dict[str, str]:
+    def _j(params: dict[str, Any]) -> str:
+        return json.dumps({"extraction_notes": "mock", "parameters": params}, ensure_ascii=False)
+
+    return {
+        "post033_v041_bmi_weight_loss_01": _j(
+            {
+                "weight": {
+                    "status": "present",
+                    "raw_quote": "lost 5 kg",
+                    "value": 5,
+                    "unit": "kg",
+                },
+                "height": {
+                    "status": "present",
+                    "raw_quote": "178 cm",
+                    "value": 178,
+                    "unit": "cm",
+                },
+            }
+        ),
+        "post033_v041_bsa_birth_weight_02": _j(
+            {
+                "weight": {
+                    "status": "present",
+                    "raw_quote": "birth weight 3200 g",
+                    "value": 3200,
+                    "unit": "g",
+                },
+                "height": {
+                    "status": "present",
+                    "raw_quote": "167 cm",
+                    "value": 167,
+                    "unit": "cm",
+                },
+            }
+        ),
+        "post033_v041_bmi_loss_with_current_03": _valid_bmi_json(),
+        "post033_v043_delta_gap_neg_bounds_04": _j(
+            {
+                "sodium": {
+                    "status": "present",
+                    "raw_quote": "sodium 136 mEq/L",
+                    "value": 136,
+                    "unit": "mEq/L",
+                },
+                "chloride": {
+                    "status": "present",
+                    "raw_quote": "chloride 112 mEq/L",
+                    "value": 112,
+                    "unit": "mEq/L",
+                },
+                "bicarbonate": {
+                    "status": "present",
+                    "raw_quote": "bicarbonate 18 mEq/L",
+                    "value": 18,
+                    "unit": "mEq/L",
+                },
+            }
+        ),
+        "post033_v043_pao2_fio2_kpa_05": _j(
+            {
+                "pao2": {
+                    "status": "present",
+                    "raw_quote": "PaO2 12 kPa",
+                    "value": 12,
+                    "unit": "kPa",
+                },
+                "fio2": {
+                    "status": "present",
+                    "raw_quote": "40% FiO2",
+                    "value": 40,
+                    "unit": "%",
+                },
+            }
+        ),
+        "post033_v043_maint_fluids_peds_06": _j(
+            {
+                "weight": {
+                    "status": "present",
+                    "raw_quote": "weight 14 kg",
+                    "value": 14,
+                    "unit": "kg",
+                }
+            }
+        ),
+        "post033_v043_gcs_intubated_partial_07": _j(
+            {
+                "eye_opening": {
+                    "status": "present",
+                    "raw_quote": "eye opening 4 (spontaneous)",
+                    "value": "4",
+                },
+                "verbal_response": {
+                    "status": "not_mentioned",
+                    "raw_quote": None,
+                    "value": None,
+                },
+                "motor_response": {
+                    "status": "present",
+                    "raw_quote": "motor response 6 (obeys commands)",
+                    "value": "6",
+                },
+            }
+        ),
+        "post033_v043_qsofa_sepsis_08": _j(
+            {
+                "respiratory_rate": {
+                    "status": "present",
+                    "raw_quote": "respiratory rate 24 breaths/min",
+                    "value": 24,
+                    "unit": "breaths/min",
+                },
+                "sbp": {
+                    "status": "present",
+                    "raw_quote": "blood pressure 94/58 mmHg",
+                    "value": 94,
+                    "unit": "mmHg",
+                },
+                "altered_mentation": {
+                    "status": "present",
+                    "raw_quote": "altered mental status",
+                    "value": True,
+                },
+            }
+        ),
+        "post033_v043_glasgow_blatchford_09": _j(
+            {
+                "bun": {
+                    "status": "present",
+                    "raw_quote": "BUN 25 mg/dL",
+                    "value": 25,
+                    "unit": "mg/dL",
+                },
+                "hemoglobin": {
+                    "status": "present",
+                    "raw_quote": "hemoglobin 11.5 g/dL",
+                    "value": 11.5,
+                    "unit": "g/dL",
+                },
+                "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+                "sbp": {
+                    "status": "present",
+                    "raw_quote": "systolic BP 95 mmHg",
+                    "value": 95,
+                    "unit": "mmHg",
+                },
+                "heart_rate": {
+                    "status": "present",
+                    "raw_quote": "heart rate 105 bpm",
+                    "value": 105,
+                    "unit": "bpm",
+                },
+                "melena": {"status": "present", "raw_quote": "melena", "value": True},
+                "syncope": {"status": "absent", "raw_quote": "No syncope", "value": False},
+                "hepatic_disease": {
+                    "status": "absent",
+                    "raw_quote": "no hepatic disease",
+                    "value": False,
+                },
+                "cardiac_failure": {
+                    "status": "absent",
+                    "raw_quote": "no cardiac failure",
+                    "value": False,
+                },
+            }
+        ),
+        "post033_v044_uk_adult_4kg_trap_10": _j(
+            {
+                "weight": {
+                    "status": "present",
+                    "raw_quote": "вага 4 кг",
+                    "value": 4,
+                    "unit": "кг",
+                },
+                "height": {
+                    "status": "present",
+                    "raw_quote": "зріст 176 см",
+                    "value": 176,
+                    "unit": "см",
+                },
+            }
+        ),
+        "post033_v044_uk_weight_loss_delta_11": _j(
+            {
+                "weight": {
+                    "status": "present",
+                    "raw_quote": "схуднув на 5 кг",
+                    "value": 5,
+                    "unit": "кг",
+                },
+                "height": {
+                    "status": "present",
+                    "raw_quote": "зріст 175 см",
+                    "value": 175,
+                    "unit": "см",
+                },
+            }
+        ),
+        "post033_v044_uk_centor_no_cough_12": _j(
+            {
+                "temperature": {
+                    "status": "present",
+                    "raw_quote": "температура 38,6 °С",
+                    "value": 38.6,
+                    "unit": "°С",
+                },
+                "age": {
+                    "status": "present",
+                    "raw_quote": "28 р.",
+                    "value": 28,
+                    "unit": "years",
+                },
+                "absence_of_cough": {
+                    "status": "present",
+                    "raw_quote": "без кашлю",
+                    "value": True,
+                },
+                "tonsillar_swelling_or_exudate": {
+                    "status": "present",
+                    "raw_quote": "наліт на мигдаликах",
+                    "value": True,
+                },
+                "tender_anterior_cervical_adenopathy": {
+                    "status": "present",
+                    "raw_quote": "шийні лімфовузли болючі та збільшені",
+                    "value": True,
+                },
+            }
+        ),
+        "post033_v044_uk_centor_dry_cough_13": _j(
+            {
+                "temperature": {
+                    "status": "present",
+                    "raw_quote": "температура 38,4 °С",
+                    "value": 38.4,
+                    "unit": "°С",
+                },
+                "age": {
+                    "status": "present",
+                    "raw_quote": "32 років",
+                    "value": 32,
+                    "unit": "years",
+                },
+                "absence_of_cough": {
+                    "status": "absent",
+                    "raw_quote": "сухий кашель",
+                    "value": False,
+                },
+                "tonsillar_swelling_or_exudate": {
+                    "status": "present",
+                    "raw_quote": "наліт на мигдаликах",
+                    "value": True,
+                },
+                "tender_anterior_cervical_adenopathy": {
+                    "status": "absent",
+                    "raw_quote": "Шийна лімфаденопатія відсутня",
+                    "value": False,
+                },
+            }
+        ),
+        "post033_v044_cyr_apri_14": _j(
+            {
+                "ast": {
+                    "status": "present",
+                    "raw_quote": "АСТ 80 Од/л",
+                    "value": 80,
+                    "unit": "Од/л",
+                },
+                "platelets": {
+                    "status": "present",
+                    "raw_quote": "тромбоцити 100 ×10^9/л",
+                    "value": 100,
+                    "unit": "×10^9/л",
+                },
+                "ast_uln": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            }
+        ),
+        "post033_v044_cyr_winter_formula_15": _j(
+            {
+                "bicarbonate": {
+                    "status": "present",
+                    "raw_quote": "HCO3 14 ммоль/л",
+                    "value": 14,
+                    "unit": "ммоль/л",
+                }
+            }
+        ),
+        "post033_v045_centor_peds_under_3_16": _j(
+            {
+                "temperature": {
+                    "status": "present",
+                    "raw_quote": "температура 38,5 °С",
+                    "value": 38.5,
+                    "unit": "°С",
+                },
+                "age": {
+                    "status": "present",
+                    "raw_quote": "2 років",
+                    "value": 2,
+                    "unit": "years",
+                },
+                "absence_of_cough": {
+                    "status": "present",
+                    "raw_quote": "без кашлю",
+                    "value": True,
+                },
+                "tonsillar_swelling_or_exudate": {
+                    "status": "present",
+                    "raw_quote": "наліт на мигдаликах",
+                    "value": True,
+                },
+                "tender_anterior_cervical_adenopathy": {
+                    "status": "present",
+                    "raw_quote": "шийні лімфовузли збільшені",
+                    "value": True,
+                },
+            }
+        ),
+        "post033_v045_fwd_hyponatremia_17": _j(
+            {
+                "sex": {"status": "present", "raw_quote": "Чоловік", "value": "Male"},
+                "age": {"status": "present", "raw_quote": "55 років", "value": 55, "unit": "years"},
+                "weight": {
+                    "status": "present",
+                    "raw_quote": "вага 70 кг",
+                    "value": 70,
+                    "unit": "kg",
+                },
+                "sodium": {
+                    "status": "present",
+                    "raw_quote": "натрій 130 ммоль/л",
+                    "value": 130,
+                    "unit": "ммоль/л",
+                },
+            }
+        ),
+        "post033_v045_fwd_hypernatremia_18": _j(
+            {
+                "sex": {"status": "present", "raw_quote": "Чоловік", "value": "Male"},
+                "age": {"status": "present", "raw_quote": "55 років", "value": 55, "unit": "years"},
+                "weight": {
+                    "status": "present",
+                    "raw_quote": "вага 70 кг",
+                    "value": 70,
+                    "unit": "kg",
+                },
+                "sodium": {
+                    "status": "present",
+                    "raw_quote": "натрій 154 ммоль/л",
+                    "value": 154,
+                    "unit": "ммоль/л",
+                },
+            }
+        ),
+    }
+
+
+def test_post033_live_smoke_dataset_and_engine_offline() -> None:
+    from scripts.run_post033_smoke import (
+        evaluate_post033_case,
+        load_post033_smoke_cases,
+        summarize_post033_records,
+    )
+
+    cases = load_post033_smoke_cases()
+    assert len(cases) == 18
+    assert len({c["case_id"] for c in cases}) == 18
+    assert {c["feature_tag"] for c in cases} == {"v0.4.1", "v0.4.3", "v0.4.4", "v0.4.5"}
+    for c in cases:
+        assert c["calculator_id"] in CALCULATOR_DISPATCH
+
+    scripted = _scripted_post033_responses()
+    records: list[dict[str, Any]] = []
+    for case in cases:
+        cid = str(case["case_id"])
+        adapter = _CtxOpenAIStub([scripted[cid]] * 3)
+        engine = ParacelsusEngine(
+            adapter=adapter,
+            model_id="mock_post033",
+            max_repair_turns=2,
+            gguf_sha256="b" * 64,
+        )
+        out = engine.run_case(
+            case_id=cid,
+            calculator_id=str(case["calculator_id"]),
+            patient_note=str(case["patient_note"]),
+            question=str(case["question"]),
+            temporal_mode="admission_baseline",
+            missing_criterion_policy="strict_clinical",
+            mode="eval",
+        )
+        rec = evaluate_post033_case(case=case, out=out, wall_time_sec=0.05)
+        assert rec["passed"] is True, f"Failed {cid}: {rec}"
+        records.append(rec)
+
+    summary = summarize_post033_records(records)
+    assert summary["passed"] == 18
+    assert summary["total"] == 18
+    assert summary["gguf_sha256_populated"] == 18
+    assert summary["prompt_ge_cached_ok"] == 18
+
+
+def test_llama_eval_pipeline_dry_run_command_assets_and_cleanup(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import scripts.run_llama_eval_pipeline as pipe
+
+    # 1. --dry-run exits 0 without GPU/network
+    rc = pipe.main(["--output-dir", str(tmp_path / "dry_out"), "--dry-run"])
+    assert rc == 0
+
+    # 2. build_llama_server_command enforces --jinja + enable_thinking=false
+    # and forbids --reasoning-budget
+    cmd = pipe.build_llama_server_command(
+        server_bin=Path("/content/llama-bin/llama-server"),
+        gguf_path=Path("/content/models/model.gguf"),
+        port=18080,
+        ctx_size=8192,
+    )
+    assert "--jinja" in cmd
+    assert "--chat-template-kwargs" in cmd
+    assert '{"enable_thinking":false}' in cmd
+    assert "--reasoning-budget" not in cmd
+
+    # 3. select_cuda128_release_assets picks cuda-12.8 and forbids cuda-13.5
+    assets = [
+        {
+            "name": "llama-b9000-bin-ubuntu-cuda-13.5-x64.tar.gz",
+            "browser_download_url": "https://x/13",
+        },
+        {
+            "name": "llama-b9000-bin-ubuntu-cuda-12.8-x64.tar.gz",
+            "browser_download_url": "https://x/128",
+        },
+        {
+            "name": "cudart-llama-b9000-bin-ubuntu-cuda-12.8-x64.tar.gz",
+            "browser_download_url": "https://x/rt",
+        },
+    ]
+    main_a, rt_a = pipe.select_cuda128_release_assets(assets)
+    assert "cuda-12.8" in main_a["name"]
+    assert rt_a is not None and "cudart" in rt_a["name"]
+
+    with pytest.raises(RuntimeError, match="CUDA 12.8"):
+        pipe.select_cuda128_release_assets([assets[0]])
+
+    # 4. try...finally stops server on Smoke Gate failure
+    stopped_called = False
+
+    class _DummyProc:
+        pid = 99999
+
+        def poll(self) -> None:
+            return None
+
+    dummy_gguf = tmp_path / "models" / pipe.DEFAULT_GGUF_FILENAME
+    dummy_gguf.parent.mkdir(parents=True, exist_ok=True)
+    dummy_gguf.write_bytes(b"fake-gguf")
+
+    monkeypatch.setattr(
+        pipe.subprocess, "check_output", lambda *a, **k: "NVIDIA L4, 580.0, 23034 MiB"
+    )
+    monkeypatch.setattr(
+        pipe, "_ensure_llama_server", lambda **k: (Path("/tmp/llama-server"), "b9000")
+    )
+    monkeypatch.setattr(pipe.subprocess, "Popen", lambda *a, **k: _DummyProc())
+    monkeypatch.setattr(pipe, "_wait_for_health_and_gates", lambda **k: None)
+
+    def _fail_smoke(**kwargs: Any) -> Any:
+        raise RuntimeError("Simulated Smoke Gate failure")
+
+    def _record_stop(*args: Any, **kwargs: Any) -> None:
+        nonlocal stopped_called
+        stopped_called = True
+
+    monkeypatch.setattr(pipe, "_run_smoke_gate_2", _fail_smoke)
+    monkeypatch.setattr(pipe, "stop_server_process", _record_stop)
+
+    with pytest.raises(RuntimeError, match="Simulated Smoke Gate failure"):
+        pipe.main(
+            [
+                "--output-dir",
+                str(tmp_path / "fail_out"),
+                "--models-dir",
+                str(dummy_gguf.parent),
+            ]
+        )
+    assert stopped_called is True
+
+
+def test_colab_llama_thin_launcher_notebook_hygiene() -> None:
+    nb_path = REPO_ROOT / "notebooks" / "colab_llama_medgemma_e4b_eval.ipynb"
+    assert nb_path.is_file()
+    raw = nb_path.read_text(encoding="utf-8")
+    nb = json.loads(raw)
+    assert nb["nbformat"] == 4
+    code_cells = [c for c in nb["cells"] if c.get("cell_type") == "code"]
+    assert len(code_cells) == 2
+
+    all_code = ""
+    for idx, cell in enumerate(code_cells, start=1):
+        src = "".join(cell.get("source", []))
+        ast.parse(src, filename=f"colab_llama_cell_{idx}.py")
+        all_code += src + "\n"
+
+    assert "run_llama_eval_pipeline.py" in all_code
+    assert "AUTO_UNASSIGN" in all_code
+    assert "drive.flush_and_unmount" in all_code
+    assert "runtime.unassign" in all_code
+    assert "colab ssh" not in raw.lower()
+    assert "cuda-13.5" not in raw.lower()
+    assert re.search(r"hf_[A-Za-z0-9]{10,}", raw) is None
+
+
+def test_cli_doctor_module_subprocess_versions() -> None:
+    proc = subprocess.run(
+        [sys.executable, "-m", "paracelsus_harness.cli", "doctor"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    data = json.loads(proc.stdout)
+    assert data["paracelsus_version"] == __version__ == "0.4.5"
+    assert data["guard_version"] == GUARD_VERSION == "0.3.5"
