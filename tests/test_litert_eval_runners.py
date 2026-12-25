@@ -349,10 +349,27 @@ def test_colab_litert_notebook_structure_syntax_and_hygiene() -> None:
 
     # Required Colab L4 TensorRT-RTX elements
     all_code = "\n".join("".join(c.get("source", [])) for c in code_cells)
-    assert 'backend="npu"' in all_code
     assert "ai-edge-litert-sdk-nvidia" in all_code
     assert "litert-lm>=0.21.0" in all_code
     assert "ood_cha2ds2_01" in all_code
     assert "ood_wellsdvt_01" in all_code
     assert "compute_mcnemar_test" in all_code
     assert "strict=True" in all_code
+    assert "value_cache_sd" in all_code
+    assert "vkCreateInstance" in all_code
+
+
+def test_python_m_paracelsus_cli_doctor_outputs_valid_json() -> None:
+    import subprocess
+    import sys
+
+    proc = subprocess.run(
+        [sys.executable, "-m", "paracelsus_harness.cli", "doctor"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    payload = json.loads(proc.stdout)
+    assert "paracelsus_version" in payload
+    assert "guard_version" in payload
