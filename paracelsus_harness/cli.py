@@ -889,3 +889,7 @@ def ui_cmd(
         allowed_hosts=[host],
     )
     uvicorn.run(fastapi_app, host=host, port=port)
+
+
+if __name__ == "__main__":
+    app()
