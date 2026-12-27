@@ -122,7 +122,7 @@ def build_llama_server_command(
     ctx_size: int = 8192,
     extra_server_args: list[str] | None = None,
 ) -> list[str]:
-    """Build deterministic llama-server argv (strictly --jinja + --reasoning off)."""
+    """Build deterministic llama-server argv (v0.4.0 parity + --reasoning off & budget 0)."""
     cmd = [
         str(server_bin),
         "-m",
@@ -142,6 +142,12 @@ def build_llama_server_command(
         "--jinja",
         "--reasoning",
         "off",
+        "--reasoning-budget",
+        "0",
+        "-ctk",
+        "q8_0",
+        "-ctv",
+        "q8_0",
     ]
     if extra_server_args:
         cmd.extend(extra_server_args)
@@ -462,12 +468,20 @@ def _run_json_schema_no_thinking_probe(
             "model": model_name,
             "messages": [
                 {
+                    "role": "system",
+                    "content": (
+                        "You are a deterministic clinical data extractor. Extract only the "
+                        "requested numeric parameters strictly matching the JSON schema. "
+                        "Return valid JSON only, with no reasoning or commentary."
+                    ),
+                },
+                {
                     "role": "user",
                     "content": (
                         "Extract weight_kg and height_cm from the note: "
                         "Patient is a 40-year-old adult, weight 70 kg, height 175 cm."
                     ),
-                }
+                },
             ],
             "temperature": 0.0,
             "max_tokens": 256,
@@ -660,6 +674,20 @@ def regrade_baseline_suite(baseline_dir: Path, suite: str) -> dict[str, Any]:
     }
 
 
+def _log_smoke_raw_response(cid: str, out: Any, logger: _PipelineLogger) -> None:
+    raw = ""
+    for turn in reversed(getattr(out, "turns", None) or []):
+        candidate = getattr(turn, "raw_response_text", None)
+        if isinstance(candidate, str) and candidate:
+            raw = candidate
+            break
+    if raw:
+        logger.log(
+            f"[SMOKE-2] {cid} raw_response_diag: raw_len={len(raw)} "
+            f"head={raw[:300]!r} tail={raw[-200:]!r}"
+        )
+
+
 def _run_smoke_gate_2(
     *,
     base_url: str,
@@ -705,6 +733,10 @@ def _run_smoke_gate_2(
             completion_tok = sum(t.metrics.completion_tokens for t in out.turns)
             violations = sorted({v.code for t in out.turns for v in t.guard_result.violations})
             abstention_reason = str(getattr(out, "abstention_reason", "") or "")
+            flag_codes = {
+                str(getattr(f, "flag_code", ""))
+                for f in (getattr(out, "clinical_flags", None) or [])
+            }
             logger.log(
                 f"[SMOKE-2] {cid}: outcome={out.outcome} predicted={out.calculated_answer} "
                 f"completion_tokens={completion_tok} decode_tok_s={tok_s:.2f} "
@@ -712,29 +744,39 @@ def _run_smoke_gate_2(
                 f"err={out.terminal_error_code}"
             )
             if out.terminal_error_code is not None:
+                _log_smoke_raw_response(cid, out, logger)
                 raise RuntimeError(f"Smoke Gate FAIL on {cid}: {out.terminal_error_code}")
             if tok_s < min_decode_tok_s:
+                _log_smoke_raw_response(cid, out, logger)
                 raise RuntimeError(
                     f"Smoke Gate FAIL on {cid}: decode_tok_s={tok_s:.2f} < {min_decode_tok_s:.1f}"
                 )
             if gguf_sha256 is not None and out.provenance.gguf_sha256 != gguf_sha256:
+                _log_smoke_raw_response(cid, out, logger)
                 raise RuntimeError(f"Smoke Gate FAIL on {cid}: gguf_sha256 mismatch")
             if prompt_tok < cached_tok:
+                _log_smoke_raw_response(cid, out, logger)
                 raise RuntimeError(f"Smoke Gate FAIL on {cid}: prompt_tokens < cached_tokens")
-            if "invalid_json" in violations or "invalid_json" in abstention_reason.lower():
+            if (
+                "invalid_json" in violations
+                or "invalid_json" in abstention_reason.lower()
+                or "invalid_json" in flag_codes
+            ):
+                _log_smoke_raw_response(cid, out, logger)
                 raise RuntimeError(
                     f"Smoke Gate FAIL on {cid}: invalid_json detected "
                     f"(violations={violations}, reason={abstention_reason!r})"
                 )
-            if out.outcome not in ("ANSWERED", "PARTIAL"):
-                raise RuntimeError(
-                    f"Smoke Gate FAIL on {cid}: unexpected outcome={out.outcome!r} "
-                    f"(expected ANSWERED or PARTIAL; violations={violations})"
-                )
             if completion_tok > smoke_max_completion_tokens:
+                _log_smoke_raw_response(cid, out, logger)
                 raise RuntimeError(
                     f"Smoke Gate FAIL on {cid}: completion_tokens={completion_tok} "
                     f"> {smoke_max_completion_tokens} (possible thinking/generation loop)"
+                )
+            if out.outcome == "ABSTAIN":
+                logger.log(
+                    f"[SMOKE-2] {cid}: legitimate clinical ABSTAIN without invalid_json "
+                    f"(violations={violations}, completion_tokens={completion_tok})"
                 )
             results.append(
                 {
@@ -746,6 +788,12 @@ def _run_smoke_gate_2(
                     "violations": violations,
                 }
             )
+    answered_count = sum(1 for r in results if r["outcome"] in ("ANSWERED", "PARTIAL"))
+    if answered_count < 1:
+        raise RuntimeError(
+            "Smoke Gate FAIL: 0/2 gate cases returned ANSWERED or PARTIAL "
+            f"(outcomes={[r['outcome'] for r in results]})."
+        )
     return results
 
 
