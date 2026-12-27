@@ -601,6 +601,12 @@ def test_llama_eval_pipeline_dry_run_command_assets_and_cleanup(
     assert "--jinja" in cmd
     idx_r = cmd.index("--reasoning")
     assert cmd[idx_r + 1] == "off"
+    idx_rb = cmd.index("--reasoning-budget")
+    assert cmd[idx_rb + 1] == "0"
+    idx_ctk = cmd.index("-ctk")
+    assert cmd[idx_ctk + 1] == "q8_0"
+    idx_ctv = cmd.index("-ctv")
+    assert cmd[idx_ctv + 1] == "q8_0"
     assert "--chat-template-kwargs" not in cmd
     assert all("enable_thinking" not in tok for tok in cmd)
     assert cmd[-2:] == ["--reasoning-format", "none"]
@@ -711,8 +717,15 @@ def test_stage_d_json_schema_no_thinking_probe_pass_and_fail_closed(
         def json(self) -> dict[str, Any]:
             return self._payload
 
+    captured_requests: list[dict[str, Any]] = []
+
     def _run_probe(payload: dict[str, Any]) -> dict[str, Any]:
-        monkeypatch.setattr(pipe.httpx, "post", lambda *a, **k: _FakeResp(payload))
+        def _fake_post(*args: Any, **kwargs: Any) -> _FakeResp:
+            if "json" in kwargs and isinstance(kwargs["json"], dict):
+                captured_requests.append(kwargs["json"])
+            return _FakeResp(payload)
+
+        monkeypatch.setattr(pipe.httpx, "post", _fake_post)
         logger = pipe._PipelineLogger(tmp_path / "probe.log")
         return pipe._run_json_schema_no_thinking_probe(
             base_url="http://127.0.0.1:18080",
@@ -721,7 +734,7 @@ def test_stage_d_json_schema_no_thinking_probe_pass_and_fail_closed(
             logger=logger,
         )
 
-    # PASS case
+    # PASS case + verify request includes realistic system + user messages & json_schema
     ok_payload = {
         "choices": [
             {
@@ -736,6 +749,12 @@ def test_stage_d_json_schema_no_thinking_probe_pass_and_fail_closed(
     }
     parsed = _run_probe(ok_payload)
     assert parsed == {"weight_kg": 70, "height_cm": 175}
+    assert captured_requests
+    req0 = captured_requests[0]
+    assert req0["messages"][0]["role"] == "system"
+    assert str(req0["messages"][0]["content"]).strip()
+    assert req0["messages"][1]["role"] == "user"
+    assert req0["response_format"]["type"] == "json_schema"
 
     # (a) Non-empty reasoning_content even with valid content -> FAIL
     bad_reasoning = {
@@ -934,7 +953,8 @@ def test_stage_e_smoke_gate_2_pass_and_fail_closed(
         }
     )
 
-    # 1. invalid_json -> FAIL
+    # 1. invalid_json -> FAIL and log raw_response_diag
+    bad_json_log = tmp_path / "smoke_bad_json.log"
     monkeypatch.setattr(
         pipe,
         "OpenAICompatibleAdapter",
@@ -948,25 +968,62 @@ def test_stage_e_smoke_gate_2_pass_and_fail_closed(
             gguf_sha256="a" * 64,
             max_tokens=2048,
             min_decode_tok_s=15.0,
-            logger=pipe._PipelineLogger(tmp_path / "smoke_bad_json.log"),
+            logger=pipe._PipelineLogger(bad_json_log),
             smoke_max_completion_tokens=1500,
         )
+    bad_log_text = bad_json_log.read_text(encoding="utf-8")
+    assert "raw_response_diag:" in bad_log_text
+    assert "{broken-json" in bad_log_text
 
-    # 2. ABSTAIN outcome -> FAIL
-    abstain_cha = json.dumps(
+    # 2. Both cases ABSTAIN (2/2, even without invalid_json) -> FAIL
+    cha_quote_abstain = json.dumps(
+        {
+            "extraction_notes": "quote mismatch",
+            "parameters": {
+                "age": {
+                    "status": "present",
+                    "raw_quote": "76-year-old",
+                    "value": 76,
+                    "unit": "years",
+                },
+                "sex": {"status": "present", "raw_quote": "male", "value": "Male"},
+                "chf": {"status": "absent", "raw_quote": "No history of CHF", "value": False},
+                "hypertension": {"status": "present", "raw_quote": "hypertension", "value": True},
+                "stroke_tia_te": {
+                    "status": "absent",
+                    "raw_quote": "No history of stroke",
+                    "value": False,
+                },
+                "vascular_disease": {
+                    "status": "absent",
+                    "raw_quote": "No history of vascular disease",
+                    "value": False,
+                },
+                "diabetes": {
+                    "status": "present",
+                    "raw_quote": "type 2 diabetes mellitus",
+                    "value": True,
+                },
+            },
+        }
+    )
+    wells_abstain = json.dumps(
         {
             "extraction_notes": "missing",
             "parameters": {
-                "age": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "active_cancer": {"status": "not_mentioned", "raw_quote": None, "value": None},
             },
         }
     )
     monkeypatch.setattr(
         pipe,
         "OpenAICompatibleAdapter",
-        lambda **k: _FakeSmokeAdapter([abstain_cha] * 4, completion_tokens=100),
+        lambda **k: _FakeSmokeAdapter(
+            [cha_quote_abstain, cha_quote_abstain, wells_abstain, wells_abstain],
+            completion_tokens=100,
+        ),
     )
-    with pytest.raises(RuntimeError, match="unexpected outcome='ABSTAIN'"):
+    with pytest.raises(RuntimeError, match="0/2 gate cases"):
         pipe._run_smoke_gate_2(
             base_url="http://127.0.0.1:18080",
             model_name="m",
@@ -974,11 +1031,67 @@ def test_stage_e_smoke_gate_2_pass_and_fail_closed(
             gguf_sha256="a" * 64,
             max_tokens=2048,
             min_decode_tok_s=15.0,
-            logger=pipe._PipelineLogger(tmp_path / "smoke_abstain.log"),
+            logger=pipe._PipelineLogger(tmp_path / "smoke_both_abstain.log"),
             smoke_max_completion_tokens=1500,
         )
 
-    # 3. completion_tokens > 1500 -> FAIL (even when ANSWERED)
+    # 3. Cell_D1 real scenario: ood_cha2ds2_01 legitimate ABSTAIN (quote_not_found, 0 invalid_json)
+    #    + ood_wellsdvt_01 ANSWERED/PARTIAL -> PASS
+    cell_d1_log = tmp_path / "smoke_cell_d1.log"
+    monkeypatch.setattr(
+        pipe,
+        "OpenAICompatibleAdapter",
+        lambda **k: _FakeSmokeAdapter(
+            [cha_quote_abstain, cha_quote_abstain, wells_ok],
+            completion_tokens=290,
+        ),
+    )
+    res_d1 = pipe._run_smoke_gate_2(
+        base_url="http://127.0.0.1:18080",
+        model_name="m",
+        model_label="ml",
+        gguf_sha256="a" * 64,
+        max_tokens=2048,
+        min_decode_tok_s=15.0,
+        logger=pipe._PipelineLogger(cell_d1_log),
+        smoke_max_completion_tokens=1500,
+    )
+    assert len(res_d1) == 2
+    assert res_d1[0]["outcome"] == "ABSTAIN"
+    assert "quote_not_found" in res_d1[0]["violations"]
+    assert "invalid_json" not in res_d1[0]["violations"]
+    assert res_d1[1]["outcome"] in ("ANSWERED", "PARTIAL")
+    assert "legitimate clinical ABSTAIN" in cell_d1_log.read_text(encoding="utf-8")
+
+    # 4. terminal_error_code != None -> FAIL
+    orig_run_case = pipe.ParacelsusEngine.run_case
+
+    def _run_case_with_terminal_error(self: Any, *args: Any, **kwargs: Any) -> Any:
+        out = orig_run_case(self, *args, **kwargs)
+        return out.model_copy(update={"terminal_error_code": "adapter_terminal_error"})
+
+    monkeypatch.setattr(
+        pipe,
+        "OpenAICompatibleAdapter",
+        lambda **k: _FakeSmokeAdapter([cha_ok], completion_tokens=100),
+    )
+    monkeypatch.setattr(pipe.ParacelsusEngine, "run_case", _run_case_with_terminal_error)
+    with pytest.raises(
+        RuntimeError, match="Smoke Gate FAIL on ood_cha2ds2_01: adapter_terminal_error"
+    ):
+        pipe._run_smoke_gate_2(
+            base_url="http://127.0.0.1:18080",
+            model_name="m",
+            model_label="ml",
+            gguf_sha256="a" * 64,
+            max_tokens=2048,
+            min_decode_tok_s=15.0,
+            logger=pipe._PipelineLogger(tmp_path / "smoke_err.log"),
+            smoke_max_completion_tokens=1500,
+        )
+    monkeypatch.setattr(pipe.ParacelsusEngine, "run_case", orig_run_case)
+
+    # 5. completion_tokens > 1500 -> FAIL (even when ANSWERED)
     monkeypatch.setattr(
         pipe,
         "OpenAICompatibleAdapter",
@@ -996,7 +1109,7 @@ def test_stage_e_smoke_gate_2_pass_and_fail_closed(
             smoke_max_completion_tokens=1500,
         )
 
-    # 4. Clean ANSWERED/PARTIAL with completion_tokens <= 1500 -> PASS
+    # 6. Clean 2/2 ANSWERED/PARTIAL with completion_tokens <= 1500 -> PASS
     monkeypatch.setattr(
         pipe,
         "OpenAICompatibleAdapter",
