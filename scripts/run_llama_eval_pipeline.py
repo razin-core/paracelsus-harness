@@ -115,6 +115,45 @@ def infer_gguf_quant(gguf_filename: str) -> str:
     return "unknown"
 
 
+def _read_total_ram_gib() -> float | None:
+    """Read total system RAM in GiB from /proc/meminfo when available."""
+    meminfo = Path("/proc/meminfo")
+    if not meminfo.is_file():
+        return None
+    try:
+        for line in meminfo.read_text(encoding="utf-8").splitlines():
+            if line.startswith("MemTotal:"):
+                kb = int(line.split()[1])
+                return kb / (1024.0 * 1024.0)
+    except Exception:
+        return None
+    return None
+
+
+def resolve_cmake_build_jobs(
+    requested_jobs: int | None = None,
+    *,
+    cpu_count: int | None = None,
+    mem_gib: float | None = None,
+    read_meminfo: bool = True,
+) -> int:
+    """Return a bounded cmake -j worker count to prevent nvcc OOM on low-RAM VMs."""
+    if requested_jobs is not None:
+        if requested_jobs < 1:
+            raise ValueError(f"--build-jobs must be >= 1, got {requested_jobs}")
+        return requested_jobs
+    cpus = max(1, cpu_count if cpu_count is not None else (os.cpu_count() or 2))
+    total_gib = (
+        mem_gib
+        if mem_gib is not None
+        else (_read_total_ram_gib() if read_meminfo else None)
+    )
+    if total_gib is None:
+        return max(1, min(cpus, 4))
+    mem_cap = max(1, int(total_gib // 3.0))
+    return max(1, min(cpus, mem_cap, 8))
+
+
 def select_cuda128_release_assets(
     assets: list[dict[str, Any]],
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
@@ -369,6 +408,7 @@ def _ensure_llama_server(
     llama_bin_archive: Path | None = None,
     llama_cpp_ref: str | None = None,
     cuda_arch: str | None = None,
+    build_jobs: int | None = None,
 ) -> tuple[Path, str]:
     if llama_bin_archive is not None:
         logger.log(
@@ -452,7 +492,8 @@ def _ensure_llama_server(
         subprocess.run(["git", "-C", str(src_dir), "checkout", llama_cpp_ref], check=True)
     build_dir = src_dir / "build"
     target_arch = (cuda_arch or "").strip() or detect_cuda_arch()
-    logger.log(f"Building llama-server from source for sm_{target_arch}...")
+    jobs = resolve_cmake_build_jobs(build_jobs)
+    logger.log(f"Building llama-server from source for sm_{target_arch} (-j {jobs})...")
     build_env = dict(os.environ)
     cuda_bin = "/usr/local/cuda/bin"
     if Path(cuda_bin).is_dir() and cuda_bin not in build_env.get("PATH", ""):
@@ -473,7 +514,7 @@ def _ensure_llama_server(
         check=True,
     )
     subprocess.run(
-        ["cmake", "--build", str(build_dir), "--target", "llama-server", "-j"],
+        ["cmake", "--build", str(build_dir), "--target", "llama-server", "-j", str(jobs)],
         env=build_env,
         check=True,
     )
@@ -848,6 +889,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--llama-bin-archive", type=Path, default=None)
     parser.add_argument("--llama-cpp-ref", default=None)
     parser.add_argument("--cuda-arch", default=None)
+    parser.add_argument("--build-jobs", type=int, default=None)
     parser.add_argument("--build-cache-dir", type=Path, default=None)
     parser.add_argument("--hf-repo", default=DEFAULT_HF_REPO)
     parser.add_argument("--gguf-filename", default=DEFAULT_GGUF_FILENAME)
@@ -951,6 +993,7 @@ def main(argv: list[str] | None = None) -> int:
                 llama_bin_archive=args.llama_bin_archive,
                 llama_cpp_ref=args.llama_cpp_ref,
                 cuda_arch=args.cuda_arch,
+                build_jobs=args.build_jobs,
             )
             server_cmd = build_llama_server_command(
                 server_bin=server_bin,

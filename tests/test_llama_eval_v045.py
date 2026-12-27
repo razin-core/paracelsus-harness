@@ -1217,3 +1217,79 @@ def test_cli_doctor_module_subprocess_versions() -> None:
     data = json.loads(proc.stdout)
     assert data["paracelsus_version"] == __version__ == "0.4.5"
     assert data["guard_version"] == GUARD_VERSION == "0.3.5"
+
+
+def test_resolve_cmake_build_jobs_bounds_cpu_and_ram() -> None:
+    import scripts.run_llama_eval_pipeline as pipe
+
+    # Colab T4 (2 vCPU, 12.67 GiB RAM) -> 2
+    assert pipe.resolve_cmake_build_jobs(cpu_count=2, mem_gib=12.67) == 2
+    # Low-RAM multi-core host (8 vCPU, 8 GiB RAM) -> RAM-capped at 2
+    assert pipe.resolve_cmake_build_jobs(cpu_count=8, mem_gib=8.0) == 2
+    # Colab L4 (12 vCPU, 53 GiB RAM) -> hard-capped at 8
+    assert pipe.resolve_cmake_build_jobs(cpu_count=12, mem_gib=53.0) == 8
+    # Fallback when meminfo unavailable -> capped at 4
+    assert pipe.resolve_cmake_build_jobs(cpu_count=12, mem_gib=None, read_meminfo=False) == 4
+    assert pipe.resolve_cmake_build_jobs(cpu_count=2, mem_gib=None, read_meminfo=False) == 2
+    # Explicit override respected and validated
+    assert pipe.resolve_cmake_build_jobs(requested_jobs=3, cpu_count=2, mem_gib=4.0) == 3
+    with pytest.raises(ValueError, match=">= 1"):
+        pipe.resolve_cmake_build_jobs(requested_jobs=0)
+    args = pipe.parse_args(["--output-dir", "/tmp/out", "--build-jobs", "3"])
+    assert args.build_jobs == 3
+
+
+def test_ensure_llama_server_uses_bounded_cmake_jobs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import scripts.run_llama_eval_pipeline as pipe
+
+    recorded: list[list[str]] = []
+    fake_src = tmp_path / "llama_cpp_src"
+    fake_src.mkdir()
+
+    def _fake_check_output(cmd: list[str], **kwargs: Any) -> str:
+        if cmd[0] == "ldd":
+            return "ldd (Ubuntu GLIBC 2.39) 2.39\n"
+        raise AssertionError(f"Unexpected check_output: {cmd}")
+
+    def _fake_urlopen(*args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("offline test")
+
+    def _fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        recorded.append(cmd)
+        if cmd[:2] == ["cmake", "--build"]:
+            build_dir = Path(cmd[2])
+            bin_dir = build_dir / "bin"
+            bin_dir.mkdir(parents=True, exist_ok=True)
+            srv = bin_dir / "llama-server"
+            srv.write_text("#!/bin/sh\necho llama-server-fake\n", encoding="utf-8")
+            srv.chmod(0o755)
+        return subprocess.CompletedProcess(cmd, 0, stdout="llama-server-fake\n", stderr="")
+
+    orig_path = pipe.Path
+
+    def _redirect_src_path(p: str | os.PathLike[str]) -> Path:
+        if str(p) == "/tmp/llama_cpp_src":
+            return fake_src
+        return orig_path(p)
+
+    monkeypatch.setattr(pipe, "Path", _redirect_src_path)
+    monkeypatch.setattr(pipe.subprocess, "check_output", _fake_check_output)
+    monkeypatch.setattr(pipe.urllib.request, "urlopen", _fake_urlopen)
+    monkeypatch.setattr(pipe.subprocess, "run", _fake_run)
+
+    llama_bin = tmp_path / "llama-bin"
+    srv_bin, _ = pipe._ensure_llama_server(
+        llama_bin_dir=llama_bin,
+        build_cache_dir=None,
+        logger=pipe._PipelineLogger(tmp_path / "build.log"),
+        cuda_arch="75",
+        build_jobs=2,
+    )
+    assert srv_bin == llama_bin / "llama-server"
+    build_cmds = [c for c in recorded if c[:2] == ["cmake", "--build"]]
+    assert len(build_cmds) == 1
+    j_idx = build_cmds[0].index("-j")
+    assert j_idx + 1 < len(build_cmds[0]), "bare -j without job count must never be used"
+    assert build_cmds[0][j_idx + 1] == "2"
