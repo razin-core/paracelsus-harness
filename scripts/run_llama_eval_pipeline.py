@@ -83,6 +83,38 @@ def parse_glibc_version(ldd_output: str) -> tuple[int, int] | None:
     return (int(m.group(1)), int(m.group(2)))
 
 
+def parse_cuda_arch(compute_cap_output: str) -> str | None:
+    """Convert nvidia-smi compute_cap output (e.g. '7.5' or '8.9') to CMake arch ('75'/'89')."""
+    for line in compute_cap_output.splitlines():
+        m = re.search(r"(\d+)\.(\d+)", line.strip())
+        if m:
+            return f"{m.group(1)}{m.group(2)}"
+    return None
+
+
+def detect_cuda_arch() -> str:
+    """Auto-detect local NVIDIA GPU compute capability (fallback '89')."""
+    try:
+        out = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=compute_cap", "--format=csv,noheader"],
+            text=True,
+        )
+        arch = parse_cuda_arch(out)
+        if arch:
+            return arch
+    except Exception:
+        pass
+    return "89"
+
+
+def infer_gguf_quant(gguf_filename: str) -> str:
+    upper = gguf_filename.upper()
+    for tag in ("UD-Q4_K_XL", "Q8_0", "Q6_K", "Q5_K_M", "Q4_K_M", "BF16", "F16"):
+        if tag in upper:
+            return tag
+    return "unknown"
+
+
 def select_cuda128_release_assets(
     assets: list[dict[str, Any]],
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
@@ -336,6 +368,7 @@ def _ensure_llama_server(
     logger: _PipelineLogger,
     llama_bin_archive: Path | None = None,
     llama_cpp_ref: str | None = None,
+    cuda_arch: str | None = None,
 ) -> tuple[Path, str]:
     if llama_bin_archive is not None:
         logger.log(
@@ -418,6 +451,12 @@ def _ensure_llama_server(
         logger.log(f"Checking out llama.cpp ref: {llama_cpp_ref}")
         subprocess.run(["git", "-C", str(src_dir), "checkout", llama_cpp_ref], check=True)
     build_dir = src_dir / "build"
+    target_arch = (cuda_arch or "").strip() or detect_cuda_arch()
+    logger.log(f"Building llama-server from source for sm_{target_arch}...")
+    build_env = dict(os.environ)
+    cuda_bin = "/usr/local/cuda/bin"
+    if Path(cuda_bin).is_dir() and cuda_bin not in build_env.get("PATH", ""):
+        build_env["PATH"] = f"{cuda_bin}:{build_env.get('PATH', '')}"
     subprocess.run(
         [
             "cmake",
@@ -426,14 +465,16 @@ def _ensure_llama_server(
             "-S",
             str(src_dir),
             "-DGGML_CUDA=ON",
-            "-DCMAKE_CUDA_ARCHITECTURES=89",
+            f"-DCMAKE_CUDA_ARCHITECTURES={target_arch}",
             "-DLLAMA_BUILD_TESTS=OFF",
             "-DLLAMA_BUILD_EXAMPLES=OFF",
         ],
+        env=build_env,
         check=True,
     )
     subprocess.run(
         ["cmake", "--build", str(build_dir), "--target", "llama-server", "-j"],
+        env=build_env,
         check=True,
     )
     built_bin = _find_server_bin(build_dir)
@@ -449,8 +490,8 @@ def _ensure_llama_server(
                 build_cache_dir.mkdir(parents=True, exist_ok=True)
                 _copy_entry_preserve_symlinks(item, build_cache_dir / item.name)
     final_bin = llama_bin_dir / "llama-server"
-    ver = _probe_server_version(final_bin, llama_bin_dir) or "built-sm89"
-    logger.log(f"Built sm_89 llama-server ready: {final_bin} ({ver})")
+    ver = _probe_server_version(final_bin, llama_bin_dir) or f"built-sm{target_arch}"
+    logger.log(f"Built sm_{target_arch} llama-server ready: {final_bin} ({ver})")
     return final_bin, ver
 
 
@@ -806,6 +847,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--llama-bin-dir", type=Path, default=Path("/content/llama-bin"))
     parser.add_argument("--llama-bin-archive", type=Path, default=None)
     parser.add_argument("--llama-cpp-ref", default=None)
+    parser.add_argument("--cuda-arch", default=None)
     parser.add_argument("--build-cache-dir", type=Path, default=None)
     parser.add_argument("--hf-repo", default=DEFAULT_HF_REPO)
     parser.add_argument("--gguf-filename", default=DEFAULT_GGUF_FILENAME)
@@ -908,6 +950,7 @@ def main(argv: list[str] | None = None) -> int:
                 logger=logger,
                 llama_bin_archive=args.llama_bin_archive,
                 llama_cpp_ref=args.llama_cpp_ref,
+                cuda_arch=args.cuda_arch,
             )
             server_cmd = build_llama_server_command(
                 server_bin=server_bin,
@@ -993,7 +1036,7 @@ def main(argv: list[str] | None = None) -> int:
                         "--gguf-path",
                         str(gguf_path),
                         "--gguf-quant",
-                        "UD-Q4_K_XL",
+                        infer_gguf_quant(args.gguf_filename),
                         "--llama-server-version",
                         server_version,
                         "--max-tokens",

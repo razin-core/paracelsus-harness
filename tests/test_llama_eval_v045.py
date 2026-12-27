@@ -590,6 +590,13 @@ def test_llama_eval_pipeline_dry_run_command_assets_and_cleanup(
     assert parsed_defaults.probe_max_completion_tokens == 150
     assert parsed_defaults.smoke_max_completion_tokens == 1500
     assert parsed_defaults.extra_server_arg == []
+    assert parsed_defaults.cuda_arch is None
+    assert pipe.parse_cuda_arch("7.5\n7.5\n") == "75"
+    assert pipe.parse_cuda_arch("8.9\n") == "89"
+    assert pipe.parse_cuda_arch("6.0") == "60"
+    assert pipe.parse_cuda_arch("") is None
+    assert pipe.infer_gguf_quant("medgemma-2-E4B-it-Q8_0.gguf") == "Q8_0"
+    assert pipe.infer_gguf_quant("medgemma-2-E4B-it-UD-Q4_K_XL.gguf") == "UD-Q4_K_XL"
 
     cmd = pipe.build_llama_server_command(
         server_bin=Path("/content/llama-bin/llama-server"),
