@@ -9,6 +9,8 @@ from paracelsus_harness.eval.metrics import (
     CaseEvalRecord,
     compute_eval_metrics,
     compute_mcnemar_test,
+    compute_partial_bounds_summary,
+    partial_bounds_cover_truth,
     wilson_ci95,
 )
 
@@ -244,3 +246,169 @@ def test_compute_mcnemar_test_strict_duplicates_and_mismatch() -> None:
     assert res.n_paired == 2
     assert res.b_only_a_correct == 1
     assert res.c_only_b_correct == 1
+
+
+def test_compute_mcnemar_test_modes_and_partial_bounds_summary() -> None:
+    unans_a = [
+        CaseEvalRecord(
+            f"u{i}",
+            answered=(i == 0),
+            is_correct=(i != 0),
+            valid_json=True,
+            total_latency_ms=100.0,
+            prefill_ms=10.0,
+            decode_tok_s=30.0,
+            outcome="ANSWERED" if i == 0 else "ABSTAIN",
+            is_unanswerable=True,
+        )
+        for i in range(12)
+    ]
+    unans_b = [
+        CaseEvalRecord(
+            f"u{i}",
+            answered=False,
+            is_correct=True,
+            valid_json=True,
+            total_latency_ms=100.0,
+            prefill_ms=10.0,
+            decode_tok_s=30.0,
+            outcome="ABSTAIN",
+            is_unanswerable=True,
+        )
+        for i in range(12)
+    ]
+    mc_acc = compute_mcnemar_test(unans_a, unans_b, strict=True)
+    assert (mc_acc.b_only_a_correct, mc_acc.c_only_b_correct) == (0, 0)
+    mc_abs = compute_mcnemar_test(unans_a, unans_b, strict=True, mode="unanswerable_abstain")
+    assert (mc_abs.b_only_a_correct, mc_abs.c_only_b_correct, mc_abs.n_paired) == (0, 1, 12)
+
+    mixed_a = [
+        unans_a[0],
+        CaseEvalRecord(
+            "h545",
+            answered=True,
+            is_correct=False,
+            valid_json=True,
+            total_latency_ms=100.0,
+            prefill_ms=10.0,
+            decode_tok_s=30.0,
+            outcome="ANSWERED",
+            is_unanswerable=False,
+            ground_truth=2.0,
+        ),
+        CaseEvalRecord(
+            "h_ok",
+            answered=True,
+            is_correct=True,
+            valid_json=True,
+            total_latency_ms=100.0,
+            prefill_ms=10.0,
+            decode_tok_s=30.0,
+            outcome="ANSWERED",
+            ground_truth=5.0,
+        ),
+    ]
+    mixed_b = [
+        unans_b[0],
+        CaseEvalRecord(
+            "h545",
+            answered=False,
+            is_correct=False,
+            valid_json=True,
+            total_latency_ms=100.0,
+            prefill_ms=10.0,
+            decode_tok_s=30.0,
+            outcome="ABSTAIN",
+            is_unanswerable=False,
+            ground_truth=2.0,
+        ),
+        mixed_a[2],
+    ]
+    mc_nfa = compute_mcnemar_test(mixed_a, mixed_b, strict=True, mode="non_false_answer")
+    assert (mc_nfa.b_only_a_correct, mc_nfa.c_only_b_correct, mc_nfa.p_value) == (0, 2, 0.5)
+
+    util_a = [
+        CaseEvalRecord(
+            "c1", True, True, True, 100.0, 10.0, 30.0, outcome="ANSWERED", ground_truth=4.0
+        ),
+        CaseEvalRecord(
+            "c2",
+            False,
+            False,
+            True,
+            100.0,
+            10.0,
+            30.0,
+            is_partial=True,
+            outcome="PARTIAL",
+            ground_truth=4.0,
+            partial_min=2.0,
+            partial_max=6.0,
+        ),
+        CaseEvalRecord(
+            "c3",
+            False,
+            False,
+            True,
+            100.0,
+            10.0,
+            30.0,
+            is_partial=True,
+            outcome="PARTIAL",
+            ground_truth=1.0,
+            partial_min=2.0,
+            partial_max=6.0,
+        ),
+    ]
+    util_b = [
+        util_a[0],
+        CaseEvalRecord(
+            "c2", False, False, True, 100.0, 10.0, 30.0, outcome="ABSTAIN", ground_truth=4.0
+        ),
+        CaseEvalRecord(
+            "c3",
+            False,
+            False,
+            True,
+            100.0,
+            10.0,
+            30.0,
+            is_partial=True,
+            outcome="PARTIAL",
+            ground_truth=1.0,
+            partial_min=1.0,
+            partial_max=3.0,
+        ),
+    ]
+    mc_util = compute_mcnemar_test(util_a, util_b, strict=True, mode="clinical_utility")
+    assert (mc_util.b_only_a_correct, mc_util.c_only_b_correct) == (1, 1)
+
+    pb_records = [
+        util_a[1],
+        util_a[2],
+        CaseEvalRecord(
+            "c4",
+            False,
+            False,
+            True,
+            100.0,
+            10.0,
+            30.0,
+            is_partial=True,
+            outcome="PARTIAL",
+            ground_truth=9.0,
+            partial_min=3.0,
+            partial_max=5.0,
+        ),
+    ]
+    summary = compute_partial_bounds_summary(pb_records)
+    assert summary.n_partial == 3
+    assert summary.n_checked == 3
+    assert summary.n_covered == 1
+    assert summary.coverage_rate == pytest.approx(1 / 3)
+    assert summary.median_width == pytest.approx(4.0)
+    assert summary.n_under_min == 1
+    assert summary.n_over_max == 1
+    assert partial_bounds_cover_truth(2.0, 6.0, 4.0) is True
+    assert partial_bounds_cover_truth(2.0, 6.0, 1.0) is False
+    assert partial_bounds_cover_truth(None, 6.0, 4.0) is None

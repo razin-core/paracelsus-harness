@@ -29,16 +29,20 @@ import httpx
 
 from paracelsus_harness import GUARD_VERSION, __version__
 from paracelsus_harness.adapters.openai_compat import OpenAICompatibleAdapter
-from paracelsus_harness.calculators.registry import list_calculator_slugs
-from paracelsus_harness.engine import ParacelsusEngine
+from paracelsus_harness.calculators.registry import get_calculator_spec, list_calculator_slugs
+from paracelsus_harness.engine import ParacelsusEngine, _compute_partial_bounds
 from paracelsus_harness.eval.dataset import load_holdout_cases
 from paracelsus_harness.eval.external_ood import load_external_ood_cohort
 from paracelsus_harness.eval.grader import grade_prediction
 from paracelsus_harness.eval.metrics import (
     CaseEvalRecord,
+    McNemarMode,
     compute_eval_metrics,
     compute_mcnemar_test,
+    compute_partial_bounds_summary,
+    partial_bounds_cover_truth,
 )
+from paracelsus_harness.guards.grounding import run_grounding_guard
 from paracelsus_harness.specs import load_spec_json
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -113,6 +117,95 @@ def infer_gguf_quant(gguf_filename: str) -> str:
         if tag in upper:
             return tag
     return "unknown"
+
+
+def build_provenance_comparison(
+    *,
+    baseline_dir: Path | None,
+    current_gguf_filename: str,
+    current_gguf_sha256: str | None,
+    current_llama_server_version: str,
+    current_guard_version: str,
+    current_gpu_name: str | None = None,
+) -> dict[str, Any]:
+    """Compare current provenance against baseline run_manifest.json (no hardcoded quants)."""
+    current_quant = infer_gguf_quant(current_gguf_filename)
+    manifest_path = (baseline_dir / "run_manifest.json") if baseline_dir is not None else None
+    manifest: dict[str, Any] = {}
+    baseline_manifest_found = False
+    if manifest_path is not None and manifest_path.is_file():
+        try:
+            loaded = json.loads(manifest_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                manifest = loaded
+                baseline_manifest_found = True
+        except Exception:
+            manifest = {}
+
+    raw_base_gguf = str(manifest.get("gguf_filename") or manifest.get("gguf_path") or "")
+    base_gguf_name = Path(raw_base_gguf).name if raw_base_gguf else None
+    raw_base_quant = str(manifest.get("gguf_quant") or "")
+    base_quant = (
+        infer_gguf_quant(raw_base_quant)
+        if raw_base_quant
+        else (infer_gguf_quant(base_gguf_name) if base_gguf_name else "unknown")
+    )
+    base_sha = manifest.get("gguf_sha256")
+    base_server = manifest.get("llama_server_version")
+    base_gpu = manifest.get("gpu_name")
+    base_guard = manifest.get("guard_version")
+    if base_guard is None and manifest.get("git_sha") == "642b63d":
+        base_guard = "0.3.1"
+
+    diffs: list[str] = []
+    if base_sha and current_gguf_sha256 and base_sha != current_gguf_sha256:
+        diffs.append(f"gguf_sha256 ({str(base_sha)[:8]} vs {current_gguf_sha256[:8]})")
+    if base_server and current_llama_server_version and base_server != current_llama_server_version:
+        diffs.append(f"llama_server ({base_server} vs {current_llama_server_version})")
+    if base_guard and base_guard != current_guard_version:
+        diffs.append(f"GUARD_VERSION ({base_guard} vs {current_guard_version})")
+    if base_gpu and current_gpu_name and base_gpu != current_gpu_name:
+        diffs.append(f"GPU ({base_gpu} vs {current_gpu_name})")
+
+    base_label = str(baseline_dir) if baseline_dir is not None else "baseline"
+    if not baseline_manifest_found or base_quant == "unknown":
+        quant_status = "unknown"
+        disclaimer = (
+            f"Paired vs {base_label}: baseline run_manifest.json unavailable or quantization "
+            f"unknown (current={current_quant}, GUARD_VERSION={current_guard_version})."
+        )
+    elif current_quant == base_quant:
+        quant_status = "parity"
+        diff_suffix = f"; actual differences: {', '.join(diffs)}" if diffs else ""
+        disclaimer = (
+            f"Paired vs {base_label}: quantization parity ({current_quant} vs {base_quant})"
+            f"{diff_suffix}."
+        )
+    else:
+        quant_status = "differs"
+        diff_suffix = f"; other differences: {', '.join(diffs)}" if diffs else ""
+        disclaimer = (
+            f"Paired vs {base_label}: quantization differs ({current_quant} vs {base_quant})"
+            f"{diff_suffix}."
+        )
+
+    return {
+        "baseline_manifest_found": baseline_manifest_found,
+        "baseline_gguf_filename": base_gguf_name,
+        "baseline_quantization": base_quant,
+        "baseline_gguf_sha256": base_sha,
+        "baseline_llama_server_version": base_server,
+        "baseline_gpu_name": base_gpu,
+        "baseline_guard_version": base_guard,
+        "current_gguf_filename": current_gguf_filename,
+        "current_quantization": current_quant,
+        "current_gguf_sha256": current_gguf_sha256,
+        "current_llama_server_version": current_llama_server_version,
+        "current_gpu_name": current_gpu_name,
+        "current_guard_version": current_guard_version,
+        "quantization_status": quant_status,
+        "provenance_disclaimer": disclaimer,
+    }
 
 
 def _read_total_ram_gib() -> float | None:
@@ -688,19 +781,114 @@ def _wait_for_health_and_gates(
     )
 
 
-def _load_stage3_records(jsonl_path: Path) -> list[CaseEvalRecord]:
+def _load_suite_case_meta(suite: str | None) -> dict[str, dict[str, Any]]:
+    """Load note/ground-truth metadata for PARTIAL bounds resolution when datasets exist locally."""
+    if suite == "holdout":
+        csv_path = REPO_ROOT / "data/medcalc_bench_verified/test_data.csv"
+        manifest_path = REPO_ROOT / "data/medcalc_bench_verified/split_manifest.json"
+        if not (csv_path.is_file() and manifest_path.is_file()):
+            return {}
+        cases = load_holdout_cases(
+            test_csv=csv_path, manifest_path=manifest_path, include_note=True
+        )
+        return {
+            f"holdout_{c.row_number}": {
+                "patient_note": c.patient_note or "",
+                "ground_truth": c.ground_truth,
+                "lower_limit": c.lower_limit,
+                "upper_limit": c.upper_limit,
+            }
+            for c in cases
+        }
+    if suite == "external_ood":
+        return {
+            c.case_id: {
+                "patient_note": c.patient_note,
+                "ground_truth": c.ground_truth,
+                "lower_limit": c.lower_limit,
+                "upper_limit": c.upper_limit,
+            }
+            for c in load_external_ood_cohort()
+        }
+    return {}
+
+
+def _resolve_row_partial_bounds(
+    row: dict[str, Any],
+    meta: dict[str, Any] | None,
+) -> tuple[float | None, float | None]:
+    stored = row.get("answer_bounds")
+    if isinstance(stored, dict) and stored.get("min") is not None and stored.get("max") is not None:
+        return float(stored["min"]), float(stored["max"])
+    if row.get("final_verdict") != "PARTIAL" or meta is None:
+        return None, None
+    raw_turns = row.get("raw_turns") or []
+    if not raw_turns:
+        return None, None
+    last_raw = str(raw_turns[-1].get("raw_response", ""))
+    if not last_raw:
+        return None, None
+    try:
+        parsed = json.loads(last_raw)
+        params = parsed.get("parameters") if isinstance(parsed, dict) else None
+        if not isinstance(params, dict):
+            return None, None
+        spec = get_calculator_spec(str(row["calculator"]))
+        gr = run_grounding_guard(spec, str(meta["patient_note"]), params)
+        unmentioned = [
+            k
+            for k, v in params.items()
+            if isinstance(v, dict) and v.get("status") == "not_mentioned"
+        ]
+        if not gr.normalized_params or not unmentioned:
+            return None, None
+        bounds = _compute_partial_bounds(spec, gr.normalized_params, unmentioned)
+        if bounds is not None:
+            return float(bounds.min), float(bounds.max)
+    except Exception:
+        return None, None
+    return None, None
+
+
+def _load_stage3_records(
+    jsonl_path: Path,
+    *,
+    suite: str | None = None,
+    resolve_partial_bounds: bool = False,
+) -> list[CaseEvalRecord]:
+    meta_by_id = _load_suite_case_meta(suite) if resolve_partial_bounds else {}
     recs: list[CaseEvalRecord] = []
     for line in jsonl_path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
         r = json.loads(line)
-        answered = r.get("final_verdict") == "ANSWERED"
-        is_ans = r.get("expected_status") == "answerable"
-        is_correct = bool(r.get("tolerance_match")) if is_ans else (not answered)
+        cid = str(r["case_id"])
+        verdict = str(r.get("final_verdict") or "")
+        answered = verdict == "ANSWERED"
+        is_unans = r.get("expected_status") == "unanswerable"
+        is_correct = bool(r.get("tolerance_match")) if not is_unans else (not answered)
         lat_ms = float(r.get("total_latency_ms") or (float(r.get("wall_time_sec", 0.0)) * 1000.0))
+        meta = meta_by_id.get(cid)
+        gt = r.get("ground_truth")
+        if gt is None and meta is not None:
+            gt = meta.get("ground_truth")
+        lo_lim = meta.get("lower_limit") if meta is not None else r.get("lower_limit")
+        hi_lim = meta.get("upper_limit") if meta is not None else r.get("upper_limit")
+        p_min, p_max = (
+            _resolve_row_partial_bounds(r, meta)
+            if resolve_partial_bounds
+            else _resolve_row_partial_bounds(r, None)
+        )
+        p_cov = partial_bounds_cover_truth(
+            p_min,
+            p_max,
+            float(gt) if gt is not None else None,
+            lower_limit=float(lo_lim) if lo_lim is not None else None,
+            upper_limit=float(hi_lim) if hi_lim is not None else None,
+        )
         recs.append(
             CaseEvalRecord(
-                case_id=str(r["case_id"]),
+                case_id=cid,
                 answered=answered,
                 is_correct=is_correct,
                 valid_json=bool(r.get("valid_json_final", False)),
@@ -708,10 +896,143 @@ def _load_stage3_records(jsonl_path: Path) -> list[CaseEvalRecord]:
                 prefill_ms=float(r.get("prefill_ms", 0.0)),
                 decode_tok_s=float(r.get("decode_tok_s", 0.0)),
                 calculator_id=str(r.get("calculator", "")),
-                is_partial=r.get("final_verdict") == "PARTIAL",
+                is_partial=verdict == "PARTIAL",
+                partial_bounds_contain_truth=p_cov,
+                outcome=verdict or None,
+                is_unanswerable=is_unans,
+                ground_truth=float(gt) if gt is not None else None,
+                partial_min=p_min,
+                partial_max=p_max,
+                lower_limit=float(lo_lim) if lo_lim is not None else None,
+                upper_limit=float(hi_lim) if hi_lim is not None else None,
             )
         )
     return recs
+
+
+def _format_mcnemar(
+    base_recs: list[CaseEvalRecord],
+    new_recs: list[CaseEvalRecord],
+    *,
+    mode: McNemarMode,
+) -> dict[str, Any]:
+    mc = compute_mcnemar_test(base_recs, new_recs, strict=True, mode=mode)
+    return {
+        "mode": mode,
+        "n_paired": mc.n_paired,
+        "b_only_v040_e4b_raw": mc.b_only_a_correct,
+        "c_only_v045_llama": mc.c_only_b_correct,
+        "p_value": mc.p_value,
+    }
+
+
+def build_stage3_summary(
+    *,
+    output_dir: Path,
+    baseline_dir: Path | None,
+    model_label: str,
+    server_version: str,
+    server_cmd: list[str],
+    gguf_filename: str,
+    gguf_sha256: str | None,
+    smoke2: list[dict[str, Any]],
+    gpu_name: str | None = None,
+    smoke_only: bool = False,
+    resolve_partial_bounds: bool = True,
+) -> dict[str, Any]:
+    """Assemble Stage G summary.json with dynamic provenance, PARTIAL bounds, and safety McNemar."""
+    prov_cmp = build_provenance_comparison(
+        baseline_dir=baseline_dir,
+        current_gguf_filename=gguf_filename,
+        current_gguf_sha256=gguf_sha256,
+        current_llama_server_version=server_version,
+        current_guard_version=GUARD_VERSION,
+        current_gpu_name=gpu_name,
+    )
+    summary: dict[str, Any] = {
+        "model_label": model_label,
+        "paracelsus_version": __version__,
+        "guard_version": GUARD_VERSION,
+        "llama_server_version": server_version,
+        "llama_server_cmd": server_cmd,
+        "gguf_filename": gguf_filename,
+        "gguf_sha256": gguf_sha256,
+        "smoke_gate_2": smoke2,
+        "provenance_comparison": prov_cmp,
+        "provenance_disclaimer": prov_cmp["provenance_disclaimer"],
+        "baseline_v045_regrade": {},
+        "suites": {},
+    }
+    if smoke_only:
+        return summary
+
+    all_base_recs: list[CaseEvalRecord] = []
+    all_new_recs: list[CaseEvalRecord] = []
+    for suite_name in ("synthetic_unans", "external_ood", "holdout"):
+        new_path = output_dir / f"{suite_name}.jsonl"
+        if not new_path.is_file():
+            continue
+        new_recs = _load_stage3_records(
+            new_path, suite=suite_name, resolve_partial_bounds=resolve_partial_bounds
+        )
+        metrics = compute_eval_metrics(
+            model_id=model_label,
+            ablation_mode="M3",
+            records=new_recs,
+            guard_version=GUARD_VERSION,
+            llama_server_version=server_version,
+            gguf_sha256=gguf_sha256,
+        )
+        entry: dict[str, Any] = {"metrics": metrics.model_dump(mode="json")}
+        if suite_name in ("external_ood", "holdout"):
+            pb = compute_partial_bounds_summary(new_recs)
+            entry["partial_bounds_coverage"] = {
+                "n_partial": pb.n_partial,
+                "covered": pb.n_covered,
+                "total": pb.n_checked,
+                "rate": pb.coverage_rate,
+                "median_width": pb.median_width,
+                "mean_width": pb.mean_width,
+                "n_under_min": pb.n_under_min,
+                "n_over_max": pb.n_over_max,
+            }
+        base_path = (baseline_dir / f"{suite_name}.jsonl") if baseline_dir is not None else None
+        if base_path is not None and base_path.is_file() and baseline_dir is not None:
+            summary["baseline_v045_regrade"][suite_name] = regrade_baseline_suite(
+                baseline_dir, suite_name
+            )
+            base_recs = _load_stage3_records(
+                base_path, suite=suite_name, resolve_partial_bounds=resolve_partial_bounds
+            )
+            mc_strict = compute_mcnemar_test(base_recs, new_recs, strict=True)
+            entry["mcnemar_vs_v040_e4b_raw"] = {
+                "n_paired": mc_strict.n_paired,
+                "b_only_v040_e4b_raw": mc_strict.b_only_a_correct,
+                "c_only_v045_llama": mc_strict.c_only_b_correct,
+                "p_value": mc_strict.p_value,
+            }
+            mc_ext: dict[str, Any] = {
+                "strict_accuracy": _format_mcnemar(base_recs, new_recs, mode="strict_accuracy"),
+                "non_false_answer": _format_mcnemar(base_recs, new_recs, mode="non_false_answer"),
+            }
+            if suite_name == "synthetic_unans":
+                mc_ext["unanswerable_abstain"] = _format_mcnemar(
+                    base_recs, new_recs, mode="unanswerable_abstain"
+                )
+            if suite_name in ("external_ood", "holdout"):
+                mc_ext["clinical_utility"] = _format_mcnemar(
+                    base_recs, new_recs, mode="clinical_utility"
+                )
+            entry["mcnemar_extended"] = mc_ext
+            all_base_recs.extend(base_recs)
+            all_new_recs.extend(new_recs)
+        summary["suites"][suite_name] = entry
+
+    if all_base_recs and len(all_base_recs) == len(all_new_recs):
+        summary["combined_mcnemar_non_false_answer"] = _format_mcnemar(
+            all_base_recs, all_new_recs, mode="non_false_answer"
+        )
+    return summary
 
 
 def regrade_baseline_suite(baseline_dir: Path, suite: str) -> dict[str, Any]:
@@ -1097,51 +1418,20 @@ def main(argv: list[str] | None = None) -> int:
             stop_server_process(server_proc, server_log, args.output_dir, logger)
 
     logger.log("Stage G: aggregating metrics, strict McNemar, and baseline re-grade...")
-    summary: dict[str, Any] = {
-        "model_label": args.model_label,
-        "paracelsus_version": __version__,
-        "guard_version": GUARD_VERSION,
-        "llama_server_version": server_version,
-        "llama_server_cmd": server_cmd,
-        "gguf_filename": args.gguf_filename,
-        "gguf_sha256": gguf_sha256,
-        "smoke_gate_2": smoke2,
-        "provenance_disclaimer": (
-            "Paired vs archived runs/v0.4.0_stage3/e4b_raw: quantization differs "
-            "(UD-Q4_K_XL vs Q8_0) and GUARD_VERSION differs (0.3.5 vs 0.3.1)."
-        ),
-        "baseline_v045_regrade": {},
-        "suites": {},
-    }
-    if not args.smoke_only:
-        for suite_name in ("synthetic_unans", "external_ood", "holdout"):
-            new_path = args.output_dir / f"{suite_name}.jsonl"
-            if not new_path.is_file():
-                continue
-            new_recs = _load_stage3_records(new_path)
-            metrics = compute_eval_metrics(
-                model_id=args.model_label,
-                ablation_mode="M3",
-                records=new_recs,
-                guard_version=GUARD_VERSION,
-                llama_server_version=server_version,
-                gguf_sha256=gguf_sha256,
-            )
-            entry: dict[str, Any] = {"metrics": metrics.model_dump(mode="json")}
-            base_path = args.baseline_dir / f"{suite_name}.jsonl"
-            if base_path.is_file():
-                summary["baseline_v045_regrade"][suite_name] = regrade_baseline_suite(
-                    args.baseline_dir, suite_name
-                )
-                base_recs = _load_stage3_records(base_path)
-                mc = compute_mcnemar_test(base_recs, new_recs, strict=True)
-                entry["mcnemar_vs_v040_e4b_raw"] = {
-                    "n_paired": mc.n_paired,
-                    "b_only_v040_e4b_raw": mc.b_only_a_correct,
-                    "c_only_v045_llama": mc.c_only_b_correct,
-                    "p_value": mc.p_value,
-                }
-            summary["suites"][suite_name] = entry
+    gpu_name = gpu_info.split(",")[0].strip() if gpu_info else None
+    summary = build_stage3_summary(
+        output_dir=args.output_dir,
+        baseline_dir=args.baseline_dir,
+        model_label=args.model_label,
+        server_version=server_version,
+        server_cmd=server_cmd,
+        gguf_filename=args.gguf_filename,
+        gguf_sha256=gguf_sha256,
+        smoke2=smoke2,
+        gpu_name=gpu_name,
+        smoke_only=args.smoke_only,
+        resolve_partial_bounds=True,
+    )
 
     (args.output_dir / "summary.json").write_text(
         json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
