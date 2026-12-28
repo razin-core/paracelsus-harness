@@ -176,6 +176,15 @@ def evaluate_post033_case(
         "prefill_ms": round(prefill_ms, 3),
         "decode_tok_s": round(decode_tok_s, 3),
         "wall_time_sec": round(wall_time_sec, 3),
+        "raw_turns": [
+            {
+                "turn": t.turn_index,
+                "raw_response": t.raw_response_text,
+                "guard_status": t.guard_result.status,
+                "violations": [f"{v.field_name}:{v.code}" for v in t.guard_result.violations],
+            }
+            for t in out.turns
+        ],
     }
 
 

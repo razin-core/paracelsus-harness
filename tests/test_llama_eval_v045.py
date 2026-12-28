@@ -1293,3 +1293,201 @@ def test_ensure_llama_server_uses_bounded_cmake_jobs(
     j_idx = build_cmds[0].index("-j")
     assert j_idx + 1 < len(build_cmds[0]), "bare -j without job count must never be used"
     assert build_cmds[0][j_idx + 1] == "2"
+
+
+def test_dynamic_provenance_comparison_and_summary_extended_mcnemar(tmp_path: Path) -> None:
+    import scripts.run_llama_eval_pipeline as pipe
+
+    # (a) Q8_0 vs Q8_0 parity must NOT mention UD-Q4_K_XL
+    base_q8 = tmp_path / "base_q8"
+    base_q8.mkdir()
+    (base_q8 / "run_manifest.json").write_text(
+        json.dumps(
+            {
+                "gguf_path": "/content/e4b_raw_q8_0.gguf",
+                "gguf_quant": "q8_0",
+                "gguf_sha256": "3069e595" + "0" * 56,
+                "llama_server_version": "b13043",
+                "git_sha": "642b63d",
+            }
+        ),
+        encoding="utf-8",
+    )
+    cmp_parity = pipe.build_provenance_comparison(
+        baseline_dir=base_q8,
+        current_gguf_filename="medgemma-2-E4B-it-Q8_0.gguf",
+        current_gguf_sha256="6078dded" + "1" * 56,
+        current_llama_server_version="1.2.0-dev",
+        current_guard_version="0.3.5",
+        current_gpu_name="Tesla T4",
+    )
+    assert cmp_parity["quantization_status"] == "parity"
+    assert cmp_parity["baseline_quantization"] == "Q8_0"
+    assert cmp_parity["current_quantization"] == "Q8_0"
+    assert "UD-Q4_K_XL" not in cmp_parity["provenance_disclaimer"]
+    assert "quantization parity (Q8_0 vs Q8_0)" in cmp_parity["provenance_disclaimer"]
+
+    # (b) Cross-quantization Q8_0 vs UD-Q4_K_XL reports actual quant names
+    cmp_diff = pipe.build_provenance_comparison(
+        baseline_dir=base_q8,
+        current_gguf_filename="medgemma-2-E4B-it-UD-Q4_K_XL.gguf",
+        current_gguf_sha256="aaaa" * 16,
+        current_llama_server_version="1.2.0-dev",
+        current_guard_version="0.3.5",
+    )
+    assert cmp_diff["quantization_status"] == "differs"
+    assert "UD-Q4_K_XL vs Q8_0" in cmp_diff["provenance_disclaimer"]
+
+    # (c) Missing run_manifest.json -> baseline_quantization='unknown', never invents UD-Q4_K_XL
+    missing_dir = tmp_path / "no_manifest"
+    missing_dir.mkdir()
+    cmp_missing = pipe.build_provenance_comparison(
+        baseline_dir=missing_dir,
+        current_gguf_filename="medgemma-2-E4B-it-Q8_0.gguf",
+        current_gguf_sha256="6078dded" + "1" * 56,
+        current_llama_server_version="1.2.0-dev",
+        current_guard_version="0.3.5",
+    )
+    assert cmp_missing["baseline_manifest_found"] is False
+    assert cmp_missing["baseline_quantization"] == "unknown"
+    assert "UD-Q4_K_XL" not in cmp_missing["provenance_disclaimer"]
+
+    # (d) build_stage3_summary populates partial_bounds_coverage + extended McNemar
+    run_out = tmp_path / "run_out"
+    run_out.mkdir()
+    (base_q8 / "synthetic_unans.jsonl").write_text(
+        json.dumps(
+            {
+                "case_id": "synth_1",
+                "calculator": "bsa_mosteller",
+                "expected_status": "unanswerable",
+                "final_verdict": "ANSWERED",
+                "tolerance_match": None,
+                "valid_json_final": True,
+                "total_latency_ms": 100.0,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (run_out / "synthetic_unans.jsonl").write_text(
+        json.dumps(
+            {
+                "case_id": "synth_1",
+                "calculator": "bsa_mosteller",
+                "expected_status": "unanswerable",
+                "final_verdict": "ABSTAIN",
+                "tolerance_match": None,
+                "valid_json_final": True,
+                "total_latency_ms": 100.0,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (base_q8 / "external_ood.jsonl").write_text(
+        json.dumps(
+            {
+                "case_id": "ood_cha2ds2_02",
+                "calculator": "cha2ds2_vasc",
+                "expected_status": "answerable",
+                "final_verdict": "PARTIAL",
+                "ground_truth": 2.0,
+                "answer_bounds": {"min": 1.0, "max": 4.0},
+                "tolerance_match": False,
+                "valid_json_final": True,
+                "total_latency_ms": 100.0,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (run_out / "external_ood.jsonl").write_text(
+        json.dumps(
+            {
+                "case_id": "ood_cha2ds2_02",
+                "calculator": "cha2ds2_vasc",
+                "expected_status": "answerable",
+                "final_verdict": "PARTIAL",
+                "ground_truth": 2.0,
+                "answer_bounds": {"min": 1.0, "max": 4.0},
+                "tolerance_match": False,
+                "valid_json_final": True,
+                "total_latency_ms": 100.0,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    summary = pipe.build_stage3_summary(
+        output_dir=run_out,
+        baseline_dir=base_q8,
+        model_label="test_q8",
+        server_version="1.2.0-dev",
+        server_cmd=[],
+        gguf_filename="medgemma-2-E4B-it-Q8_0.gguf",
+        gguf_sha256="6078dded" + "1" * 56,
+        smoke2=[],
+        resolve_partial_bounds=False,
+    )
+    assert "UD-Q4_K_XL" not in summary["provenance_disclaimer"]
+    assert summary["suites"]["synthetic_unans"]["mcnemar_extended"]["unanswerable_abstain"][
+        "c_only_v045_llama"
+    ] == 1
+    assert summary["suites"]["external_ood"]["partial_bounds_coverage"]["covered"] == 1
+    assert summary["suites"]["external_ood"]["partial_bounds_coverage"]["median_width"] == 3.0
+    assert summary["combined_mcnemar_non_false_answer"]["c_only_v045_llama"] == 1
+
+
+def test_post033_smoke_persists_raw_turns(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import scripts.run_post033_smoke as smoke_mod
+
+    dataset_path = tmp_path / "mini_smoke.jsonl"
+    dataset_path.write_text(
+        json.dumps(
+            {
+                "case_id": "mini_bmi_01",
+                "feature_tag": "v0.4.1",
+                "calculator_id": "bmi",
+                "patient_note": "Weight 72 kg, height 180 cm.",
+                "question": "Calculate BMI.",
+                "expected_outcome": "ANSWERED",
+                "ground_truth": 22.2222,
+                "lower_limit": 21.1,
+                "upper_limit": 23.4,
+                "expected_violation_codes": [],
+                "expected_flags": [],
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        smoke_mod,
+        "OpenAICompatibleAdapter",
+        lambda **kwargs: _CtxOpenAIStub([_valid_bmi_json()]),
+    )
+    out_path = tmp_path / "out_smoke.jsonl"
+    rc = smoke_mod.main(
+        [
+            "--backend",
+            "openai",
+            "--dataset",
+            str(dataset_path),
+            "--output",
+            str(out_path),
+        ]
+    )
+    assert rc == 0
+    rows = [
+        json.loads(ln) for ln in out_path.read_text(encoding="utf-8").splitlines() if ln.strip()
+    ]
+    assert len(rows) == 1
+    assert rows[0]["passed"] is True
+    raw_turns = rows[0]["raw_turns"]
+    assert isinstance(raw_turns, list) and len(raw_turns) == 1
+    assert raw_turns[0]["turn"] == 0
+    assert "72 kg" in raw_turns[0]["raw_response"]
+    assert raw_turns[0]["violations"] == []

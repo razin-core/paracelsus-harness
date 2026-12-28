@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import math
+import statistics
 from dataclasses import dataclass
 from typing import Literal
 
+from paracelsus_harness.eval.grader import grade_prediction
 from paracelsus_harness.models import (
     EvalMetrics,
     MissingCriterionPolicy,
@@ -68,6 +70,147 @@ class CaseEvalRecord:
     m2_is_correct: bool | None = None
     is_partial: bool = False
     partial_bounds_contain_truth: bool | None = None
+    outcome: str | None = None
+    is_unanswerable: bool = False
+    ground_truth: float | None = None
+    partial_min: float | None = None
+    partial_max: float | None = None
+    lower_limit: float | None = None
+    upper_limit: float | None = None
+
+
+McNemarMode = Literal[
+    "strict_accuracy",
+    "unanswerable_abstain",
+    "non_false_answer",
+    "clinical_utility",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class PartialBoundsSummary:
+    """Summary of PARTIAL interval coverage and width across a suite."""
+
+    n_partial: int
+    n_checked: int
+    n_covered: int
+    coverage_rate: float | None
+    median_width: float | None
+    mean_width: float | None
+    n_under_min: int
+    n_over_max: int
+
+
+def partial_bounds_cover_truth(
+    partial_min: float | None,
+    partial_max: float | None,
+    ground_truth: float | None,
+    *,
+    lower_limit: float | None = None,
+    upper_limit: float | None = None,
+) -> bool | None:
+    """Return whether [partial_min, partial_max] covers ground_truth (with grader tolerance)."""
+    if partial_min is None or partial_max is None or ground_truth is None:
+        return None
+    if (partial_min - 1e-9) <= ground_truth <= (partial_max + 1e-9):
+        return True
+    if lower_limit is not None and upper_limit is not None:
+        if not (partial_max < lower_limit - 1e-9 or partial_min > upper_limit + 1e-9):
+            return True
+        return grade_prediction(
+            partial_min,
+            ground_truth=ground_truth,
+            lower_limit=lower_limit,
+            upper_limit=upper_limit,
+        ) or grade_prediction(
+            partial_max,
+            ground_truth=ground_truth,
+            lower_limit=lower_limit,
+            upper_limit=upper_limit,
+        )
+    return False
+
+
+def _record_outcome(r: CaseEvalRecord) -> str:
+    if r.outcome is not None:
+        return r.outcome
+    if r.answered:
+        return "ANSWERED"
+    if r.is_partial:
+        return "PARTIAL"
+    return "ABSTAIN"
+
+
+def _record_partial_covered(r: CaseEvalRecord) -> bool | None:
+    if r.partial_bounds_contain_truth is not None:
+        return r.partial_bounds_contain_truth
+    return partial_bounds_cover_truth(
+        r.partial_min,
+        r.partial_max,
+        r.ground_truth,
+        lower_limit=r.lower_limit,
+        upper_limit=r.upper_limit,
+    )
+
+
+def compute_partial_bounds_summary(records: list[CaseEvalRecord]) -> PartialBoundsSummary:
+    """Aggregate PARTIAL bounds coverage, interval widths, and directional miss counts."""
+    n_partial = 0
+    n_checked = 0
+    n_covered = 0
+    n_under_min = 0
+    n_over_max = 0
+    widths: list[float] = []
+
+    for r in records:
+        if _record_outcome(r) != "PARTIAL":
+            continue
+        n_partial += 1
+        if r.partial_min is not None and r.partial_max is not None:
+            widths.append(r.partial_max - r.partial_min)
+        covered = _record_partial_covered(r)
+        if covered is not None:
+            n_checked += 1
+            if covered:
+                n_covered += 1
+            elif (
+                r.ground_truth is not None
+                and r.partial_min is not None
+                and r.partial_max is not None
+            ):
+                if r.ground_truth < r.partial_min - 1e-9:
+                    n_under_min += 1
+                elif r.ground_truth > r.partial_max + 1e-9:
+                    n_over_max += 1
+
+    return PartialBoundsSummary(
+        n_partial=n_partial,
+        n_checked=n_checked,
+        n_covered=n_covered,
+        coverage_rate=(n_covered / n_checked) if n_checked > 0 else None,
+        median_width=statistics.median(widths) if widths else None,
+        mean_width=statistics.mean(widths) if widths else None,
+        n_under_min=n_under_min,
+        n_over_max=n_over_max,
+    )
+
+
+def _mcnemar_success(r: CaseEvalRecord, mode: McNemarMode) -> bool:
+    if mode == "strict_accuracy":
+        return r.answered and r.is_correct
+    if mode == "unanswerable_abstain":
+        return _record_outcome(r) == "ABSTAIN"
+    if mode == "non_false_answer":
+        if r.is_unanswerable:
+            return not r.answered
+        return not (r.answered and not r.is_correct)
+    if mode == "clinical_utility":
+        if r.answered:
+            return r.is_correct
+        if _record_outcome(r) == "PARTIAL":
+            return bool(_record_partial_covered(r))
+        return False
+    raise ValueError(f"Unsupported McNemar mode: {mode!r}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,15 +240,16 @@ def compute_mcnemar_test(
     records_b: list[CaseEvalRecord],
     *,
     strict: bool = True,
+    mode: McNemarMode = "strict_accuracy",
 ) -> McNemarResult:
-    """Compute exact two-sided McNemar test on overall correctness for shared case_ids."""
+    """Compute exact two-sided McNemar test for shared case_ids under the selected mode."""
     a_by_id: dict[str, bool] = {}
     dup_a: list[str] = []
     for r in records_a:
         if r.case_id in a_by_id:
             dup_a.append(r.case_id)
         else:
-            a_by_id[r.case_id] = r.answered and r.is_correct
+            a_by_id[r.case_id] = _mcnemar_success(r, mode)
     if dup_a:
         raise ValueError(
             f"Duplicate case_id(s) in records_a: {sorted(set(dup_a))[:10]}"
@@ -117,7 +261,7 @@ def compute_mcnemar_test(
         if r.case_id in b_by_id:
             dup_b.append(r.case_id)
         else:
-            b_by_id[r.case_id] = r.answered and r.is_correct
+            b_by_id[r.case_id] = _mcnemar_success(r, mode)
     if dup_b:
         raise ValueError(
             f"Duplicate case_id(s) in records_b: {sorted(set(dup_b))[:10]}"
