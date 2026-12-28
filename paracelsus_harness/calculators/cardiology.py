@@ -494,11 +494,7 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
                 ),
                 make_judg_enum(
                     "ecg",
-                    (
-                        "Electrocardiogram findings. If ECG is pending, not yet resulted, "
-                        "or not performed, set status='not_mentioned' or status='absent' "
-                        "with value=null — do NOT set 'Normal'."
-                    ),
+                    "Electrocardiogram findings.",
                     (
                         "Normal",
                         "Non-specific repolarization disturbance",
@@ -510,12 +506,7 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
                 make_num("age", "age", "years", "Patient age in years."),
                 make_judg_enum(
                     "initial_troponin",
-                    (
-                        "Initial troponin relative to normal limit. If troponin is pending, "
-                        "not yet resulted, or not performed, set status='not_mentioned' or "
-                        "status='absent' with value=null — do NOT set "
-                        "'less than or equal to normal limit'."
-                    ),
+                    "Initial troponin relative to normal limit.",
                     (
                         "less than or equal to normal limit",
                         "between the normal limit or up to three times the normal limit",
