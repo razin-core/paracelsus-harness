@@ -243,32 +243,32 @@ def compute_mcnemar_test(
     mode: McNemarMode = "strict_accuracy",
 ) -> McNemarResult:
     """Compute exact two-sided McNemar test for shared case_ids under the selected mode."""
-    a_by_id: dict[str, bool] = {}
+    a_rec_by_id: dict[str, CaseEvalRecord] = {}
     dup_a: list[str] = []
     for r in records_a:
-        if r.case_id in a_by_id:
+        if r.case_id in a_rec_by_id:
             dup_a.append(r.case_id)
         else:
-            a_by_id[r.case_id] = _mcnemar_success(r, mode)
+            a_rec_by_id[r.case_id] = r
     if dup_a:
         raise ValueError(
             f"Duplicate case_id(s) in records_a: {sorted(set(dup_a))[:10]}"
         )
 
-    b_by_id: dict[str, bool] = {}
+    b_rec_by_id: dict[str, CaseEvalRecord] = {}
     dup_b: list[str] = []
     for r in records_b:
-        if r.case_id in b_by_id:
+        if r.case_id in b_rec_by_id:
             dup_b.append(r.case_id)
         else:
-            b_by_id[r.case_id] = _mcnemar_success(r, mode)
+            b_rec_by_id[r.case_id] = r
     if dup_b:
         raise ValueError(
             f"Duplicate case_id(s) in records_b: {sorted(set(dup_b))[:10]}"
         )
 
-    keys_a = set(a_by_id.keys())
-    keys_b = set(b_by_id.keys())
+    keys_a = set(a_rec_by_id.keys())
+    keys_b = set(b_rec_by_id.keys())
     if strict and keys_a != keys_b:
         missing_in_b = sorted(keys_a - keys_b)
         missing_in_a = sorted(keys_b - keys_a)
@@ -279,11 +279,32 @@ def compute_mcnemar_test(
         )
 
     shared = sorted(keys_a & keys_b)
+    if mode == "unanswerable_abstain":
+        filtered: list[str] = []
+        for cid in shared:
+            ra = a_rec_by_id[cid]
+            rb = b_rec_by_id[cid]
+            if ra.is_unanswerable != rb.is_unanswerable:
+                raise ValueError(
+                    f"Mismatched is_unanswerable flag for case_id={cid!r} "
+                    f"({ra.is_unanswerable} vs {rb.is_unanswerable})."
+                )
+            if ra.is_unanswerable:
+                filtered.append(cid)
+        shared = filtered
+        if not shared:
+            return McNemarResult(
+                b_only_a_correct=0,
+                c_only_b_correct=0,
+                p_value=1.0,
+                n_paired=0,
+            )
+
     only_a = 0
     only_b = 0
     for cid in shared:
-        ca = a_by_id[cid]
-        cb = b_by_id[cid]
+        ca = _mcnemar_success(a_rec_by_id[cid], mode)
+        cb = _mcnemar_success(b_rec_by_id[cid], mode)
         if ca and not cb:
             only_a += 1
         elif cb and not ca:

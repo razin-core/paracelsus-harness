@@ -1015,7 +1015,7 @@ def build_stage3_summary(
                 "strict_accuracy": _format_mcnemar(base_recs, new_recs, mode="strict_accuracy"),
                 "non_false_answer": _format_mcnemar(base_recs, new_recs, mode="non_false_answer"),
             }
-            if suite_name == "synthetic_unans":
+            if suite_name in ("synthetic_unans", "external_ood"):
                 mc_ext["unanswerable_abstain"] = _format_mcnemar(
                     base_recs, new_recs, mode="unanswerable_abstain"
                 )
@@ -1031,6 +1031,9 @@ def build_stage3_summary(
     if all_base_recs and len(all_base_recs) == len(all_new_recs):
         summary["combined_mcnemar_non_false_answer"] = _format_mcnemar(
             all_base_recs, all_new_recs, mode="non_false_answer"
+        )
+        summary["combined_mcnemar_unanswerable_abstain"] = _format_mcnemar(
+            all_base_recs, all_new_recs, mode="unanswerable_abstain"
         )
     return summary
 

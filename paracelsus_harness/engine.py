@@ -255,6 +255,8 @@ _GATE1_FLAG_CODES: frozenset[str] = frozenset(
         "temporally_unresolved",
         "boolean_anchor_unverified",
         "unassessable_airway_or_not_assessed",
+        "pending_or_unperformed",
+        "unperformed_or_absent_not_normal",
     }
 )
 

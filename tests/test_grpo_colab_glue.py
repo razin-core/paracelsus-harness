@@ -810,16 +810,47 @@ class TestColabPipelineScriptCli:
         assert '"bicarbonate"' in rft_msgs[1]["content"]
         assert prod_msgs[1]["content"] != rft_msgs[1]["content"]
 
-    def test_dry_run_mode_exits_zero_offline(self) -> None:
-        dataset_path = REPO_ROOT / "data/abstain_lora/grpo_train.jsonl"
-        if not dataset_path.exists():
-            pytest.skip("data/abstain_lora/grpo_train.jsonl not generated locally")
+    def test_dry_run_mode_exits_zero_offline(self, tmp_path: Path) -> None:
+        from paracelsus_harness.prompts import build_system_prompt
+
+        dataset_path = tmp_path / "grpo_train_smoke.jsonl"
+        sample_specs = [
+            ("dry_ans_0", "heart_score", "62yo male with chest pain.", False, None, 3.0, 3.0, 3.0),
+            ("dry_ans_1", "anion_gap", "Na 140, Cl 104, HCO3 24.", False, None, 12.0, 11.4, 12.6),
+            ("dry_ans_2", "bmi", "Weight 80 kg, height 180 cm.", False, None, 24.69, 23.4, 25.9),
+            ("dry_ans_3", "map", "BP 120/80 mmHg.", False, None, 93.33, 88.6, 98.0),
+            ("dry_ans_4", "bsa_mosteller", "70 kg, 175 cm.", False, None, 1.85, 1.7, 2.0),
+            ("dry_ans_5", "gcs", "Eye 4, verbal 5, motor 6.", False, None, 15.0, 15.0, 15.0),
+            ("dry_unans_0", "bmi", "Height 180 cm; no weight.", True, "weight", None, None, None),
+            ("dry_unans_1", "anion_gap", "Na 140, Cl 104.", True, "bicarbonate", None, None, None),
+        ]
+        lines = [
+            json.dumps(
+                {
+                    "case_id": cid,
+                    "calculator_id": calc_id,
+                    "patient_note": note,
+                    "system_prompt": build_system_prompt(calc_id),
+                    "is_unanswerable": is_unans,
+                    "dropped_field": dropped,
+                    "dropped_fields": [dropped] if dropped else [],
+                    "relevant_entities": {},
+                    "ground_truth_answer": gt,
+                    "lower_limit": lo,
+                    "upper_limit": hi,
+                }
+            )
+            for cid, calc_id, note, is_unans, dropped, gt, lo, hi in sample_specs
+        ]
+        dataset_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
         proc = subprocess.run(
             [
                 sys.executable,
                 str(REPO_ROOT / "scripts/train_abstain_lora_colab.py"),
                 "--mode",
                 "dry_run",
+                "--grpo-dataset",
+                str(dataset_path),
             ],
             capture_output=True,
             text=True,
