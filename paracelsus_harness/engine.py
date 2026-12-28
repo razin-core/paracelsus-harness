@@ -124,12 +124,13 @@ def _resolve_outcome_and_completeness(
     unmentioned_fields: list[str],
     missing_criterion_policy: MissingCriterionPolicy,
     abstain_on_incomplete: bool,
+    has_unfillable_fields: bool = False,
 ) -> tuple[OutcomeType, ResultCompleteness]:
     if not guard_passed:
         return "ABSTAIN", "incomplete"
     if not unmentioned_fields:
         return "ANSWERED", "complete"
-    if missing_criterion_policy == "benchmark_zero_fill":
+    if missing_criterion_policy == "benchmark_zero_fill" and not has_unfillable_fields:
         return "ANSWERED", "zero_filled"
     if abstain_on_incomplete:
         return "ABSTAIN", "incomplete"
@@ -253,6 +254,7 @@ _GATE1_FLAG_CODES: frozenset[str] = frozenset(
         "incomplete_score_unmentioned_criteria",
         "temporally_unresolved",
         "boolean_anchor_unverified",
+        "unassessable_airway_or_not_assessed",
     }
 )
 
@@ -630,11 +632,17 @@ class ParacelsusEngine:
                     if abstain_on_incomplete is None
                     else abstain_on_incomplete
                 )
+                unfillable_fields = _has_unfillable_partial_fields(
+                    spec,
+                    guard_result.normalized_params,
+                    guard_result.unmentioned_fields,
+                )
                 outcome, completeness = _resolve_outcome_and_completeness(
                     guard_passed=True,
                     unmentioned_fields=guard_result.unmentioned_fields,
                     missing_criterion_policy=missing_criterion_policy,
                     abstain_on_incomplete=effective_abstain,
+                    has_unfillable_fields=unfillable_fields,
                 )
                 all_flags: list[ClinicalFlag] = list(guard_result.clinical_flags)
                 calculated_answer: float | int | None = None

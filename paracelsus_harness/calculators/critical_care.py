@@ -706,7 +706,7 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
                     ),
                     enum_values=("1", "2", "3", "4"),
                     allow_not_mentioned=True,
-                    default_value="1",
+                    default_value=None,
                     strict_abstain_if_missing=False,
                 ),
                 FieldPolicy(
@@ -715,11 +715,16 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
                     value_type="enum",
                     description=(
                         "Best verbal response: '1' (none), '2' (incomprehensible sounds), "
-                        "'3' (inappropriate words), '4' (confused), '5' (oriented)."
+                        "'3' (inappropriate words), '4' (confused), '5' (oriented). "
+                        "If patient is intubated, has an endotracheal tube (ETT) or "
+                        "tracheostomy, or verbal response is explicitly not assessed / "
+                        "untestable (e.g., 'intubated', 'not assessed', 'untestable', "
+                        "'1T', 'V1T', 'NT'), set status='absent' with value=null "
+                        "(or status='not_mentioned' with value=null) — do NOT set '1'."
                     ),
                     enum_values=("1", "2", "3", "4", "5"),
                     allow_not_mentioned=True,
-                    default_value="1",
+                    default_value=None,
                     strict_abstain_if_missing=False,
                 ),
                 FieldPolicy(
@@ -733,7 +738,7 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
                     ),
                     enum_values=("1", "2", "3", "4", "5", "6"),
                     allow_not_mentioned=True,
-                    default_value="1",
+                    default_value=None,
                     strict_abstain_if_missing=False,
                 ),
             ),
