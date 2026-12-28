@@ -106,7 +106,8 @@ def _extract_unguarded_params(
                     return None
                 if policy.default_value is not None:
                     result[policy.name] = policy.default_value
-                continue
+                    continue
+                return None
             if status == "absent":
                 if policy.value_type == "bool":
                     result[policy.name] = False

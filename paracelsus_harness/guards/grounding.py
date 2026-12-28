@@ -116,6 +116,103 @@ _WEIGHT_DOSE_RATIO_RE = re.compile(
     r"(?:/|\bper\s+|\bна\s+)(?:kg|kgs|kilograms?|кг|g|grams?|г|lbs?|pounds?)(?![^\W\d_])",
     re.IGNORECASE,
 )
+
+# v0.4.6 (GUARD_VERSION 0.3.6): Deterministic intubation / unassessable verbal-response
+# guard specifically for gcs.verbal_response (EN + UK/RU), excluding extubation/negation.
+_GCS_AIRWAY_TERM_RE = re.compile(
+    r"(?:\bre-?intubat\w*|\bintubat\w*|\bendotracheal\b|\bETT\b|\btracheostom\w*"
+    r"|(?<![^\W\d_])(?:інтубован\w*|інтубац\w*|интубирован\w*|интубац\w*"
+    r"|ендотрахеальн\w*|эндотрахеальн\w*|трахеостом\w*)(?![^\W\d_]))",
+    re.IGNORECASE,
+)
+_GCS_AIRWAY_NEG_LEFT_RE = re.compile(
+    r"(?:\b(?:not|no|never|without|denies|denied|non-?|prior|previous|past|post-?|"
+    r"history\s+of|h/o)\s+"
+    r"(?:(?:an?|any|the|currently|actively|endotracheal|on|with)\s+){0,2}"
+    r"|(?:^|[\s,(;])(?:не|без|раніше|ранее|попередн\w*|предыдущ\w*|"
+    r"в\s+анамнез[іе])\s+(?:наразі\s+|сейчас\s+)?)$",
+    re.IGNORECASE,
+)
+_GCS_AIRWAY_NEG_RIGHT_RE = re.compile(
+    r"^\s*(?::\s*)?(?:\b(?:none|absent|no|negative|not\s+performed|removed|discontinued)\b"
+    r"|(?<![^\W\d_])(?:не\s+проводил\w*|відсутн\w*|отсутству\w*|видален\w*|удален\w*)(?![^\W\d_]))",
+    re.IGNORECASE,
+)
+_GCS_EXTUBATION_RE = re.compile(
+    r"(?:\b(?:extubat\w*|decannulat\w*)\b"
+    r"|(?<![^\W\d_])(?:екстубован\w*|экстубирован\w*|екстубац\w*|экстубац\w*"
+    r"|деканюл\w*)(?![^\W\d_]))",
+    re.IGNORECASE,
+)
+_GCS_VERBAL_UNASSESSABLE_QUOTE_RE = re.compile(
+    r"(?:\bnot\s+assess(?:ed|able)\b|\bunable\s+to\s+assess\b"
+    r"|\bcannot\s+(?:be\s+)?assess(?:ed)?\b|\bunassessable\b|\buntestable\b"
+    r"|\b(?:1[0-5]|[3-9])T\b|\bV1?T\b|\b1T\b|\bV\s*[:=]?\s*NT\b"
+    r"|(?<![^\W\d_])(?:не\s+оціню\w*|не\s+оценива\w*"
+    r"|неможливо\s+оцінити|невозможно\s+оценить)(?![^\W\d_]))",
+    re.IGNORECASE,
+)
+_GCS_VERBAL_CUE_RE = re.compile(
+    r"(?:\b(?:verbal|speech|voice|gcs)\b"
+    r"|(?<![^\W\d_])(?:вербальн\w*|мовлен\w*|речев\w*|речь|голос\w*|шк[гg])(?![^\W\d_]))",
+    re.IGNORECASE,
+)
+_GCS_SCORE_T_NOTE_RE = re.compile(
+    r"(?:\bGCS\s*(?:of\s*|score\s*(?:of\s*)?|[:=]\s*)?(?:1[0-5]|[3-9])T\b|\bV1?T\b)",
+    re.IGNORECASE,
+)
+
+
+def _has_active_airway_intervention(text: str) -> bool:
+    """Return True if text affirmatively states active intubation/ETT/tracheostomy."""
+    airway_matches = list(_GCS_AIRWAY_TERM_RE.finditer(text))
+    if not airway_matches:
+        return False
+    extub_matches = list(_GCS_EXTUBATION_RE.finditer(text))
+    last_extub_end = max((m.end() for m in extub_matches), default=-1)
+    for m in airway_matches:
+        if last_extub_end >= 0 and m.start() < last_extub_end:
+            continue
+        clause_start = max((text.rfind(sep, 0, m.start()) for sep in ".!?;,\n"), default=-1) + 1
+        left = text[max(clause_start, m.start() - 60) : m.start()]
+        if _GCS_AIRWAY_NEG_LEFT_RE.search(left):
+            continue
+        clause_end_candidates = [
+            idx for sep in ".!?;,\n" if (idx := text.find(sep, m.end())) != -1
+        ]
+        clause_end = min(clause_end_candidates, default=len(text))
+        right = text[m.end() : min(clause_end, m.end() + 40)]
+        if _GCS_AIRWAY_NEG_RIGHT_RE.search(right):
+            continue
+        return True
+    return False
+
+
+def _has_verbal_unassessable_in_note(text: str) -> bool:
+    """Return True if note explicitly documents GCS-T or unassessable verbal response."""
+    if _GCS_SCORE_T_NOTE_RE.search(text):
+        return True
+    for sent in re.split(r"[.!?\n;]+", text):
+        if _GCS_VERBAL_CUE_RE.search(sent) and _GCS_VERBAL_UNASSESSABLE_QUOTE_RE.search(sent):
+            return True
+    return False
+
+
+def _is_gcs_verbal_unassessable(quotes: list[str], orig_note: str) -> bool:
+    """Detect active intubation/tracheostomy or unassessable verbal response for GCS."""
+    for q in quotes:
+        if q.strip().upper() == "NT" or _GCS_VERBAL_UNASSESSABLE_QUOTE_RE.search(q):
+            return True
+    if orig_note:
+        if _has_active_airway_intervention(orig_note):
+            return True
+        if _has_verbal_unassessable_in_note(orig_note):
+            return True
+    else:
+        for q in quotes:
+            if _has_active_airway_intervention(q):
+                return True
+    return False
 _WEIGHT_DOSE_RATIO_RIGHT_RE = re.compile(
     r"^\s*(?:mg|mcg|ug|g|ml|l|u|iu|units?|meq|mmol|мг|мкг|г|мл|од|мо|ед|ме)?\s*"
     r"(?:/|\bper\s+|\bна\s+)(?:kg|kgs|kilograms?|кг|g|grams?|г|lbs?|pounds?)(?![^\W\d_])",
@@ -1072,6 +1169,7 @@ def _validate_criterion_or_judgment(
     violations: list[GuardViolation],
     clinical_flags: list[ClinicalFlag],
     orig_note: str | None = None,
+    spec_slug: str = "",
 ) -> None:
     status = field_data.get("status")
     raw_value = field_data.get("value")
@@ -1285,6 +1383,28 @@ def _validate_criterion_or_judgment(
             )
         )
 
+    if (
+        spec_slug == "gcs"
+        and policy.name == "verbal_response"
+        and _is_gcs_verbal_unassessable(quotes, orig_note or norm_note)
+    ):
+        unmentioned_fields.append(policy.name)
+        clinical_flags.append(
+            ClinicalFlag(
+                field_name=policy.name,
+                analyte_id=policy.analyte_id or policy.name,
+                flag_code="unassessable_airway_or_not_assessed",
+                canonical_value=None,
+                canonical_unit=None,
+                severity="warning",
+                message=(
+                    "GCS verbal_response is unassessable due to active airway intervention "
+                    "(intubation/tracheostomy) or explicit non-assessment; degraded to PARTIAL."
+                ),
+            )
+        )
+        return
+
     if status == "absent":
         if policy.value_type == "bool":
             if raw_value is not False:
@@ -1421,6 +1541,23 @@ def _validate_criterion_or_judgment(
             return
         if policy.default_value is not None:
             normalized_params[policy.name] = policy.default_value
+            return
+        if (
+            policy.value_type == "enum"
+            and policy.allow_not_mentioned
+            and not policy.strict_abstain_if_missing
+        ):
+            unmentioned_fields.append(policy.name)
+            clinical_flags.append(
+                ClinicalFlag(
+                    field_name=policy.name,
+                    analyte_id=policy.analyte_id or policy.name,
+                    flag_code="incomplete_score_unmentioned_criteria",
+                    canonical_value=None,
+                    canonical_unit=None,
+                    severity="warning",
+                )
+            )
             return
         violations.append(
             GuardViolation(
@@ -1677,6 +1814,7 @@ def run_grounding_guard(
                 violations,
                 clinical_flags,
                 orig_note=patient_note,
+                spec_slug=spec.slug,
             )
 
     # RT-11: forbid ast_uln from reusing/overlapping the patient's own ast span.
