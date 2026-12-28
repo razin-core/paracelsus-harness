@@ -751,3 +751,22 @@ def test_mcnemar_unanswerable_abstain_scoping() -> None:
     mc_ans = compute_mcnemar_test(ans_a, ans_b, strict=True, mode="unanswerable_abstain")
     assert (mc_ans.n_paired, mc_ans.b_only_a_correct, mc_ans.c_only_b_correct) == (0, 0, 0)
     assert mc_ans.p_value == 1.0
+
+
+def test_heart_score_descriptions_avoid_not_mentioned_prompt_collapse() -> None:
+    """Keep heart_score ecg/initial_troponin descriptions free of not_mentioned meta-prompts."""
+    from paracelsus_harness.calculators.registry import get_calculator_spec
+    from paracelsus_harness.schemas import build_extraction_schema
+
+    spec = get_calculator_spec("heart_score")
+    assert spec.field_map["ecg"].description == "Electrocardiogram findings."
+    assert (
+        spec.field_map["initial_troponin"].description
+        == "Initial troponin relative to normal limit."
+    )
+    schema = build_extraction_schema("heart_score", mode="eval")
+    props = schema["properties"]["parameters"]["properties"]
+    for fname in ("ecg", "initial_troponin"):
+        desc = str(props[fname].get("description", ""))
+        assert "not_mentioned" not in desc.lower()
+
