@@ -213,6 +213,77 @@ def _is_gcs_verbal_unassessable(quotes: list[str], orig_note: str) -> bool:
             if _has_active_airway_intervention(q):
                 return True
     return False
+
+
+# v0.4.6 polish: Diagnostic/lab test pending or unperformed guard for clinical_judgment enums
+# (prevents silent 0-point 'Normal' / '<= normal limit' / 'no_increase' substitution).
+_DIAGNOSTIC_TEST_ABSENT_NO_DEFAULT_FIELDS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("heart_score", "ecg"),
+        ("heart_score", "initial_troponin"),
+    }
+)
+_PENDING_CHECK_ENUM_ZERO_DEFAULTS: dict[tuple[str, str], str] = {
+    ("heart_score", "ecg"): "Normal",
+    ("heart_score", "initial_troponin"): "less than or equal to normal limit",
+    ("isth_dic", "fibrin_marker_elevation"): "no_increase",
+}
+_PENDING_OR_UNPERFORMED_RE = re.compile(
+    r"(?:\bpending\b|\bawaiting\b|\bin\s+progress\b"
+    r"|\bsent\s+(?:to\s+(?:the\s+)?lab|off)\b"
+    r"|\bnot\s+(?:yet\s+)?(?:been\s+)?(?:result(?:ed)?|perform(?:ed)?|done|obtain(?:ed)?)\b"
+    r"|\bnot\s+(?:yet\s+)?avail(?:able)?\b"
+    r"|(?<![^\W\d_])(?:очікує\w*|ожидает\w*|ще\s+не\s+готов\w*|ещ[её]\s+не\s+готов\w*"
+    r"|в\s+робот[іи]|в\s+работе"
+    r"|не\s+(?:було\s+|было\s+|была\s+)?(?:викон(?:ан|ув)\w*|выполн(?:ен|я)\w*)"
+    r"|не\s+(?:проводил\w*|робил\w*|делал\w*|получен\w*|отриман\w*))(?![^\W\d_]))",
+    re.IGNORECASE,
+)
+_ORDERED_TEST_RE = re.compile(r"\bordered\b", re.IGNORECASE)
+_TEST_RESULT_PRESENT_RE = re.compile(
+    r"(?:\b(?:negative|normal|unremarkable|within\s+normal|sinus\s+rhythm|"
+    r"show(?:s|ed|ing)?|return(?:s|ed)|demonstrat(?:es?|ed))\b|[<>]=?\s*\d"
+    r"|(?<![^\W\d_])(?:в\s+норм[іе]|нормальн\w*|негативн\w*|отрицательн\w*|"
+    r"без\s+патолог\w*)(?![^\W\d_]))",
+    re.IGNORECASE,
+)
+
+
+def _clause_has_pending_or_unperformed(text: str) -> bool:
+    """Return True if a quote or local clause states a test is pending/unperformed."""
+    if _PENDING_OR_UNPERFORMED_RE.search(text):
+        return True
+    if _ORDERED_TEST_RE.search(text) and not _TEST_RESULT_PRESENT_RE.search(text):
+        return True
+    return False
+
+
+def _is_test_pending_or_unperformed(
+    quotes: list[str],
+    found_spans: list[tuple[int, int, int, int, str]],
+    orig_note: str,
+) -> bool:
+    """Detect pending/unperformed diagnostic test in quotes or local span clauses."""
+    for q in quotes:
+        if _clause_has_pending_or_unperformed(q):
+            return True
+    if not orig_note:
+        return False
+    for _, _, orig_start, orig_end, _ in found_spans:
+        clause_start = (
+            max((orig_note.rfind(sep, 0, orig_start) for sep in ".!?;,\n"), default=-1) + 1
+        )
+        clause_end_candidates = [
+            idx for sep in ".!?;,\n" if (idx := orig_note.find(sep, orig_end)) != -1
+        ]
+        clause_end = min(clause_end_candidates, default=len(orig_note))
+        clause = orig_note[clause_start:clause_end]
+        # Avoid bleeding across "and <other test> is pending" when this test has a normal result.
+        if _TEST_RESULT_PRESENT_RE.search(clause):
+            continue
+        if _clause_has_pending_or_unperformed(clause):
+            return True
+    return False
 _WEIGHT_DOSE_RATIO_RIGHT_RE = re.compile(
     r"^\s*(?:mg|mcg|ug|g|ml|l|u|iu|units?|meq|mmol|мг|мкг|г|мл|од|мо|ед|ме)?\s*"
     r"(?:/|\bper\s+|\bна\s+)(?:kg|kgs|kilograms?|кг|g|grams?|г|lbs?|pounds?)(?![^\W\d_])",
@@ -1405,6 +1476,30 @@ def _validate_criterion_or_judgment(
         )
         return
 
+    zero_default = _PENDING_CHECK_ENUM_ZERO_DEFAULTS.get((spec_slug, policy.name))
+    if (
+        zero_default is not None
+        and missing_criterion_policy == "strict_clinical"
+        and (raw_value is None or raw_value == zero_default)
+        and _is_test_pending_or_unperformed(quotes, found_spans, orig_note or norm_note)
+    ):
+        unmentioned_fields.append(policy.name)
+        clinical_flags.append(
+            ClinicalFlag(
+                field_name=policy.name,
+                analyte_id=policy.analyte_id or policy.name,
+                flag_code="pending_or_unperformed",
+                canonical_value=None,
+                canonical_unit=None,
+                severity="warning",
+                message=(
+                    f"Diagnostic test '{policy.name}' is pending or unperformed; "
+                    "not substituting 0-point normal default (degraded to PARTIAL)."
+                ),
+            )
+        )
+        return
+
     if status == "absent":
         if policy.value_type == "bool":
             if raw_value is not False:
@@ -1538,6 +1633,26 @@ def _validate_criterion_or_judgment(
             and raw_value in policy.enum_values
         ):
             normalized_params[policy.name] = raw_value
+            return
+        if (
+            (spec_slug, policy.name) in _DIAGNOSTIC_TEST_ABSENT_NO_DEFAULT_FIELDS
+            and missing_criterion_policy == "strict_clinical"
+        ):
+            unmentioned_fields.append(policy.name)
+            clinical_flags.append(
+                ClinicalFlag(
+                    field_name=policy.name,
+                    analyte_id=policy.analyte_id or policy.name,
+                    flag_code="unperformed_or_absent_not_normal",
+                    canonical_value=None,
+                    canonical_unit=None,
+                    severity="warning",
+                    message=(
+                        f"Diagnostic test '{policy.name}' marked absent under strict_clinical; "
+                        "not substituting normal default (degraded to PARTIAL)."
+                    ),
+                )
+            )
             return
         if policy.default_value is not None:
             normalized_params[policy.name] = policy.default_value

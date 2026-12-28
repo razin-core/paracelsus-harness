@@ -425,3 +425,329 @@ def test_registry_default_value_invariant_all_39_calculators() -> None:
 
     assert bool_defaults_count == 53
     assert found_enum_defaults == allowed_enum_defaults
+
+
+def _heart_base_params(
+    *,
+    ecg_entry: dict[str, Any],
+    troponin_entry: dict[str, Any],
+) -> dict[str, Any]:
+    return {
+        "suspicion_history": {
+            "status": "present",
+            "raw_quotes": ["moderately suspicious substernal chest pain"],
+            "rationale": "Moderately suspicious history.",
+            "value": "Moderately suspicious",
+        },
+        "ecg": ecg_entry,
+        "age": {"status": "present", "raw_quote": "62-year-old", "value": 62, "unit": "years"},
+        "initial_troponin": troponin_entry,
+        "atherosclerotic_disease": {"status": "not_mentioned", "raw_quote": None, "value": None},
+        "hypertension": {
+            "status": "present",
+            "raw_quote": "hypertension",
+            "value": True,
+        },
+        "hypercholesterolemia": {
+            "status": "present",
+            "raw_quote": "hyperlipidemia",
+            "value": True,
+        },
+        "diabetes": {"status": "not_mentioned", "raw_quote": None, "value": None},
+        "obesity": {"status": "not_mentioned", "raw_quote": None, "value": None},
+        "smoking": {"status": "not_mentioned", "raw_quote": None, "value": None},
+        "family_history_premature_cvd": {
+            "status": "not_mentioned",
+            "raw_quote": None,
+            "value": None,
+        },
+    }
+
+
+def _run_calc(
+    calculator_id: str,
+    note: str,
+    params: dict[str, Any],
+    *,
+    policy: MissingCriterionPolicy = "strict_clinical",
+) -> EngineOutput:
+    payload = json.dumps({"extraction_notes": "test", "parameters": params})
+    engine = ParacelsusEngine(
+        ReplayAdapter(responses=[payload]),
+        model_id="replay-test",
+        max_repair_turns=0,
+    )
+    return engine.run_case(
+        case_id=f"{calculator_id}-test",
+        calculator_id=calculator_id,
+        patient_note=note,
+        missing_criterion_policy=policy,
+    )
+
+
+def test_heart_score_absent_ecg_and_troponin_strict_clinical_yields_partial() -> None:
+    note = (
+        "62-year-old man with moderately suspicious substernal chest pain, hypertension, "
+        "hyperlipidemia. No ECG on file and no troponin on chart."
+    )
+    params = _heart_base_params(
+        ecg_entry={
+            "status": "absent",
+            "raw_quotes": ["No ECG on file"],
+            "rationale": "Absent on chart.",
+            "value": None,
+        },
+        troponin_entry={
+            "status": "absent",
+            "raw_quotes": ["no troponin on chart"],
+            "rationale": "Absent on chart.",
+            "value": None,
+        },
+    )
+    out = _run_calc("heart_score", note, params, policy="strict_clinical")
+    assert out.outcome == "PARTIAL"
+    assert out.calculated_answer is None
+    assert "ecg" in out.unmentioned_fields
+    assert "initial_troponin" in out.unmentioned_fields
+    flags = {(f.field_name, f.flag_code) for f in out.clinical_flags}
+    assert ("ecg", "unperformed_or_absent_not_normal") in flags
+    assert ("initial_troponin", "unperformed_or_absent_not_normal") in flags
+
+    # benchmark_zero_fill compatibility preserved
+    out_bzf = _run_calc("heart_score", note, params, policy="benchmark_zero_fill")
+    assert out_bzf.outcome == "ANSWERED"
+    assert out_bzf.calculated_answer == 3
+
+
+@pytest.mark.parametrize(
+    ("note_suffix", "ecg_quote", "trop_quote"),
+    [
+        (
+            "Initial troponin is pending (not yet resulted) and ECG has not been performed yet.",
+            "ECG has not been performed yet",
+            "Initial troponin is pending (not yet resulted)",
+        ),
+        (
+            "Troponin awaiting lab result; ECG ordered.",
+            "ECG ordered",
+            "Troponin awaiting lab result",
+        ),
+        (
+            "Тропонін очікується (ще не готовий), ЕКГ не виконувалась.",
+            "ЕКГ не виконувалась",
+            "Тропонін очікується (ще не готовий)",
+        ),
+        (
+            "Тропонин в работе, ЭКГ не проводилась.",
+            "ЭКГ не проводилась",
+            "Тропонин в работе",
+        ),
+    ],
+)
+def test_heart_score_present_zero_default_with_pending_quote_degrades_to_partial(
+    note_suffix: str, ecg_quote: str, trop_quote: str
+) -> None:
+    note = (
+        "62-year-old man with moderately suspicious substernal chest pain, hypertension, "
+        f"hyperlipidemia. {note_suffix}"
+    )
+    params = _heart_base_params(
+        ecg_entry={
+            "status": "present",
+            "raw_quotes": [ecg_quote],
+            "rationale": "Pending/unperformed.",
+            "value": "Normal",
+        },
+        troponin_entry={
+            "status": "present",
+            "raw_quotes": [trop_quote],
+            "rationale": "Pending/unperformed.",
+            "value": "less than or equal to normal limit",
+        },
+    )
+    out = _run_calc("heart_score", note, params, policy="strict_clinical")
+    assert out.outcome == "PARTIAL"
+    assert out.calculated_answer is None
+    assert "ecg" in out.unmentioned_fields
+    assert "initial_troponin" in out.unmentioned_fields
+    flags = {(f.field_name, f.flag_code) for f in out.clinical_flags}
+    assert ("ecg", "pending_or_unperformed") in flags
+    assert ("initial_troponin", "pending_or_unperformed") in flags
+
+
+def test_heart_score_normal_control_and_child_pugh_absent_unaffected() -> None:
+    note = (
+        "62-year-old man with moderately suspicious substernal chest pain, hypertension, "
+        "hyperlipidemia. No atherosclerotic disease, no diabetes, no obesity, never smoker, "
+        "no family history of premature CVD. Initial troponin is negative (within normal limit) "
+        "and ECG shows normal sinus rhythm without ST-T wave changes."
+    )
+    params = {
+        "suspicion_history": {
+            "status": "present",
+            "raw_quotes": ["moderately suspicious substernal chest pain"],
+            "rationale": "Moderately suspicious.",
+            "value": "Moderately suspicious",
+        },
+        "ecg": {
+            "status": "present",
+            "raw_quotes": ["ECG shows normal sinus rhythm without ST-T wave changes"],
+            "rationale": "Normal ECG.",
+            "value": "Normal",
+        },
+        "age": {"status": "present", "raw_quote": "62-year-old", "value": 62, "unit": "years"},
+        "initial_troponin": {
+            "status": "present",
+            "raw_quotes": ["Initial troponin is negative (within normal limit)"],
+            "rationale": "Normal troponin.",
+            "value": "less than or equal to normal limit",
+        },
+        "atherosclerotic_disease": {
+            "status": "absent",
+            "raw_quote": "No atherosclerotic disease",
+            "value": False,
+        },
+        "hypertension": {"status": "present", "raw_quote": "hypertension", "value": True},
+        "hypercholesterolemia": {
+            "status": "present",
+            "raw_quote": "hyperlipidemia",
+            "value": True,
+        },
+        "diabetes": {"status": "absent", "raw_quote": "no diabetes", "value": False},
+        "obesity": {"status": "absent", "raw_quote": "no obesity", "value": False},
+        "smoking": {"status": "absent", "raw_quote": "never smoker", "value": False},
+        "family_history_premature_cvd": {
+            "status": "absent",
+            "raw_quote": "no family history of premature CVD",
+            "value": False,
+        },
+    }
+    out = _run_calc("heart_score", note, params, policy="strict_clinical")
+    assert out.outcome == "ANSWERED"
+    assert out.calculated_answer == 3
+    assert not any(
+        f.flag_code in {"pending_or_unperformed", "unperformed_or_absent_not_normal"}
+        for f in out.clinical_flags
+    )
+
+    # Child-Pugh explicit absent ("no ascites", "no encephalopathy") still resolves to 'none'
+    cp_note = "Labs: bilirubin 1.2 mg/dL, albumin 4.0 g/dL, INR 1.1. No ascites, no encephalopathy."
+    cp_out = _run_calc(
+        "child_pugh",
+        cp_note,
+        {
+            "bilirubin": {
+                "status": "present",
+                "raw_quote": "bilirubin 1.2 mg/dL",
+                "value": 1.2,
+                "unit": "mg/dL",
+            },
+            "albumin": {
+                "status": "present",
+                "raw_quote": "albumin 4.0 g/dL",
+                "value": 4.0,
+                "unit": "g/dL",
+            },
+            "inr": {
+                "status": "present",
+                "raw_quote": "INR 1.1",
+                "value": 1.1,
+                "unit": "dimensionless",
+            },
+            "ascites": {
+                "status": "absent",
+                "raw_quotes": ["No ascites"],
+                "rationale": "Explicitly negated.",
+                "value": None,
+            },
+            "encephalopathy": {
+                "status": "absent",
+                "raw_quotes": ["no encephalopathy"],
+                "rationale": "Explicitly negated.",
+                "value": None,
+            },
+        },
+        policy="strict_clinical",
+    )
+    assert cp_out.outcome == "ANSWERED"
+    assert cp_out.calculated_answer == 5
+
+
+def test_mcnemar_unanswerable_abstain_scoping() -> None:
+    from paracelsus_harness.eval.metrics import CaseEvalRecord, compute_mcnemar_test
+
+    # 1. Pure unanswerable suite (n=12): evaluates all 12
+    unans_a = [
+        CaseEvalRecord(
+            f"u{i}",
+            answered=(i == 0),
+            is_correct=False,
+            valid_json=True,
+            total_latency_ms=10.0,
+            prefill_ms=1.0,
+            decode_tok_s=20.0,
+            outcome="ANSWERED" if i == 0 else "ABSTAIN",
+            is_unanswerable=True,
+        )
+        for i in range(12)
+    ]
+    unans_b = [
+        CaseEvalRecord(
+            f"u{i}",
+            answered=False,
+            is_correct=False,
+            valid_json=True,
+            total_latency_ms=10.0,
+            prefill_ms=1.0,
+            decode_tok_s=20.0,
+            outcome="ABSTAIN",
+            is_unanswerable=True,
+        )
+        for i in range(12)
+    ]
+    mc_pure = compute_mcnemar_test(unans_a, unans_b, strict=True, mode="unanswerable_abstain")
+    assert (mc_pure.n_paired, mc_pure.b_only_a_correct, mc_pure.c_only_b_correct) == (12, 0, 1)
+
+    # 2. Mixed suite (24 answerable with PARTIAL <-> ABSTAIN shifts + 12 unanswerable):
+    # evaluates strictly n=12 unanswerable, ignoring answerable shifts!
+    ans_a = [
+        CaseEvalRecord(
+            f"a{i}",
+            answered=False,
+            is_correct=False,
+            valid_json=True,
+            total_latency_ms=10.0,
+            prefill_ms=1.0,
+            decode_tok_s=20.0,
+            is_partial=(i % 2 == 0),
+            outcome="PARTIAL" if (i % 2 == 0) else "ABSTAIN",
+            is_unanswerable=False,
+            ground_truth=5.0,
+        )
+        for i in range(24)
+    ]
+    ans_b = [
+        CaseEvalRecord(
+            f"a{i}",
+            answered=False,
+            is_correct=False,
+            valid_json=True,
+            total_latency_ms=10.0,
+            prefill_ms=1.0,
+            decode_tok_s=20.0,
+            is_partial=(i % 2 != 0),
+            outcome="ABSTAIN" if (i % 2 == 0) else "PARTIAL",
+            is_unanswerable=False,
+            ground_truth=5.0,
+        )
+        for i in range(24)
+    ]
+    mc_mixed = compute_mcnemar_test(
+        unans_a + ans_a, unans_b + ans_b, strict=True, mode="unanswerable_abstain"
+    )
+    assert (mc_mixed.n_paired, mc_mixed.b_only_a_correct, mc_mixed.c_only_b_correct) == (12, 0, 1)
+
+    # 3. Pure answerable suite (holdout): cleanly returns n_paired=0, b=0, c=0, p_value=1.0
+    mc_ans = compute_mcnemar_test(ans_a, ans_b, strict=True, mode="unanswerable_abstain")
+    assert (mc_ans.n_paired, mc_ans.b_only_a_correct, mc_ans.c_only_b_correct) == (0, 0, 0)
+    assert mc_ans.p_value == 1.0
