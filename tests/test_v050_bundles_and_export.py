@@ -16,7 +16,10 @@ pytest.importorskip("fastapi")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from paracelsus_harness.adapters.openai_compat import OpenAICompatibleAdapter
+from paracelsus_harness.adapters.openai_compat import (
+    OpenAICompatibleAdapter,
+    resolve_backend_profile,
+)
 from paracelsus_harness.adapters.replay import ReplayAdapter
 from paracelsus_harness.bundles import (
     CANONICAL_SCALAR_CONCEPTS,
@@ -497,26 +500,30 @@ def test_bundle_sse_sync_resume_export_and_plane2_commentary_api(tmp_path: Path)
     assert any(ev[0] == "content_delta" for ev in c_events)
     assert c_events[-1][0] == "commentary_completed"
 
-    # Verify llama_server payload details & 8-turn history cap
+    # Verify llama_server payload details, clean reasoning_budget_message, & 8-turn history cap
     _, sent_payload = captured_commentary_reqs[-1]
     assert sent_payload["reasoning_budget_tokens"] == 512
     assert sent_payload["thinking_budget_tokens"] == 512
-    assert sent_payload["reasoning_budget_message"] == "\n</thought>\n"
+    rbm = sent_payload["reasoning_budget_message"]
+    assert isinstance(rbm, str) and rbm.strip() and rbm.endswith("\n")
+    for forbidden_tag in ("</thought>", "</think>", "<|", ">"):
+        assert forbidden_tag not in rbm
     assert sent_payload["chat_template_kwargs"] == {"enable_thinking": True}
     # system + snapshot + 8 history turns + user_question = 11 messages
     assert len(sent_payload["messages"]) == 11
 
-    # Verify openai_strict omits all llama.cpp-specific keys
-    strict_payload, _ = build_commentary_payload(
+    # Verify openai_strict (and remote HTTPS auto-detection) omits all llama.cpp-specific keys
+    strict_payload, strict_budget = build_commentary_payload(
         bundle_store.get(bundle_run_id),  # type: ignore[arg-type]
         CommentaryRequest(
             bundle_run_id=bundle_run_id,
             deep_think=True,
-            backend_profile="openai_strict",
+            endpoint_url="https://api.openai.com/v1",
             history=[ChatHistoryTurn(role="user", content="hello")],
         ),
         model_id="gpt-4o-mini",
     )
+    assert strict_budget == 0
     for k in (
         "chat_template_kwargs",
         "reasoning_budget_tokens",
@@ -526,8 +533,249 @@ def test_bundle_sse_sync_resume_export_and_plane2_commentary_api(tmp_path: Path)
     ):
         assert k not in strict_payload
 
+    # Verify deep_think=False on loopback llama_server sends explicit 0 budgets
+    no_think_payload, no_think_budget = build_commentary_payload(
+        bundle_store.get(bundle_run_id),  # type: ignore[arg-type]
+        CommentaryRequest(
+            bundle_run_id=bundle_run_id,
+            deep_think=False,
+            endpoint_url="http://127.0.0.1:8080",
+        ),
+        model_id="medgemma-2-e4b",
+    )
+    assert no_think_budget == 0
+    assert no_think_payload["reasoning_budget_tokens"] == 0
+    assert no_think_payload["thinking_budget_tokens"] == 0
+    assert no_think_payload["chat_template_kwargs"] == {"enable_thinking": False}
+    assert "reasoning_budget_message" not in no_think_payload
+
     # Plane 1 store was NOT mutated by Plane 2 commentary
     after_snapshot = {
         k: v.model_dump() for k, v in bundle_store.get(bundle_run_id).cards.items()  # type: ignore[union-attr]
     }
     assert after_snapshot == before_snapshot
+
+
+def test_pr35_audit_units_backend_profile_and_history_char_budget(tmp_path: Path) -> None:
+    from paracelsus_harness.bundles import resume_bundle_with_operator_inputs
+    from paracelsus_harness.ui.commentary import MAX_COMMENTARY_HISTORY_CHARS
+
+    # 1. SI vs US parity in detect_cross_card_scalar_conflicts (1.5 mg/dL == 132.6 umol/L -> 0)
+    note_parity = (
+        "65-year-old female, serum creatinine 1.5 mg/dL (132.6 umol/L), "
+        "weight 65 kg, height 165 cm."
+    )
+    ckd_mg = json.dumps(
+        {
+            "parameters": {
+                "age": {
+                    "status": "present",
+                    "raw_quote": "65-year-old",
+                    "value": 65,
+                    "unit": "years",
+                },
+                "sex": {"status": "present", "raw_quote": "female", "value": "Female"},
+                "creatinine": {
+                    "status": "present",
+                    "raw_quote": "creatinine 1.5 mg/dL",
+                    "value": 1.5,
+                    "unit": "mg/dL",
+                },
+            }
+        }
+    )
+    cg_si = json.dumps(
+        {
+            "parameters": {
+                "age": {
+                    "status": "present",
+                    "raw_quote": "65-year-old",
+                    "value": 65,
+                    "unit": "years",
+                },
+                "sex": {"status": "present", "raw_quote": "female", "value": "Female"},
+                "weight": {
+                    "status": "present",
+                    "raw_quote": "weight 65 kg",
+                    "value": 65,
+                    "unit": "kg",
+                },
+                "height": {
+                    "status": "present",
+                    "raw_quote": "height 165 cm",
+                    "value": 165,
+                    "unit": "cm",
+                },
+                "creatinine": {
+                    "status": "present",
+                    "raw_quote": "132.6 umol/L",
+                    "value": 132.6,
+                    "unit": "umol/L",
+                },
+            }
+        }
+    )
+    out_ckd = ParacelsusEngine(adapter=ReplayAdapter(responses=[ckd_mg]), model_id="t").run_case(
+        case_id="c1", calculator_id="ckd_epi_2021_cr", patient_note=note_parity
+    )
+    out_cg = ParacelsusEngine(adapter=ReplayAdapter(responses=[cg_si]), model_id="t").run_case(
+        case_id="c2", calculator_id="cockcroft_gault_crcl", patient_note=note_parity
+    )
+    assert detect_cross_card_scalar_conflicts(
+        {"ckd_epi_2021_cr": out_ckd, "cockcroft_gault_crcl": out_cg}
+    ) == []
+
+    # Real discrepancy (1.2 mg/dL vs 212 umol/L ~= 2.4 mg/dL) -> conflict flagged
+    note_diff = "65-year-old female, creatinine 1.2 mg/dL earlier, later 212 umol/L, 65 kg, 165 cm."
+    out_ckd_low = ParacelsusEngine(
+        adapter=ReplayAdapter(
+            responses=[
+                json.dumps(
+                    {
+                        "parameters": {
+                            "age": {
+                                "status": "present",
+                                "raw_quote": "65-year-old",
+                                "value": 65,
+                                "unit": "years",
+                            },
+                            "sex": {"status": "present", "raw_quote": "female", "value": "Female"},
+                            "creatinine": {
+                                "status": "present",
+                                "raw_quote": "creatinine 1.2 mg/dL",
+                                "value": 1.2,
+                                "unit": "mg/dL",
+                            },
+                        }
+                    }
+                )
+            ]
+        ),
+        model_id="t",
+    ).run_case(case_id="c3", calculator_id="ckd_epi_2021_cr", patient_note=note_diff)
+    out_cg_high = ParacelsusEngine(
+        adapter=ReplayAdapter(
+            responses=[
+                json.dumps(
+                    {
+                        "parameters": {
+                            "age": {
+                                "status": "present",
+                                "raw_quote": "65-year-old",
+                                "value": 65,
+                                "unit": "years",
+                            },
+                            "sex": {"status": "present", "raw_quote": "female", "value": "Female"},
+                            "weight": {
+                                "status": "present",
+                                "raw_quote": "65 kg",
+                                "value": 65,
+                                "unit": "kg",
+                            },
+                            "height": {
+                                "status": "present",
+                                "raw_quote": "165 cm",
+                                "value": 165,
+                                "unit": "cm",
+                            },
+                            "creatinine": {
+                                "status": "present",
+                                "raw_quote": "212 umol/L",
+                                "value": 212,
+                                "unit": "umol/L",
+                            },
+                        }
+                    }
+                )
+            ]
+        ),
+        model_id="t",
+    ).run_case(case_id="c4", calculator_id="cockcroft_gault_crcl", patient_note=note_diff)
+    conflicts = detect_cross_card_scalar_conflicts(
+        {"ckd_epi_2021_cr": out_ckd_low, "cockcroft_gault_crcl": out_cg_high}
+    )
+    assert len(conflicts) == 1
+    assert conflicts[0].concept_id == "serum_creatinine"
+
+    # 2. Incompatible unit (unit="kg" for serum_creatinine) rejected cleanly with ValueError
+    with pytest.raises(ValueError, match="incompatible unit"):
+        resume_bundle_with_operator_inputs(
+            {"ckd_epi_2021_cr": out_ckd},
+            shared_scalar_inputs={"serum_creatinine": {"value": 1.5, "unit": "kg"}},
+            allow_overwrite_grounded=True,
+        )
+
+    # SI conversion in resume_bundle_with_operator_inputs (mmol/L glucose + BUN)
+    out_osmo = ParacelsusEngine(
+        adapter=ReplayAdapter(
+            responses=[
+                json.dumps(
+                    {
+                        "parameters": {
+                            "sodium": {
+                                "status": "present",
+                                "raw_quote": "Na 140 mEq/L",
+                                "value": 140,
+                                "unit": "mEq/L",
+                            },
+                            "glucose": {
+                                "status": "not_mentioned",
+                                "raw_quote": None,
+                                "value": None,
+                            },
+                            "bun": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                        }
+                    }
+                )
+            ]
+        ),
+        model_id="t",
+        max_repair_turns=0,
+    ).run_case(case_id="c5", calculator_id="serum_osmolality", patient_note="Na 140 mEq/L.")
+    resumed_si = resume_bundle_with_operator_inputs(
+        {"serum_osmolality": out_osmo},
+        shared_scalar_inputs={
+            "serum_glucose": {"value": 10.0, "unit": "mmol/L"},
+            "bun": {"value": 5.0, "unit": "mmol/L"},
+        },
+    )
+    assert resumed_si["serum_osmolality"].outcome == "ANSWERED"
+    assert resumed_si["serum_osmolality"].calculated_answer is not None
+    assert 290.0 <= float(resumed_si["serum_osmolality"].calculated_answer) <= 300.0
+
+    # 3. backend_profile auto-resolution never treats remote HTTPS APIs as llama_server
+    assert resolve_backend_profile("http://127.0.0.1:8080") == "llama_server"
+    assert resolve_backend_profile("http://localhost:18080") == "llama_server"
+    assert resolve_backend_profile("https://api.openai.com/v1") == "openai_strict"
+    assert resolve_backend_profile("https://openrouter.ai/api/v1") == "openai_strict"
+    assert resolve_backend_profile("https://my-llama.example.com", "llama_server") == "llama_server"
+
+    # 4. Plane 2 history total character cap (<= MAX_COMMENTARY_HISTORY_CHARS)
+    rec = BundleRunRecord(
+        bundle_run_id="b_hist",
+        bundle_id="custom",
+        calculator_ids=["serum_osmolality"],
+        patient_note="Na 140 mEq/L.",
+        temporal_mode="admission_baseline",
+        endpoint_url="http://127.0.0.1:8080",
+        backend="openai_compat",
+        model_id="t",
+        cards=resumed_si,
+    )
+    long_history = [
+        ChatHistoryTurn(role="user" if i % 2 == 0 else "assistant", content=("x" * 1800))
+        for i in range(8)
+    ]
+    hist_payload, _ = build_commentary_payload(
+        rec,
+        CommentaryRequest(
+            bundle_run_id="b_hist",
+            history=long_history,
+            user_question="Short Q",
+        ),
+        model_id="t",
+    )
+    # History messages sit between snapshot (idx 1) and user_question (idx -1)
+    hist_msgs = hist_payload["messages"][2:-1]
+    assert sum(len(m["content"]) for m in hist_msgs) <= MAX_COMMENTARY_HISTORY_CHARS
+    assert len(hist_msgs) == 4  # 4 * 1800 = 7200 <= 8000, 5th would exceed 8000

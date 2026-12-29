@@ -34,7 +34,10 @@ from paracelsus_harness import (
 )
 from paracelsus_harness.adapters.base import ModelAdapter
 from paracelsus_harness.adapters.litert_lm import LiteRTAdapter
-from paracelsus_harness.adapters.openai_compat import OpenAICompatibleAdapter
+from paracelsus_harness.adapters.openai_compat import (
+    OpenAICompatibleAdapter,
+    resolve_backend_profile,
+)
 from paracelsus_harness.adapters.replay import ReplayAdapter
 from paracelsus_harness.bundles import (
     CANONICAL_SCALAR_CONCEPTS,
@@ -777,7 +780,11 @@ def _make_default_live_adapter_factory(
         resolved_model: str,
     ) -> AbstractContextManager[ModelAdapter]:
         if req.backend == "openai_compat":
-            return OpenAICompatibleAdapter(base_url=resolved_endpoint, model=resolved_model)
+            return OpenAICompatibleAdapter(
+                base_url=resolved_endpoint,
+                model=resolved_model,
+                backend_profile=resolve_backend_profile(resolved_endpoint),
+            )
         if importlib.util.find_spec("litert_lm") is None:
             raise HTTPException(
                 status_code=503,
@@ -1637,7 +1644,7 @@ def create_app(
             else (record.model_id or _DEFAULT_LIVE_MODEL)
         )
         req_body, eff_budget = build_commentary_payload(
-            record, payload, model_id=resolved_model
+            record, payload, model_id=resolved_model, endpoint_url=validated_ep
         )
 
         async def _commentary_generator() -> AsyncIterator[str]:

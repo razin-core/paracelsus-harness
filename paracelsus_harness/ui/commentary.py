@@ -19,7 +19,7 @@ from typing import Any, Literal
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
-from paracelsus_harness.adapters.openai_compat import BackendProfile
+from paracelsus_harness.adapters.openai_compat import BackendProfile, resolve_backend_profile
 from paracelsus_harness.bundles import (
     BundleRunRecord,
     build_bundle_follow_up,
@@ -32,9 +32,10 @@ CommentaryStreamEvent = tuple[str, dict[str, Any]]
 MIN_REASONING_BUDGET_TOKENS = 64
 MAX_REASONING_BUDGET_TOKENS = 512
 MAX_COMMENTARY_HISTORY_TURNS = 8
+MAX_COMMENTARY_HISTORY_CHARS = 8000
 MAX_COMMENTARY_TOKENS = 1024
 MIN_COMMENTARY_TOKENS = 64
-_DEFAULT_REASONING_BUDGET_MESSAGE = "\n</thought>\n"
+_DEFAULT_REASONING_BUDGET_MESSAGE = "\nEnough analysis. Provide the concise answer now.\n"
 
 _LANGUAGE_NAMES: dict[CommentaryLanguage, str] = {
     "en": "English",
@@ -62,7 +63,7 @@ class CommentaryRequest(BaseModel):
     max_tokens: int = 512
     endpoint_url: str | None = None
     model_id: str | None = None
-    backend_profile: BackendProfile = "llama_server"
+    backend_profile: BackendProfile | None = None
 
 
 def clamp_reasoning_budget(deep_think: bool, requested_tokens: int) -> int:
@@ -121,6 +122,7 @@ def build_commentary_payload(
     req: CommentaryRequest,
     *,
     model_id: str,
+    endpoint_url: str | None = None,
 ) -> tuple[dict[str, Any], int]:
     """Build `/v1/chat/completions` streaming payload for Plane 2 commentary."""
     lang_name = _LANGUAGE_NAMES[req.language]
@@ -146,10 +148,23 @@ def build_commentary_payload(
         },
     ]
 
-    # Cap multi-turn history to last 8 turns (strictly role+content, zero reasoning_content).
-    trimmed_history = req.history[-MAX_COMMENTARY_HISTORY_TURNS:]
-    for turn in trimmed_history:
-        messages.append({"role": turn.role, "content": turn.content.strip()})
+    # Cap multi-turn history to last 8 turns and <= 8000 total chars (zero reasoning_content).
+    recent_turns = req.history[-MAX_COMMENTARY_HISTORY_TURNS:]
+    bounded_reversed: list[dict[str, str]] = []
+    used_chars = 0
+    for turn in reversed(recent_turns):
+        text = turn.content.strip()
+        if not text:
+            continue
+        if bounded_reversed and (used_chars + len(text)) > MAX_COMMENTARY_HISTORY_CHARS:
+            break
+        remaining = MAX_COMMENTARY_HISTORY_CHARS - used_chars
+        if len(text) > remaining:
+            text = text[-remaining:]
+        bounded_reversed.append({"role": turn.role, "content": text})
+        used_chars += len(text)
+    trimmed_history = list(reversed(bounded_reversed))
+    messages.extend(trimmed_history)
 
     user_q = (req.user_question or "").strip()
     if user_q:
@@ -165,6 +180,10 @@ def build_commentary_payload(
             }
         )
 
+    effective_profile = resolve_backend_profile(
+        endpoint_url or req.endpoint_url or record.endpoint_url,
+        req.backend_profile,
+    )
     eff_budget = clamp_reasoning_budget(req.deep_think, req.reasoning_budget_tokens)
     payload: dict[str, Any] = {
         "model": model_id,
@@ -173,7 +192,7 @@ def build_commentary_payload(
         "max_tokens": clamp_max_tokens(req.max_tokens),
         "stream": True,
     }
-    if req.backend_profile == "llama_server":
+    if effective_profile == "llama_server":
         payload["cache_prompt"] = True
         if req.deep_think:
             payload["chat_template_kwargs"] = {"enable_thinking": True}
@@ -185,7 +204,7 @@ def build_commentary_payload(
             payload["reasoning_budget_tokens"] = 0
             payload["thinking_budget_tokens"] = 0
 
-    return payload, eff_budget
+    return payload, (eff_budget if effective_profile == "llama_server" else 0)
 
 
 async def stream_openai_commentary_events(
