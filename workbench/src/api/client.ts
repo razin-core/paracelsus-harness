@@ -1,8 +1,15 @@
 import type {
+  BundleResumeRequestPayload,
+  BundleResumeResponse,
+  BundlesCatalogResponse,
+  BundleStreamRequestPayload,
   CalculatorSourceResponse,
   CalculatorsResponse,
   CaseDetailResponse,
   CaseListResponse,
+  CommentaryRequestPayload,
+  ExportSummaryRequestPayload,
+  ExportSummaryResponse,
   HealthResponse,
   LiveRunRequestPayload,
   LiveStatusResponse,
@@ -153,4 +160,128 @@ export async function deleteLiveSession(
       method: "DELETE",
     })
   );
+}
+
+export async function fetchBundlesCatalog(): Promise<BundlesCatalogResponse> {
+  return parseJson<BundlesCatalogResponse>(await fetch("/api/bundles"));
+}
+
+export async function postBundleResume(
+  payload: BundleResumeRequestPayload
+): Promise<BundleResumeResponse> {
+  return parseJson<BundleResumeResponse>(
+    await fetch("/api/bundle/resume", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    })
+  );
+}
+
+export async function postExportSummary(
+  payload: ExportSummaryRequestPayload
+): Promise<ExportSummaryResponse> {
+  return parseJson<ExportSummaryResponse>(
+    await fetch("/api/export/summary", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    })
+  );
+}
+
+export interface SseEvent {
+  event: string;
+  data: Record<string, unknown>;
+}
+
+async function consumeSsePost(
+  url: string,
+  payload: unknown,
+  onEvent: (ev: SseEvent) => void,
+  signal?: AbortSignal
+): Promise<void> {
+  const resp = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "text/event-stream" },
+    body: JSON.stringify(payload),
+    signal,
+  });
+  if (!resp.ok) {
+    let detail = `HTTP ${resp.status}`;
+    try {
+      const body = (await resp.json()) as { detail?: unknown };
+      if (typeof body.detail === "string") {
+        detail = body.detail;
+      } else if (body.detail) {
+        detail = JSON.stringify(body.detail);
+      }
+    } catch {
+      // ignore non-json error
+    }
+    const err = new Error(detail) as Error & { status?: number };
+    err.status = resp.status;
+    throw err;
+  }
+  if (!resp.body) {
+    throw new Error("Streaming response body is unavailable.");
+  }
+
+  const reader = resp.body.getReader();
+  const decoder = new TextDecoder("utf-8");
+  let buffer = "";
+
+  const flushBlock = (block: string) => {
+    const trimmed = block.trim();
+    if (!trimmed) return;
+    let eventName = "message";
+    const dataLines: string[] = [];
+    for (const line of trimmed.split(/\r?\n/)) {
+      if (line.startsWith("event:")) {
+        eventName = line.slice(6).trim();
+      } else if (line.startsWith("data:")) {
+        dataLines.push(line.slice(5).trim());
+      }
+    }
+    if (dataLines.length === 0) return;
+    try {
+      const parsed = JSON.parse(dataLines.join("\n")) as Record<string, unknown>;
+      onEvent({ event: eventName, data: parsed });
+    } catch {
+      // skip malformed SSE chunk
+    }
+  };
+
+  while (true) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    let idx = buffer.indexOf("\n\n");
+    while (idx !== -1) {
+      const block = buffer.slice(0, idx);
+      buffer = buffer.slice(idx + 2);
+      flushBlock(block);
+      idx = buffer.indexOf("\n\n");
+    }
+  }
+  buffer += decoder.decode();
+  if (buffer.trim()) {
+    flushBlock(buffer);
+  }
+}
+
+export async function streamLiveBundle(
+  payload: BundleStreamRequestPayload,
+  onEvent: (ev: SseEvent) => void,
+  signal?: AbortSignal
+): Promise<void> {
+  await consumeSsePost("/api/live/bundle/stream", payload, onEvent, signal);
+}
+
+export async function streamLiveCommentary(
+  payload: CommentaryRequestPayload,
+  onEvent: (ev: SseEvent) => void,
+  signal?: AbortSignal
+): Promise<void> {
+  await consumeSsePost("/api/live/chat/commentary", payload, onEvent, signal);
 }
