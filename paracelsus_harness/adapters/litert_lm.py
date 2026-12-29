@@ -327,6 +327,16 @@ class LiteRTAdapter:
         finally:
             self._reset_conversation_state()
 
+    def close_active_conversation(self) -> None:
+        """Close any cached Plane 1 conversation before switching to isolated Plane 2."""
+        self._close_conversation()
+
+    def get_engine_and_module(self) -> tuple[Any, ModuleType]:
+        """Return the active underlying LiteRT-LM Engine and imported module."""
+        if self._engine is None:
+            raise RuntimeError("LiteRTAdapter engine is closed.")
+        return self._engine, self._get_litert_module()
+
     def close(self) -> None:
         """Close active conversation and underlying LiteRT-LM Engine if owned."""
         try:

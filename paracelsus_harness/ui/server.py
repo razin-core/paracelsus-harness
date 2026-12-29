@@ -12,7 +12,8 @@ import threading
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
-from contextlib import AbstractContextManager, contextmanager, suppress
+from contextlib import AbstractContextManager, asynccontextmanager, contextmanager, suppress
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
@@ -20,7 +21,7 @@ from urllib.parse import urlparse
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -76,6 +77,8 @@ from paracelsus_harness.ui.commentary import (
     CommentaryRequest,
     CommentaryStreamEvent,
     build_commentary_payload,
+    build_litert_commentary_inputs,
+    stream_litert_commentary_events,
     stream_openai_commentary_events,
 )
 from paracelsus_harness.ui.replay_store import (
@@ -588,16 +591,48 @@ class ExportSummaryResponse(BaseModel):
     content: str
 
 
+class LiteRTEngineBusyError(RuntimeError):
+    """Raised when a cached LiteRT-LM Engine lock cannot be acquired within timeout."""
+
+
+@dataclass
+class _CachedLiteRTEntry:
+    adapter: ModelAdapter
+    engine_lock: threading.Lock
+
+
 class _LiteRTAdapterCache:
-    """Thread-safe cache for in-process LiteRTAdapter instances keyed by (model_path, device)."""
+    """Thread-safe cache for in-process LiteRTAdapter instances keyed by (model_path, device).
+
+    Each cached adapter owns a dedicated ``engine_lock`` shared across Plane 1 and Plane 2
+    so at most one active Conversation runs per C++ Engine at any instant, and ``close_all()``
+    acquires each ``engine_lock`` before closing the underlying Engine.
+    """
 
     def __init__(
         self,
         builder: Callable[[str, Literal["cpu", "gpu", "npu"]], ModelAdapter] | None = None,
     ) -> None:
-        self._lock = threading.Lock()
-        self._cache: dict[tuple[str, str], ModelAdapter] = {}
+        self._map_lock = threading.Lock()
+        self._cache: dict[tuple[str, str], _CachedLiteRTEntry] = {}
         self._builder = builder
+
+    def _get_or_create_entry(
+        self,
+        model_path: str,
+        device: Literal["cpu", "gpu", "npu"],
+    ) -> _CachedLiteRTEntry:
+        key = (model_path, device)
+        with self._map_lock:
+            entry = self._cache.get(key)
+            if entry is None:
+                if self._builder is not None:
+                    adapter = self._builder(model_path, device)
+                else:
+                    adapter = LiteRTAdapter(model_path=model_path, backend=device)
+                entry = _CachedLiteRTEntry(adapter=adapter, engine_lock=threading.Lock())
+                self._cache[key] = entry
+            return entry
 
     @contextmanager
     def acquire(
@@ -605,16 +640,82 @@ class _LiteRTAdapterCache:
         model_path: str,
         device: Literal["cpu", "gpu", "npu"],
     ) -> Iterator[ModelAdapter]:
-        key = (model_path, device)
-        with self._lock:
-            adapter = self._cache.get(key)
-            if adapter is None:
-                if self._builder is not None:
-                    adapter = self._builder(model_path, device)
-                else:
-                    adapter = LiteRTAdapter(model_path=model_path, backend=device)
-                self._cache[key] = adapter
-            yield adapter
+        entry = self._get_or_create_entry(model_path, device)
+        entry.engine_lock.acquire()
+        try:
+            yield entry.adapter
+        finally:
+            entry.engine_lock.release()
+
+    def acquire_locked_for_stream(
+        self,
+        model_path: str,
+        device: Literal["cpu", "gpu", "npu"],
+        *,
+        timeout_sec: float = 2.0,
+    ) -> tuple[ModelAdapter, threading.Lock]:
+        """Acquire a cached adapter's ``engine_lock`` with bounded timeout for Plane 2 SSE.
+
+        Caller owns the acquired ``engine_lock`` upon return and MUST release it strictly
+        after closing the active Conversation.
+        """
+        entry = self._get_or_create_entry(model_path, device)
+        acquired = entry.engine_lock.acquire(timeout=max(0.0, float(timeout_sec)))
+        if not acquired:
+            raise LiteRTEngineBusyError(
+                "Local LiteRT-LM engine is currently busy with another request."
+            )
+        return entry.adapter, entry.engine_lock
+
+    def close_all(self) -> None:
+        """Close all cached LiteRT adapters after acquiring each per-engine lock."""
+        with self._map_lock:
+            entries = list(self._cache.values())
+            self._cache.clear()
+        for entry in entries:
+            entry.engine_lock.acquire()
+            try:
+                close_fn = getattr(entry.adapter, "close", None)
+                if callable(close_fn):
+                    with suppress(Exception):
+                        close_fn()
+            finally:
+                entry.engine_lock.release()
+
+
+def _resolve_and_validate_litert_model_path(raw_path: str | None) -> Path:
+    """Validate local `.litertlm` model path consistently across Plane 1 and Plane 2."""
+    if raw_path is None or not raw_path.strip():
+        raise HTTPException(
+            status_code=400,
+            detail="Provide 'litert_model_path' pointing to a local .litertlm model file.",
+        )
+    cleaned = raw_path.strip()
+    if "\x00" in cleaned:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid 'litert_model_path': null byte is disallowed.",
+        )
+    raw_obj = Path(cleaned)
+    if ".." in raw_obj.parts:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid 'litert_model_path': path traversal ('..') is disallowed.",
+        )
+    model_file = raw_obj.expanduser().resolve()
+    if model_file.suffix.lower() != ".litertlm":
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"LiteRT model file must have '.litertlm' extension, got: {model_file.name!r}"
+            ),
+        )
+    if not model_file.is_file():
+        raise HTTPException(
+            status_code=400,
+            detail=f"LiteRT model file not found: {str(model_file)!r}",
+        )
+    return model_file
 
 
 LiveAdapterFactory = Callable[[LiveRunRequest, str, str], AbstractContextManager[ModelAdapter]]
@@ -798,17 +899,7 @@ def _make_default_live_adapter_factory(
                     "(or `uv sync --extra litert`)."
                 ),
             )
-        if not req.litert_model_path:
-            raise HTTPException(
-                status_code=400,
-                detail="Provide 'litert_model_path' pointing to a local .litertlm model file.",
-            )
-        model_file = Path(req.litert_model_path).expanduser().resolve()
-        if not model_file.is_file():
-            raise HTTPException(
-                status_code=400,
-                detail=f"LiteRT model file not found: {str(model_file)!r}",
-            )
+        model_file = _resolve_and_validate_litert_model_path(req.litert_model_path)
         return litert_cache.acquire(str(model_file), req.litert_device)
 
     return _factory
@@ -913,6 +1004,8 @@ def create_app(
     bundle_store: InMemoryBundleStore | None = None,
     commentary_stream_factory: CommentaryStreamFactory | None = None,
     sse_keepalive_sec: float = _DEFAULT_SSE_KEEPALIVE_SEC,
+    litert_cache: _LiteRTAdapterCache | None = None,
+    litert_busy_timeout_sec: float = 2.0,
 ) -> FastAPI:
     """Create the Evidence Workbench FastAPI application."""
     store = ReplayStore(runs_dir=runs_dir, data_dir=data_dir)
@@ -933,11 +1026,11 @@ def create_app(
     allowed_origin_hostnames = frozenset(
         h.strip("[]").lower() for h in resolved_allowed_hosts
     )
-    litert_cache = _LiteRTAdapterCache()
+    active_litert_cache = litert_cache if litert_cache is not None else _LiteRTAdapterCache()
     resolved_adapter_factory = (
         adapter_factory
         if adapter_factory is not None
-        else _make_default_live_adapter_factory(litert_cache)
+        else _make_default_live_adapter_factory(active_litert_cache)
     )
     active_bundle_store = bundle_store if bundle_store is not None else InMemoryBundleStore()
     resolved_commentary_stream = (
@@ -946,12 +1039,21 @@ def create_app(
         else stream_openai_commentary_events
     )
     resolved_keepalive_sec = max(0.01, float(sse_keepalive_sec))
+    resolved_litert_busy_timeout_sec = max(0.0, float(litert_busy_timeout_sec))
     sample_presets = _build_live_sample_presets()
+
+    @asynccontextmanager
+    async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        try:
+            yield
+        finally:
+            await asyncio.to_thread(active_litert_cache.close_all)
 
     app = FastAPI(
         title="Paracelsus Evidence Workbench API",
         version=__version__,
         description=REGULATORY_DISCLAIMER,
+        lifespan=_lifespan,
     )
 
     app.add_middleware(
@@ -1393,6 +1495,8 @@ def create_app(
             endpoint_url=validated_ep,
             backend=payload.backend,
             model_id=resolved_model,
+            litert_model_path=payload.litert_model_path,
+            litert_device=payload.litert_device,
         )
         active_bundle_store.put(record)
 
@@ -1641,10 +1745,10 @@ def create_app(
             content=content,
         )
 
-    @app.post("/api/live/chat/commentary")
+    @app.post("/api/live/chat/commentary", response_model=None)
     async def post_live_chat_commentary(
         payload: CommentaryRequest, request: Request
-    ) -> StreamingResponse:
+    ) -> Response:
         _verify_post_origin(request, allowed_origin_hostnames)
         record = active_bundle_store.get(payload.bundle_run_id)
         if record is None:
@@ -1658,17 +1762,80 @@ def create_app(
                 detail="Bundle run has no completed Plane 1 results to discuss.",
             )
 
-        default_ep = os.environ.get("PARACELSUS_ENDPOINT_URL", _DEFAULT_LIVE_ENDPOINT)
-        raw_ep = payload.endpoint_url or record.endpoint_url or default_ep
-        validated_ep = _validate_endpoint_url(raw_ep, allow_remote=resolved_allow_remote)
-        resolved_model = (
-            payload.model_id.strip()
-            if payload.model_id and payload.model_id.strip()
-            else (record.model_id or _DEFAULT_LIVE_MODEL)
+        effective_backend: Literal["openai_compat", "litert"] = (
+            payload.backend
+            if payload.backend is not None
+            else ("litert" if record.backend == "litert" else "openai_compat")
         )
-        req_body, eff_budget = build_commentary_payload(
-            record, payload, model_id=resolved_model, endpoint_url=validated_ep
-        )
+
+        if effective_backend == "litert":
+            if (
+                active_litert_cache._builder is None
+                and importlib.util.find_spec("litert_lm") is None
+            ):
+                raise HTTPException(
+                    status_code=503,
+                    detail=(
+                        "LiteRT-LM backend is not installed. "
+                        "Install with: pip install 'paracelsus-harness[litert]' "
+                        "(or `uv sync --extra litert`)."
+                    ),
+                )
+            model_file = _resolve_and_validate_litert_model_path(
+                payload.litert_model_path or record.litert_model_path
+            )
+            resolved_device: Literal["cpu", "gpu", "npu"] = (
+                payload.litert_device
+                if payload.litert_device is not None
+                else record.litert_device
+            )
+            try:
+                litert_adapter, engine_lock = await asyncio.to_thread(
+                    active_litert_cache.acquire_locked_for_stream,
+                    str(model_file),
+                    resolved_device,
+                    timeout_sec=resolved_litert_busy_timeout_sec,
+                )
+            except LiteRTEngineBusyError as exc:
+                return JSONResponse(
+                    status_code=status.HTTP_409_CONFLICT,
+                    content={
+                        "code": "engine_busy",
+                        "detail": str(exc),
+                    },
+                )
+            try:
+                sys_prompt, hist_msgs, user_msg, max_out = build_litert_commentary_inputs(
+                    record, payload
+                )
+            except Exception:
+                engine_lock.release()
+                raise
+
+            effective_deep_think = False
+            eff_budget = 0
+            source_stream: AsyncIterator[CommentaryStreamEvent] = stream_litert_commentary_events(
+                adapter=litert_adapter,
+                engine_lock=engine_lock,
+                system_prompt=sys_prompt,
+                history_messages=hist_msgs,
+                user_message=user_msg,
+                max_output_tokens=max_out,
+            )
+        else:
+            default_ep = os.environ.get("PARACELSUS_ENDPOINT_URL", _DEFAULT_LIVE_ENDPOINT)
+            raw_ep = payload.endpoint_url or record.endpoint_url or default_ep
+            validated_ep = _validate_endpoint_url(raw_ep, allow_remote=resolved_allow_remote)
+            resolved_model = (
+                payload.model_id.strip()
+                if payload.model_id and payload.model_id.strip()
+                else (record.model_id or _DEFAULT_LIVE_MODEL)
+            )
+            req_body, eff_budget = build_commentary_payload(
+                record, payload, model_id=resolved_model, endpoint_url=validated_ep
+            )
+            effective_deep_think = payload.deep_think
+            source_stream = resolved_commentary_stream(validated_ep, req_body)
 
         async def _commentary_generator() -> AsyncIterator[str]:
             yield _format_sse(
@@ -1676,11 +1843,11 @@ def create_app(
                 {
                     "bundle_run_id": record.bundle_run_id,
                     "unverified_plane": True,
-                    "deep_think": payload.deep_think,
+                    "deep_think": effective_deep_think,
                     "reasoning_budget_tokens": eff_budget,
                 },
             )
-            stream_ait = resolved_commentary_stream(validated_ep, req_body).__aiter__()
+            stream_ait = source_stream.__aiter__()
             last_keepalive = time.monotonic()
             poll_step = min(1.0, resolved_keepalive_sec)
             next_task: asyncio.Task[CommentaryStreamEvent] | None = None

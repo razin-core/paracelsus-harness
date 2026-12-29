@@ -17,6 +17,7 @@ interface WorkspacePlane2ChatProps {
   streamingMsgId: string | null;
   error: string | null;
   disabledReason?: string | null;
+  deepThinkDisabledReason?: string | null;
   onChangeInput: (next: string) => void;
   onToggleDeepThink: (next: boolean) => void;
   onSend: () => void;
@@ -31,6 +32,7 @@ export function WorkspacePlane2Chat({
   streamingMsgId,
   error,
   disabledReason = null,
+  deepThinkDisabledReason = null,
   onChangeInput,
   onToggleDeepThink,
   onSend,
@@ -38,6 +40,7 @@ export function WorkspacePlane2Chat({
 }: WorkspacePlane2ChatProps) {
   const { t } = useI18n();
   const isDisabled = Boolean(disabledReason);
+  const isDeepThinkDisabled = isDisabled || Boolean(deepThinkDisabledReason);
 
   return (
     <section
@@ -50,11 +53,15 @@ export function WorkspacePlane2Chat({
           <AlertTriangle size={14} aria-hidden="true" />
           {t("cbUnverifiedPlaneBadge")}
         </span>
-        <label className="cb-deep-think-toggle mono">
+        <label
+          className="cb-deep-think-toggle mono"
+          title={deepThinkDisabledReason ?? undefined}
+        >
           <input
             type="checkbox"
-            checked={deepThink}
-            disabled={isDisabled}
+            data-testid="plane2-deep-think-checkbox"
+            checked={isDeepThinkDisabled ? false : deepThink}
+            disabled={isDeepThinkDisabled}
             onChange={(e) => onToggleDeepThink(e.target.checked)}
           />
           <Brain size={13} aria-hidden="true" />
@@ -63,6 +70,15 @@ export function WorkspacePlane2Chat({
       </header>
 
       <p className="cb-plane2-notice muted">{t("cbPlane2Notice")}</p>
+
+      {deepThinkDisabledReason && !disabledReason && (
+        <p
+          className="cb-plane2-notice muted"
+          data-testid="plane2-deep-think-hint"
+        >
+          {deepThinkDisabledReason}
+        </p>
+      )}
 
       {disabledReason && (
         <div
