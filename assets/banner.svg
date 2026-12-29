@@ -91,7 +91,7 @@
     <g transform="translate(0, 266)">
       <rect x="0" y="0" width="440" height="48" rx="10" fill="#070B10" stroke="#334155" stroke-width="1.2"/>
       <text x="20" y="30" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" fill="#64748B">$</text>
-      <text x="42" y="30" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" fill="#E2E8F0">uv add paracelsus-harness</text>
+      <text x="42" y="30" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="18" fill="#E2E8F0">pip install paracelsus-harness</text>
     </g>
   </g>
 </svg>
