@@ -1688,14 +1688,22 @@ def _validate_criterion_or_judgment(
 
     # status == "present"
     if policy.value_type == "bool" and raw_value is not True:
+        if raw_value is False:
+            bool_present_msg = (
+                f"Boolean field '{policy.name}' cannot have status='present' with value=false. "
+                "For an explicit negation in the note (e.g. 'no diabetes'), set status='absent', "
+                "value=false, and keep the same verbatim raw_quote."
+            )
+        else:
+            bool_present_msg = (
+                f"Boolean field '{policy.name}' with status='present' requires value=true."
+            )
         violations.append(
             GuardViolation(
                 gate="grounding_guard",
                 field_name=policy.name,
                 code="value_not_in_quote",
-                message=(
-                    f"Boolean field '{policy.name}' with status='present' requires value=true."
-                ),
+                message=bool_present_msg,
                 extracted_value=raw_value,
                 raw_quote=first_quote,
             )

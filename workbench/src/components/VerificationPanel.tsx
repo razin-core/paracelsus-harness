@@ -17,6 +17,10 @@ import type {
   ParameterSource,
 } from "../types/api";
 import { buildFieldNumberMap, getTerminalErrorCode } from "../utils/fieldNumbers";
+import {
+  getDisplayCriterionStatus,
+  resolveCriterionStatusByField,
+} from "../utils/criterionStatus";
 import { FormulaGatesModal } from "./FormulaGatesModal";
 import { HarnessTraceAccordion } from "./HarnessTraceAccordion";
 import { OutcomeBanners } from "./OutcomeBanners";
@@ -151,20 +155,10 @@ export function VerificationPanel({
     return map;
   }, [detail.verified_spans]);
 
-  const criterionStatusByField = useMemo(() => {
-    const lastTurn = detail.turns[detail.turns.length - 1];
-    const params = (lastTurn?.parsed_payload?.parameters ?? {}) as Record<
-      string,
-      { status?: string } | undefined
-    >;
-    const map = new Map<string, string>();
-    for (const [k, v] of Object.entries(params)) {
-      if (v && typeof v.status === "string") {
-        map.set(k, v.status);
-      }
-    }
-    return map;
-  }, [detail.turns]);
+  const criterionStatusByField = useMemo(
+    () => resolveCriterionStatusByField(detail),
+    [detail]
+  );
 
   const startInlineEdit = (name: string) => {
     const info = fieldMap.get(name);
@@ -443,9 +437,11 @@ export function VerificationPanel({
                   detail.parameter_provenance[name] ??
                   (isUnmentioned ? "default_zero_fill" : val !== undefined ? "extracted" : "missing");
                 const rawQuote = spanByField.get(name);
-                const critStatus =
-                  criterionStatusByField.get(name) ??
-                  (isUnmentioned ? "not_mentioned" : val !== undefined ? "present" : "missing");
+                const critStatus = getDisplayCriterionStatus(
+                  detail,
+                  criterionStatusByField,
+                  name
+                );
                 const rowViolations = detail.violations.filter((v) => v.field_name === name);
                 const rowWarnings = detail.warnings.filter((w) => w.field_name === name);
                 const isActive = highlightedFields.includes(name);
@@ -471,7 +467,7 @@ export function VerificationPanel({
                           <span className="mono param-name">{name}</span>
                         </span>
                         <span className={`crit-pill crit-${critStatus} mono`}>
-                          {critStatus}
+                          {critStatus === "unknown" ? "—" : critStatus}
                         </span>
                       </div>
                       {rowWarnings.length > 0 && (

@@ -8,6 +8,7 @@ import type {
   VerifiedEvidenceSpan,
 } from "../types/api";
 import { buildFieldNumberMap } from "../utils/fieldNumbers";
+import { resolveCriterionStatusByField } from "../utils/criterionStatus";
 import { buildAtomicSegments, type AnnotatedSpan } from "../utils/spanSegments";
 
 interface EvidenceNoteViewerProps {
@@ -37,11 +38,7 @@ export function EvidenceNoteViewer({
   const annotatedSpans = useMemo<AnnotatedSpan[]>(() => {
     const violationFields = new Set(detail.violations.map((v) => v.field_name));
     const warningFields = new Set(detail.warnings.map((w) => w.field_name));
-    const lastTurn = detail.turns[detail.turns.length - 1];
-    const parsedParams = (lastTurn?.parsed_payload?.parameters ?? {}) as Record<
-      string,
-      { status?: string } | undefined
-    >;
+    const statusByField = resolveCriterionStatusByField(detail);
 
     return detail.verified_spans.map((span: VerifiedEvidenceSpan) => {
       let tone: SpanTone = "extracted";
@@ -49,7 +46,7 @@ export function EvidenceNoteViewer({
         tone = "violation";
       } else if (warningFields.has(span.field_name)) {
         tone = "warning";
-      } else if (parsedParams[span.field_name]?.status === "absent") {
+      } else if (statusByField.get(span.field_name) === "absent") {
         tone = "absent";
       }
       return { ...span, tone };

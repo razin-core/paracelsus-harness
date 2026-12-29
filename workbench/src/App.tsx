@@ -271,6 +271,7 @@ export default function App() {
                 answer_bounds: res.answer_bounds,
                 unmentioned_fields: res.unmentioned_fields,
                 parameter_provenance: res.parameter_provenance,
+                effective_criterion_status: res.effective_criterion_status,
                 normalized_params: res.normalized_params,
                 verified_spans: res.verified_spans,
                 violations: res.violations,

@@ -1199,3 +1199,171 @@ def test_units_accept_standard_gm_dl_and_mm_l_aliases() -> None:
     assert res.passed is True, res.violations
     assert abs(float(res.normalized_params["calcium"]) - 2.5 * 4.008) < 1e-3
     assert abs(float(res.normalized_params["albumin"]) - 3.4) < 1e-6
+
+
+def test_boolean_present_false_repair_message_and_no_not_mentioned() -> None:
+    spec_heart = get_calculator_spec("heart_score")
+    note = "62-year-old male with chest pain. History of hypertension, no diabetes mellitus."
+
+    res_false = run_grounding_guard(
+        spec_heart,
+        note,
+        {
+            "diabetes": {
+                "status": "present",
+                "raw_quote": "no diabetes mellitus",
+                "value": False,
+            }
+        },
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    diabetes_violations = [v for v in res_false.violations if v.field_name == "diabetes"]
+    assert len(diabetes_violations) == 1
+    v = diabetes_violations[0]
+    assert v.code == "value_not_in_quote"
+    assert "status='absent'" in v.message
+    assert "value=false" in v.message
+    assert "raw_quote" in v.message
+    assert "not_mentioned" not in v.message
+
+    # Non-False invalid value (e.g. None) preserves the generic requires value=true message
+    res_none = run_grounding_guard(
+        spec_heart,
+        note,
+        {
+            "hypertension": {
+                "status": "present",
+                "raw_quote": "hypertension",
+                "value": None,
+            }
+        },
+        missing_criterion_policy="benchmark_zero_fill",
+    )
+    htn_violations = [v for v in res_none.violations if v.field_name == "hypertension"]
+    assert len(htn_violations) == 1
+    assert htn_violations[0].code == "value_not_in_quote"
+    assert "requires value=true" in htn_violations[0].message
+
+
+def test_heart_score_normal_ctrl_02_two_turn_repair_and_fail_closed() -> None:
+    import json
+
+    from paracelsus_harness.adapters.replay import ReplayAdapter
+    from paracelsus_harness.engine import ParacelsusEngine
+
+    note = (
+        "62-year-old man presents with substernal chest discomfort concerning for moderately "
+        "suspicious angina. Past medical history includes hypertension and hypercholesterolemia. "
+        "He has no diabetes mellitus, no obesity, never smoker, no atherosclerotic disease, "
+        "and no family history of premature CVD. 12-lead ECG is normal. Initial troponin is "
+        "within normal limits (<= URL)."
+    )
+
+    def _build_payload(negated_status: str) -> str:
+        return json.dumps(
+            {
+                "parameters": {
+                    "suspicion_history": {
+                        "status": "present",
+                        "raw_quotes": ["moderately suspicious angina"],
+                        "value": "Moderately suspicious",
+                    },
+                    "ecg": {
+                        "status": "present",
+                        "raw_quotes": ["12-lead ECG is normal"],
+                        "value": "Normal",
+                    },
+                    "age": {
+                        "status": "present",
+                        "raw_quote": "62-year-old",
+                        "value": 62,
+                        "unit": "years",
+                    },
+                    "initial_troponin": {
+                        "status": "present",
+                        "raw_quotes": ["Initial troponin is within normal limits (<= URL)"],
+                        "value": "less than or equal to normal limit",
+                    },
+                    "hypertension": {
+                        "status": "present",
+                        "raw_quote": "hypertension",
+                        "value": True,
+                    },
+                    "hypercholesterolemia": {
+                        "status": "present",
+                        "raw_quote": "hypercholesterolemia",
+                        "value": True,
+                    },
+                    "atherosclerotic_disease": {
+                        "status": negated_status,
+                        "raw_quote": "no atherosclerotic disease",
+                        "value": False,
+                    },
+                    "diabetes": {
+                        "status": negated_status,
+                        "raw_quote": "no diabetes mellitus",
+                        "value": False,
+                    },
+                    "obesity": {
+                        "status": negated_status,
+                        "raw_quote": "no obesity",
+                        "value": False,
+                    },
+                    "smoking": {
+                        "status": negated_status,
+                        "raw_quote": "never smoker",
+                        "value": False,
+                    },
+                    "family_history_premature_cvd": {
+                        "status": negated_status,
+                        "raw_quote": "no family history of premature CVD",
+                        "value": False,
+                    },
+                }
+            }
+        )
+
+    turn0_bad = _build_payload("present")
+    turn1_fixed = _build_payload("absent")
+
+    # Branch 1: Turn 0 fails with updated hint -> Turn 1 repairs to status='absent' -> ANSWERED 3.0
+    engine_ok = ParacelsusEngine(
+        adapter=ReplayAdapter(responses=[turn0_bad, turn1_fixed]),
+        model_id="test-replay",
+        max_repair_turns=2,
+    )
+    out_ok = engine_ok.run_case(
+        case_id="live_v046_heart_normal_ctrl_02",
+        calculator_id="heart_score",
+        patient_note=note,
+        missing_criterion_policy="strict_clinical",
+    )
+    assert out_ok.outcome == "ANSWERED"
+    assert out_ok.calculated_answer == 3.0
+    assert len(out_ok.turns) == 2
+    assert out_ok.turns[0].guard_result.passed is False
+    feedback = out_ok.turns[0].repair_feedback_sent or ""
+    assert "cannot have status='present' with value=false" in feedback
+    assert "set status='absent', value=false" in feedback
+    assert out_ok.turns[1].guard_result.passed is True
+    assert out_ok.turns[1].guard_result.violations == []
+
+    # Branch 2: Fail-closed — repeating status='present', value=false on Turn 1 must still ABSTAIN
+    engine_fail = ParacelsusEngine(
+        adapter=ReplayAdapter(responses=[turn0_bad, turn0_bad]),
+        model_id="test-replay",
+        max_repair_turns=2,
+    )
+    out_fail = engine_fail.run_case(
+        case_id="live_v046_heart_normal_ctrl_02_fail",
+        calculator_id="heart_score",
+        patient_note=note,
+        missing_criterion_policy="strict_clinical",
+    )
+    assert out_fail.outcome == "ABSTAIN"
+    assert out_fail.calculated_answer is None
+    assert out_fail.turns[-1].guard_result.passed is False
+    assert any(
+        v.field_name == "diabetes" and v.code == "value_not_in_quote"
+        for v in out_fail.turns[-1].guard_result.violations
+    )

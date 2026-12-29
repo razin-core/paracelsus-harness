@@ -225,6 +225,86 @@ class CaseListResponse(BaseModel):
     items: list[CaseListItem]
 
 
+EffectiveCriterionStatus = Literal["present", "absent", "not_mentioned"]
+
+
+def _compute_effective_criterion_status(
+    output: EngineOutput,
+) -> dict[str, EffectiveCriterionStatus]:
+    """Compute effective per-field criterion status from accepted final state only.
+
+    Never pulls rejected Gate 1 turn statuses into the effective status and preserves
+    earlier extracted statuses (e.g. ``absent``) across subsequent ``[operator_resume]`` turns.
+    """
+    last_guard = output.turns[-1].guard_result if output.turns else None
+    final_norm_params = dict(last_guard.normalized_params) if last_guard is not None else {}
+    final_unmentioned = set(output.unmentioned_fields)
+    provenance = dict(output.parameter_provenance)
+    final_violation_fields: set[str] = (
+        {v.field_name for v in last_guard.violations} if last_guard is not None else set()
+    )
+
+    accepted_turn_status: dict[str, EffectiveCriterionStatus] = {}
+    for turn in output.turns:
+        if turn.raw_response_text == "[operator_resume]":
+            continue
+        payload = turn.parsed_payload
+        if not isinstance(payload, dict):
+            continue
+        raw_params = payload.get("parameters")
+        if not isinstance(raw_params, dict):
+            continue
+
+        turn_violations: set[str] = set()
+        for v in turn.guard_result.violations:
+            turn_violations.add(v.field_name)
+            for rf in v.related_fields:
+                turn_violations.add(rf)
+
+        turn_norm = turn.guard_result.normalized_params
+        turn_unmentioned = set(turn.guard_result.unmentioned_fields)
+        for field_name, raw_entry in raw_params.items():
+            if field_name in turn_violations or not isinstance(raw_entry, dict):
+                continue
+            raw_status = raw_entry.get("status")
+            if raw_status not in ("present", "absent", "not_mentioned"):
+                continue
+            if field_name not in turn_norm and field_name not in turn_unmentioned:
+                continue
+            if turn.frozen_field_overwrites_blocked > 0 and field_name in accepted_turn_status:
+                continue
+            accepted_turn_status[field_name] = raw_status
+
+    effective: dict[str, EffectiveCriterionStatus] = {}
+    all_fields = set(final_norm_params) | final_unmentioned | set(provenance)
+    for field_name in sorted(all_fields):
+        prov = provenance.get(field_name)
+        if prov == "operator_supplied":
+            if field_name in final_norm_params:
+                val = final_norm_params[field_name]
+                effective[field_name] = (
+                    ("present" if val else "absent") if isinstance(val, bool) else "present"
+                )
+            continue
+
+        if field_name in final_unmentioned or prov == "default_zero_fill":
+            effective[field_name] = "not_mentioned"
+            continue
+
+        if field_name in final_violation_fields:
+            continue
+
+        if field_name in final_norm_params:
+            val = final_norm_params[field_name]
+            if isinstance(val, bool):
+                effective[field_name] = "present" if val else "absent"
+            else:
+                turn_st = accepted_turn_status.get(field_name)
+                effective[field_name] = turn_st if turn_st in ("present", "absent") else "present"
+
+    return effective
+
+
 class CaseDetailResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -252,6 +332,7 @@ class CaseDetailResponse(BaseModel):
     is_correct: bool | None = None
     unmentioned_fields: list[str] = Field(default_factory=list)
     parameter_provenance: dict[str, ParameterSource] = Field(default_factory=dict)
+    effective_criterion_status: dict[str, EffectiveCriterionStatus] = Field(default_factory=dict)
     normalized_params: dict[str, float | int | bool | str] = Field(default_factory=dict)
     verified_spans: list[VerifiedEvidenceSpan] = Field(default_factory=list)
     violations: list[GuardViolation] = Field(default_factory=list)
@@ -302,6 +383,7 @@ class ResumeResponse(BaseModel):
     answer_bounds: AnswerBounds | None = None
     unmentioned_fields: list[str] = Field(default_factory=list)
     parameter_provenance: dict[str, ParameterSource] = Field(default_factory=dict)
+    effective_criterion_status: dict[str, EffectiveCriterionStatus] = Field(default_factory=dict)
     normalized_params: dict[str, float | int | bool | str] = Field(default_factory=dict)
     verified_spans: list[VerifiedEvidenceSpan] = Field(default_factory=list)
     violations: list[GuardViolation] = Field(default_factory=list)
@@ -641,6 +723,7 @@ def _to_case_detail(run_id: str, stored: StoredCase) -> CaseDetailResponse:
         is_correct=stored.is_correct,
         unmentioned_fields=list(out.unmentioned_fields),
         parameter_provenance=dict(out.parameter_provenance),
+        effective_criterion_status=_compute_effective_criterion_status(out),
         normalized_params=norm_params,
         verified_spans=spans,
         violations=violations,
@@ -962,6 +1045,7 @@ def create_app(
             answer_bounds=resumed.answer_bounds,
             unmentioned_fields=list(resumed.unmentioned_fields),
             parameter_provenance=dict(resumed.parameter_provenance),
+            effective_criterion_status=_compute_effective_criterion_status(resumed),
             normalized_params=norm_params,
             verified_spans=spans,
             violations=violations,
@@ -1110,6 +1194,7 @@ def create_app(
             is_correct=None,
             unmentioned_fields=list(out.unmentioned_fields),
             parameter_provenance=dict(out.parameter_provenance),
+            effective_criterion_status=_compute_effective_criterion_status(out),
             normalized_params=norm_params,
             verified_spans=spans,
             violations=violations,
