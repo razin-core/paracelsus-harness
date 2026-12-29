@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import email.utils
+import logging
 import math
 import time
 from datetime import UTC, datetime
@@ -16,6 +17,7 @@ from paracelsus_harness.adapters.base import AdapterResponse
 from paracelsus_harness.models import TurnMetrics
 
 BackendProfile = Literal["llama_server", "openai_strict"]
+logger = logging.getLogger(__name__)
 _MAX_RESPONSE_BYTES = 2 * 1024 * 1024  # 2 MiB hard upper bound on response body
 _RETRYABLE_STATUS_CODES = frozenset({429, 502, 503, 504})
 _MAX_RETRY_AFTER_SEC = 60.0
@@ -137,6 +139,8 @@ class OpenAICompatibleAdapter:
         if self.backend_profile == "llama_server":
             payload["cache_prompt"] = self.cache_prompt
             payload["chat_template_kwargs"] = {"enable_thinking": False}
+            payload["reasoning_budget_tokens"] = 0
+            payload["thinking_budget_tokens"] = 0
         if json_schema is not None:
             payload["response_format"] = {
                 "type": "json_schema",
@@ -197,6 +201,18 @@ class OpenAICompatibleAdapter:
         if not isinstance(message, dict) or not isinstance(message.get("content"), str):
             raise ValueError("Malformed completion response: missing choices[0].message.content.")
         raw_text: str = message["content"]
+        reasoning_content = message.get("reasoning_content")
+        if isinstance(reasoning_content, str) and reasoning_content.strip():
+            logger.warning(
+                "Plane 1 completion returned non-empty reasoning_content (%d chars) "
+                "despite enable_thinking=False / reasoning_budget_tokens=0.",
+                len(reasoning_content),
+            )
+            if json_schema is not None and not raw_text.strip():
+                raise ValueError(
+                    "Plane 1 structured extraction received reasoning_content with empty content "
+                    "(thinking budget was not enforced by the inference server)."
+                )
 
         raw_timings = body.get("timings")
         timings: dict[str, Any] = raw_timings if isinstance(raw_timings, dict) else {}
