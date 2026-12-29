@@ -64,7 +64,7 @@ llama-server \
   --host 127.0.0.1 --port 8080 \
   -c 8192 -np 1 -fa on -ngl 99 \
   --jinja --reasoning-budget -1 \
-  --reasoning-budget-message $'\n</thought>\n'
+  --reasoning-budget-message $'\nEnough analysis. Provide the concise answer now.\n'
 ```
 
 - **Per-request protocol:** `llama-server` reads per-request budgets from the HTTP JSON body field **`reasoning_budget_tokens`** (with fallback **`thinking_budget_tokens`**) and optional **`reasoning_budget_message`**.

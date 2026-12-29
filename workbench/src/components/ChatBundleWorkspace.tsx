@@ -106,6 +106,7 @@ export function ChatBundleWorkspace({ calculators }: ChatBundleWorkspaceProps) {
   const [commentaryMessages, setCommentaryMessages] = useState<Plane2Message[]>([]);
   const [commentaryInput, setCommentaryInput] = useState("");
   const [streamingCommentary, setStreamingCommentary] = useState(false);
+  const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
   const [commentaryError, setCommentaryError] = useState<string | null>(null);
 
   const bundleAbortRef = useRef<AbortController | null>(null);
@@ -384,6 +385,7 @@ export function ChatBundleWorkspace({ calculators }: ChatBundleWorkspaceProps) {
     commentaryAbortRef.current?.abort();
     commentaryAbortRef.current = null;
     setStreamingCommentary(false);
+    setStreamingMsgId(null);
   };
 
   const handleSendCommentary = async (customQuestion?: string) => {
@@ -419,6 +421,7 @@ export function ChatBundleWorkspace({ calculators }: ChatBundleWorkspaceProps) {
     if (!customQuestion) setCommentaryInput("");
     setCommentaryError(null);
     setStreamingCommentary(true);
+    setStreamingMsgId(assistantId);
 
     try {
       await streamLiveCommentary(
@@ -431,7 +434,6 @@ export function ChatBundleWorkspace({ calculators }: ChatBundleWorkspaceProps) {
           reasoning_budget_tokens: deepThink ? 256 : 0,
           endpoint_url: endpointUrl || undefined,
           model_id: modelId || undefined,
-          backend_profile: "llama_server",
         },
         (ev) => {
           if (ev.event === "reasoning_delta") {
@@ -465,6 +467,7 @@ export function ChatBundleWorkspace({ calculators }: ChatBundleWorkspaceProps) {
       }
     } finally {
       setStreamingCommentary(false);
+      setStreamingMsgId(null);
     }
   };
 
@@ -973,7 +976,9 @@ export function ChatBundleWorkspace({ calculators }: ChatBundleWorkspaceProps) {
                     <pre className="cb-thought-pre mono">{msg.reasoning}</pre>
                   </details>
                 )}
-                <div className="cb-chat-content">{msg.content || (streamingCommentary ? "…" : "")}</div>
+                <div className="cb-chat-content">
+                  {msg.content || (streamingCommentary && streamingMsgId === msg.id ? "…" : "")}
+                </div>
               </div>
             ))}
           </div>

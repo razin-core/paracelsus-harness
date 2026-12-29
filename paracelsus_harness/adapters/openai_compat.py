@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import email.utils
+import ipaddress
 import logging
 import math
 import time
@@ -55,6 +56,31 @@ def _validate_base_url(base_url: str) -> str:
     if parsed.username is not None or parsed.password is not None:
         raise ValueError("Embedded credentials in base_url are disallowed.")
     return stripped
+
+
+def resolve_backend_profile(
+    endpoint_url: str,
+    requested: BackendProfile | None = None,
+) -> BackendProfile:
+    """Resolve effective OpenAI-compatible backend profile without misclassifying remote APIs.
+
+    Explicitly requested profiles are respected. When omitted, only loopback endpoints
+    (localhost / 127.0.0.1 / ::1) default to ``llama_server``; remote hosts default to
+    ``openai_strict`` so non-standard llama.cpp fields are never sent to external APIs.
+    """
+    if requested is not None:
+        if requested not in {"llama_server", "openai_strict"}:
+            raise ValueError(f"Unsupported backend_profile: {requested!r}")
+        return requested
+    host = (urlparse(endpoint_url.strip()).hostname or "").strip("[]").lower()
+    if host == "localhost":
+        return "llama_server"
+    try:
+        if ipaddress.ip_address(host).is_loopback:
+            return "llama_server"
+    except ValueError:
+        pass
+    return "openai_strict"
 
 
 class OpenAICompatibleAdapter:

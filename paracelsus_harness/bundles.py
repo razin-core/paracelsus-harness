@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from paracelsus_harness.adapters.replay import ReplayAdapter
 from paracelsus_harness.calculators.registry import get_calculator_spec
 from paracelsus_harness.engine import ParacelsusEngine
+from paracelsus_harness.guards.units import resolve_unit_conversion
 from paracelsus_harness.models import AnswerBounds, EngineOutput, TemporalMode
 
 MAX_BUNDLE_CALCULATORS = 6
@@ -455,6 +456,26 @@ def resolve_bundle_calculators(
     return resolved_bundle_id, deduped
 
 
+def _normalize_scalar_to_concept_unit(
+    concept: CanonicalScalarConcept,
+    raw_value: float,
+    source_unit: str | None,
+) -> float:
+    """Convert a calculator's canonical float value into the concept's canonical unit."""
+    if (
+        concept.value_type != "float"
+        or not concept.canonical_unit
+        or not source_unit
+        or source_unit == concept.canonical_unit
+        or not concept.analyte_id
+    ):
+        return float(raw_value)
+    rule = resolve_unit_conversion(concept.analyte_id, source_unit)
+    if rule is None or rule.scale is None:
+        return float(raw_value)
+    return float(raw_value) * rule.scale + rule.offset
+
+
 def detect_cross_card_scalar_conflicts(
     cards: Mapping[str, EngineOutput],
 ) -> list[CrossCardScalarConflict]:
@@ -464,6 +485,7 @@ def detect_cross_card_scalar_conflicts(
     for calc_id, output in cards.items():
         if not output.turns:
             continue
+        spec = get_calculator_spec(calc_id)
         last_guard = output.turns[-1].guard_result
         unmentioned = set(output.unmentioned_fields)
         violated = {v.field_name for v in last_guard.violations}
@@ -475,7 +497,16 @@ def detect_cross_card_scalar_conflicts(
             concept_id = FIELD_TO_CONCEPT_ID.get((calc_id, field_name))
             if concept_id is None:
                 continue
-            observed.setdefault(concept_id, {})[calc_id] = value
+            concept = CONCEPTS_BY_ID[concept_id]
+            if concept.value_type == "float" and isinstance(value, (int, float)):
+                policy = spec.field_map.get(field_name)
+                src_unit = policy.canonical_unit if policy is not None else None
+                norm_val: float | int | str = _normalize_scalar_to_concept_unit(
+                    concept, float(value), src_unit
+                )
+            else:
+                norm_val = value
+            observed.setdefault(concept_id, {})[calc_id] = norm_val
 
     conflicts: list[CrossCardScalarConflict] = []
     for concept_id in sorted(observed):
@@ -625,7 +656,15 @@ def _validate_shared_scalar_value(concept: CanonicalScalarConcept, raw_val: Any)
         raise ValueError(
             f"Shared numeric scalar {concept.concept_id!r} requires a non-empty 'unit'."
         )
-    return {"value": float(val), "unit": unit.strip()}
+    cleaned_unit = unit.strip()
+    if concept.analyte_id:
+        rule = resolve_unit_conversion(concept.analyte_id, cleaned_unit)
+        if rule is None:
+            raise ValueError(
+                f"Unsupported or incompatible unit {cleaned_unit!r} for shared scalar "
+                f"{concept.concept_id!r} (analyte {concept.analyte_id!r})."
+            )
+    return {"value": float(val), "unit": cleaned_unit}
 
 
 def resume_bundle_with_operator_inputs(
