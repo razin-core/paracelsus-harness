@@ -15,7 +15,7 @@
 
 Deterministic clinical parameter extraction and verification harness for evaluating open-weight medical LLMs (`Gemma 4` vs `MedGemma 2`) across **39 versioned clinical calculators** (12 Tier-1 + 8 `v0.2.1` + 15 `v0.4.3` + 4 `v0.4.4` formula/scoring calculators with `nsk7153/MedCalc-Bench-Verified` parity, native `EN`/`UK`/`RU` Cyrillic Gate 1–3 & `Auto-Suggest`, plus a 36-case curated synthetic OOD & adversarial regression suite).
 
-## Architecture (`v0.4.6`, `GUARD_VERSION = 0.3.6`)
+## Architecture (`v0.5.0`, `GUARD_VERSION = 0.3.6`)
 
 1. **LLM Extraction Only:** The model extracts verbatim quotes (`raw_quote` / `raw_quotes`) and raw values/units via GBNF / `LL_GUIDANCE` constrained JSON Schema (`extraction_notes -> parameters -> [z_model_calculated_answer in eval mode]`). The model never performs final arithmetic or unit conversion.
 2. **Three Deterministic Gates:**
@@ -50,7 +50,7 @@ uv run paracelsus run --backend litert --litert-device cpu --model path/to/medge
 
 ### Optional Evidence Workbench UI (`[ui]`)
 
-For visual auditing of replay traces, `verified_spans`, interactive `PARTIAL` completion, 0ms clinician-operator overrides, and local Live Mode (`llama-server` / `LiteRT-LM`), install the optional `ui` extra (`fastapi>=0.115`, `uvicorn>=0.32`; core dependencies remain `pydantic`, `httpx`, `typer`):
+For visual auditing of replay traces, `verified_spans`, interactive `PARTIAL` completion, 0ms clinician-operator overrides, local Live Mode (`llama-server` / `LiteRT-LM`), **Multi-Calculator Clinical Bundles + Two-Plane Chat**, and deterministic Markdown / `@media print` PDF summary export, install the optional `ui` extra (`fastapi>=0.115`, `uvicorn>=0.32`; core dependencies remain `pydantic`, `httpx`, `typer`):
 
 ```bash
 uv sync --extra ui
@@ -58,7 +58,8 @@ cd workbench && npm install && npm run build && cd ..
 uv run paracelsus ui --host 127.0.0.1 --port 8080
 ```
 
-> **Security & Privacy:** `paracelsus ui` binds to `127.0.0.1` by default, blocks non-loopback Live Mode endpoints unless `PARACELSUS_UI_ALLOW_REMOTE=1` is explicitly set, includes a synthetic demo cohort (`external_ood_cohort.json`) with zero PHI in git, and requires clinician-operator confirmation before entering the workbench.
+> **Local 8–16 GB PC Quickstart:** See [docs/QUICKSTART_LOCAL_Q4.md](docs/QUICKSTART_LOCAL_Q4.md) for 4-bit `UD-Q4_K_XL` / `Q4_K_M` setup, safe deterministic defaults (`--reasoning off --reasoning-budget 0`), and the optional GPU `Deep Think` profile.
+> **Security & Privacy:** `paracelsus ui` binds to `127.0.0.1` by default, blocks non-loopback Live Mode endpoints unless `PARACELSUS_UI_ALLOW_REMOTE=1` is explicitly set, stores active bundle runs strictly in RAM (LRU 50 / TTL 2h, zero PHI written to disk), includes a synthetic demo cohort (`external_ood_cohort.json`) with zero PHI in git, and requires clinician-operator confirmation before entering the workbench.
 
 ## v0.4.0 — Stage 3 Evaluation (2×2 Scaling & Distillation)
 
