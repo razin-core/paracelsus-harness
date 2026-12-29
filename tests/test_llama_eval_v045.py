@@ -1215,7 +1215,7 @@ def test_cli_doctor_module_subprocess_versions() -> None:
     )
     assert proc.returncode == 0, proc.stderr
     data = json.loads(proc.stdout)
-    assert data["paracelsus_version"] == __version__ == "0.5.1"
+    assert data["paracelsus_version"] == __version__ == "0.5.2"
     assert data["guard_version"] == GUARD_VERSION == "0.3.7"
 
 

@@ -1,22 +1,50 @@
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
 name = "paracelsus-harness"
-version = "0.5.1"
+version = "0.5.2"
 description = "Deterministic clinical parameter extraction and verification harness for research evaluation of medical LLMs."
 readme = "README.md"
-license = { text = "Apache-2.0" }
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [
     { name = "Yevhenii Kolesnyk", email = "131604617+razin-core@users.noreply.github.com" },
+]
+keywords = [
+    "clinical-ai",
+    "medical-llm",
+    "deterministic-verification",
+    "medcalc-bench",
+    "clinical-calculators",
+    "litert-lm",
+    "hai-def",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Healthcare Industry",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Scientific/Engineering :: Medical Science Apps.",
 ]
 dependencies = [
     "pydantic>=2.7,<3.0",
     "httpx>=0.27,<1.0",
     "typer>=0.12,<1.0",
 ]
+
+[project.urls]
+Homepage = "https://github.com/razin-core/paracelsus-harness"
+Repository = "https://github.com/razin-core/paracelsus-harness"
+Documentation = "https://github.com/razin-core/paracelsus-harness/blob/main/docs/QUICKSTART_LOCAL_Q4.md"
+Changelog = "https://github.com/razin-core/paracelsus-harness/blob/main/CHANGELOG.md"
+Issues = "https://github.com/razin-core/paracelsus-harness/issues"
 
 [project.optional-dependencies]
 litert = [
@@ -37,8 +65,29 @@ dev = [
     "mypy>=1.11",
 ]
 
+[tool.hatch.build]
+artifacts = ["paracelsus_harness/ui/static/**"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["paracelsus_harness"]
+
+[tool.hatch.build.targets.sdist]
+exclude = [
+    "/.github",
+    "/.agents",
+    "/.specify",
+    "/data",
+    "/runs",
+    "/notebooks",
+    "/workbench/node_modules",
+    "/workbench/dist",
+    "/dist",
+    "/build",
+    "/.venv",
+    "/.pytest_cache",
+    "/.mypy_cache",
+    "/.ruff_cache",
+]
 
 [tool.ruff]
 line-length = 100

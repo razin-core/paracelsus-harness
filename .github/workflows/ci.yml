@@ -71,3 +71,90 @@ jobs:
       - name: Install & build workbench
         working-directory: workbench
         run: npm ci && npm run build
+
+  package-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: workbench/package-lock.json
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Build Workbench & stage ui/static
+        run: |
+          cd workbench && npm ci && npm run build && cd ..
+          rm -rf paracelsus_harness/ui/static
+          mkdir -p paracelsus_harness/ui/static
+          cp -r workbench/dist/* paracelsus_harness/ui/static/
+
+      - name: Build sdist + wheel
+        run: |
+          rm -rf dist
+          uv build
+
+      - name: Verify archive contents & twine check --strict
+        run: |
+          python3 - <<'PY'
+          import glob, tarfile, zipfile
+
+          wheels = glob.glob("dist/*.whl")
+          sdists = glob.glob("dist/*.tar.gz")
+          assert len(wheels) == 1 and len(sdists) == 1, (wheels, sdists)
+
+          with zipfile.ZipFile(wheels[0]) as zf:
+              wnames = set(zf.namelist())
+              assert "paracelsus_harness/ui/static/index.html" in wnames
+              assert "paracelsus_harness/specs/units.json" in wnames
+              assert not any("node_modules/" in n or n.startswith("runs/") for n in wnames)
+
+          with tarfile.open(sdists[0], "r:gz") as tf:
+              snames = tf.getnames()
+              assert any(n.endswith("/paracelsus_harness/ui/static/index.html") for n in snames)
+              assert any(n.endswith("/paracelsus_harness/specs/units.json") for n in snames)
+              assert not any("/node_modules/" in n or "/runs/" in n for n in snames)
+
+          print("Archive verification OK:", wheels[0], sdists[0])
+          PY
+          uvx twine check --strict dist/*
+
+      - name: Isolated wheel[ui] install & live UI smoke (outside repo)
+        run: |
+          rm -rf /tmp/pkg_smoke_venv
+          uv venv /tmp/pkg_smoke_venv
+          WHEEL_PATH=$(ls "$PWD"/dist/*.whl)
+          uv pip install --python /tmp/pkg_smoke_venv/bin/python "${WHEEL_PATH}[ui]"
+          (cd /tmp && /tmp/pkg_smoke_venv/bin/paracelsus doctor | /tmp/pkg_smoke_venv/bin/python -c "
+          import json, sys
+          data = json.load(sys.stdin)
+          assert data['paracelsus_version'] == '0.5.2', data
+          assert data['guard_version'] == '0.3.7', data
+          assert data['calculators_registered'] == 39, data
+          assert all(data['specs_present'].values()), data
+          print('Isolated doctor OK:', data['paracelsus_version'], data['guard_version'])
+          ")
+          (cd /tmp && /tmp/pkg_smoke_venv/bin/python - <<'PY'
+          from fastapi.testclient import TestClient
+          from paracelsus_harness.ui.server import create_app
+
+          with TestClient(create_app()) as client:
+              root = client.get("/")
+              assert root.status_code == 200, root.text
+              assert '<div id="root">' in root.text
+              doc = client.get("/api/doctor")
+              assert doc.status_code == 200, doc.text
+              assert doc.json()["paracelsus_version"] == "0.5.2"
+              health = client.get("/api/health")
+              assert health.status_code == 200, health.text
+          print("Isolated wheel[ui] GET / + /api/doctor + /api/health OK")
+          PY
+          )

@@ -948,3 +948,54 @@ def test_pr38_sse_keepalive_both_streams(tmp_path: Path) -> None:
     assert ": keepalive\n\n" in c_resp.text
     assert "event: content_delta" in c_resp.text
     assert "event: commentary_completed" in c_resp.text
+
+
+def test_pr41_ui_static_dir_priority_and_missing_fallback(tmp_path: Path) -> None:
+    """PR #41: Packaged ui/static beats workbench/dist; missing bundle degrades cleanly."""
+    from paracelsus_harness.ui.server import _resolve_ui_static_dir
+
+    pkg_dir = tmp_path / "pkg_static"
+    dev_dir = tmp_path / "dev_dist"
+    pkg_dir.mkdir()
+    dev_dir.mkdir()
+    (dev_dir / "index.html").write_text("<html><body>dev-dist</body></html>", encoding="utf-8")
+
+    # 1. When packaged static is absent, dev fallback workbench/dist is selected
+    assert _resolve_ui_static_dir(packaged_dir=pkg_dir, dev_dist_dir=dev_dir) == dev_dir
+
+    # 2. When packaged static has index.html, it wins over dev workbench/dist
+    (pkg_dir / "index.html").write_text(
+        "<html><body><div id=\"root\">packaged</div></body></html>", encoding="utf-8"
+    )
+    assert _resolve_ui_static_dir(packaged_dir=pkg_dir, dev_dist_dir=dev_dir) == pkg_dir
+
+    app_pkg = create_app(
+        runs_dir=tmp_path / "runs1",
+        data_dir=tmp_path / "data1",
+        static_dir=pkg_dir,
+    )
+    with TestClient(app_pkg) as tc_pkg:
+        root_ok = tc_pkg.get("/")
+        assert root_ok.status_code == 200
+        assert '<div id="root">packaged</div>' in root_ok.text
+        doc_ok = tc_pkg.get("/api/doctor")
+        assert doc_ok.status_code == 200
+        assert doc_ok.json()["paracelsus_version"] == __version__
+
+    # 3. When neither exists, app starts cleanly: /api/doctor == 200, GET / == 503 with guidance
+    missing_dir = tmp_path / "missing_static"
+    assert _resolve_ui_static_dir(packaged_dir=missing_dir, dev_dist_dir=missing_dir) is None
+    app_missing = create_app(
+        runs_dir=tmp_path / "runs2",
+        data_dir=tmp_path / "data2",
+        static_dir=missing_dir,
+    )
+    with TestClient(app_missing) as tc_missing:
+        doc_resp = tc_missing.get("/api/doctor")
+        assert doc_resp.status_code == 200
+        assert doc_resp.json()["guard_version"] == GUARD_VERSION
+        root_missing = tc_missing.get("/")
+        assert root_missing.status_code == 503
+        body = root_missing.json()
+        assert body["status"] == "ui_bundle_missing"
+        assert "npm run build" in body["detail"]

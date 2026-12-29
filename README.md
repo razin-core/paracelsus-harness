@@ -1,12 +1,12 @@
 <p align="center">
-  <img src="assets/banner.svg" alt="Paracelsus Harness — Deterministic clinical verification for local medical LLMs" width="100%" />
+  <img src="https://raw.githubusercontent.com/razin-core/paracelsus-harness/main/assets/banner.svg" alt="Paracelsus Harness — Deterministic clinical verification for local medical LLMs" width="100%" />
 </p>
 
 # Paracelsus (`paracelsus-harness`)
 
 [![CI](https://github.com/razin-core/paracelsus-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/razin-core/paracelsus-harness/actions/workflows/ci.yml)
-[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
-[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25334292.svg)](https://doi.org/10.5281/zenodo.25334292)
+[![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](https://github.com/razin-core/paracelsus-harness/blob/main/LICENSE)
+[![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.25334292-blue.svg)](https://doi.org/10.5281/zenodo.25334292)
 
 
 > **NON-DIAGNOSTIC / RESEARCH-ONLY (`HAI-DEF`):** This software is intended solely for research evaluation of clinical language models and deterministic verification of structured parameter extraction. It is **not** a medical device and must **not** be used for diagnosis, therapy selection, or clinical decision-making. All outputs may be interpreted **only by a qualified, trained clinician-operator** of the harness (human-in-the-loop).
@@ -15,7 +15,7 @@
 
 Deterministic clinical parameter extraction and verification harness for evaluating open-weight medical LLMs (`Gemma 4` vs `MedGemma 2`) across **39 versioned clinical calculators** (12 Tier-1 + 8 `v0.2.1` + 15 `v0.4.3` + 4 `v0.4.4` formula/scoring calculators with `nsk7153/MedCalc-Bench-Verified` parity, native `EN`/`UK`/`RU` Cyrillic Gate 1–3 & `Auto-Suggest`, plus a 36-case curated synthetic OOD & adversarial regression suite).
 
-## Architecture (`v0.5.1`, `GUARD_VERSION = 0.3.7`)
+## Architecture (`v0.5.2`, `GUARD_VERSION = 0.3.7`)
 
 1. **LLM Extraction Only:** The model extracts verbatim quotes (`raw_quote` / `raw_quotes`) and raw values/units via GBNF / `LL_GUIDANCE` constrained JSON Schema (`extraction_notes -> parameters -> [z_model_calculated_answer in eval mode]`). The model never performs final arithmetic or unit conversion.
 2. **Three Deterministic Gates:**
@@ -30,6 +30,17 @@ Deterministic clinical parameter extraction and verification harness for evaluat
    - `--redact-traces` enforces a **deny-by-default allowlist**, replacing all free-text fields (`raw_quote`, `raw_response_text`, `extraction_notes`, `rationale`, `repair_feedback_sent`, `GuardViolation.message`) with `{"sha256": ..., "len": ...}` digests.
 
 ## Quickstart
+
+Install from PyPI (Python 3.11+):
+
+```bash
+pip install paracelsus-harness                 # Core CLI + 39 calculators + Gates 1–3
+pip install "paracelsus-harness[ui]"           # + Prebuilt Evidence Workbench UI (no Node.js needed)
+pip install "paracelsus-harness[ui,litert]"    # + Autonomous in-process LiteRT-LM (Plane 1 + Plane 2)
+paracelsus doctor
+```
+
+From source (development):
 
 ```bash
 uv sync
@@ -50,20 +61,21 @@ uv run paracelsus run --backend litert --litert-device cpu --model path/to/medge
 
 ### Optional Evidence Workbench UI (`[ui]`)
 
-For visual auditing of replay traces, `verified_spans`, interactive `PARTIAL` completion, 0ms clinician-operator overrides, and the 2-tab **Clinical Workbench (`Workspace` + `Audit / Replay`)** with local Live Mode (`llama-server` / `LiteRT-LM`), **Multi-Calculator Clinical Bundles + Two-Plane Chat**, and deterministic Markdown / `@media print` PDF summary export, install the optional `ui` extra (`fastapi>=0.115`, `uvicorn>=0.32`; core dependencies remain `pydantic`, `httpx`, `typer`):
+For visual auditing of replay traces, `verified_spans`, interactive `PARTIAL` completion, 0ms clinician-operator overrides, and the 2-tab **Clinical Workbench (`Workspace` + `Audit / Replay`)** with local Live Mode (`llama-server` / `LiteRT-LM` across both Plane 1 and Plane 2), **Multi-Calculator Clinical Bundles + Two-Plane Chat**, and deterministic Markdown / `@media print` PDF summary export, install the optional `ui` extra (`fastapi>=0.115`, `uvicorn>=0.32`; core dependencies remain `pydantic`, `httpx`, `typer`):
 
 ```bash
-uv sync --extra ui
-cd workbench && npm install && npm run build && cd ..
-uv run paracelsus ui --host 127.0.0.1 --port 8080
+pip install "paracelsus-harness[ui]"
+paracelsus ui --host 127.0.0.1 --port 8080
 ```
 
-> **Local 8–16 GB PC Quickstart:** See [docs/QUICKSTART_LOCAL_Q4.md](docs/QUICKSTART_LOCAL_Q4.md) for 4-bit `UD-Q4_K_XL` / `Q4_K_M` setup, safe deterministic defaults (`--reasoning off --reasoning-budget 0`), and the optional GPU `Deep Think` profile.
+*(From a git checkout without prebuilt wheel assets, run `cd workbench && npm install && npm run build && cd ..` before `uv run paracelsus ui`.)*
+
+> **Local 8–16 GB PC Quickstart:** See [docs/QUICKSTART_LOCAL_Q4.md](https://github.com/razin-core/paracelsus-harness/blob/main/docs/QUICKSTART_LOCAL_Q4.md) for 4-bit `UD-Q4_K_XL` / `Q4_K_M` setup, safe deterministic defaults (`--reasoning off --reasoning-budget 0`), and the optional GPU `Deep Think` profile.
 > **Security & Privacy:** `paracelsus ui` binds to `127.0.0.1` by default, blocks non-loopback Live Mode endpoints unless `PARACELSUS_UI_ALLOW_REMOTE=1` is explicitly set, stores active bundle runs strictly in RAM (LRU 50 / TTL 2h, zero PHI written to disk), includes a synthetic demo cohort (`external_ood_cohort.json`) with zero PHI in git, and requires clinician-operator confirmation before entering the workbench.
 
 ## v0.4.0 — Stage 3 Evaluation (2×2 Scaling & Distillation)
 
-Evaluated on frozen core `edb5843` (`llama-server b13043`, `Q8_0` GGUF, `--reasoning-budget 0`, strict GBNF JSON Schema, `temp=0.0`, `K=2` repair loop, `strict_clinical`). Full 2×2 report, paired McNemar/bootstrap tests (`B=10000`, `seed=42`), and per-calculator breakdowns: [docs/ablation_v0.4/report.md](docs/ablation_v0.4/report.md) · [GitHub Release `v0.4.0`](https://github.com/razin-core/paracelsus-harness/releases/tag/v0.4.0).
+Evaluated on frozen core `edb5843` (`llama-server b13043`, `Q8_0` GGUF, `--reasoning-budget 0`, strict GBNF JSON Schema, `temp=0.0`, `K=2` repair loop, `strict_clinical`). Full 2×2 report, paired McNemar/bootstrap tests (`B=10000`, `seed=42`), and per-calculator breakdowns: [docs/ablation_v0.4/report.md](https://github.com/razin-core/paracelsus-harness/blob/main/docs/ablation_v0.4/report.md) · [GitHub Release `v0.4.0`](https://github.com/razin-core/paracelsus-harness/releases/tag/v0.4.0).
 
 | Arm | Holdout Tol Match (All / Block A) | False Abstain (All / Block A) | Mean Reward | Turn-0 Clean Pass | Median / P95 Latency | OOD Ans Tol / FAR (`n=36`) | Synth Unans FAR (`n=12`) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -74,10 +86,11 @@ Evaluated on frozen core `edb5843` (`llama-server b13043`, `Q8_0` GGUF, `--reaso
 
 - **2B Distillation Closes the Gap:** `e2b_sft_v3` improves over `e2b_raw` by `+6.25%` Tolerance Match (`p = 0.00149`), `-14.17%` False Abstain (`p = 1.16e-06`), `+32.92%` Turn-0 Clean Pass (`79` wins vs `0` losses, `p = 3.31e-24`), and `2.36×` median speedup (`6.3s -> 2.6s`), reaching statistical parity with `e4b_sft_v3` on Holdout Tolerance Match (`p = 0.6875`) at `1.87×` faster latency (`4.0×` vs `e4b_raw`).
 - **4B Edge & Honest Boundaries:** `e4b_sft_v3` retains a `Mean Reward` advantage (`p = 0.0151`) on multi-criteria scales (`meld_na_2016`, `wells_pe`) and half the FAR on `Synthetic Unans` (`8.3%` vs `16.7%`; all leaks stem from unconditioned Gate 1/3 weight-loss/birth-weight deltas targeted in `v0.4.1`). On Stage 2B (`1,380` unseen rollouts), `sft_v3` achieved `0.00%` invalid JSON and `0.77%` (`4/520`) unanswerable hallucination (`SKIP_DPO`).
-- **`v0.4.5` Live `Q8_0` Verification (`GUARD_VERSION = 0.3.5`, `308` cases):** Full live run on `ggml-org/medgemma-2-E4B-it-GGUF` (`Q8_0` vs `Q8_0` parity against `v0.4.0 e4b_raw`, `llama-server` with `--reasoning off --reasoning-budget 0 -ctk q8_0 -ctv q8_0`) achieved `0 / 288` false answers (`FAR = 0.00%`, `FDR = 0.00%`, `139 / 139 = 100.0%` selective accuracy on `ANSWERED`), `67 / 85` (`78.8%`) holdout `PARTIAL` bounds coverage (`4 / 4 = 100.0%` on answerable `external_ood`), `17 / 18` (`94.4%`) on Post-`v0.3.3` Live Smoke (with `post033_v043_gcs_intubated_partial_07` tracked for `v0.4.6`), and `2 / 288` deterministic guard wins confirmed by `ReplayAdapter` (`synth_bsa_no_weight_03`, pediatric `holdout_122`). Full report & limitations: [docs/eval_v0.4.5_live_q8_0.md](docs/eval_v0.4.5_live_q8_0.md).
-- **`v0.4.6` Live Smoke & `576`-Trace Replay (`GUARD_VERSION = 0.3.6`):** Live `Q8_0` Post-`v0.3.3` Smoke reached **`18 / 18` (`100.0%`)** with `post033_v043_gcs_intubated_partial_07` passing on Turn 0 (`PARTIAL [11.0, 15.0]`, `0 / 18` `ReplayAdapter` diffs), paired with `0 / 288` replay regressions on `v4` (`FAR = 0.00%`, `FDR = 0.00%`, `139 / 139` `ANSWERED`) and a 5-case `heart_score` live pre-release check (`3 / 3` holdout `PARTIAL` parity, exact `PARTIAL [3.0, 7.0]` on pending tests, `0` false-positive pending flags, `0 / 5` replay diffs). Full report: [docs/eval_v0.4.6_live_smoke_q8_0.md](docs/eval_v0.4.6_live_smoke_q8_0.md) · [CHANGELOG.md](CHANGELOG.md).
-- **`v0.5.0` Live Two-Plane Verification (`GUARD_VERSION = 0.3.6`, `llama-server --jinja --reasoning-budget -1`):** Verified per-request Plane 1 thinking suppression (`reasoning_content_len == 0` on `gcs` intubated `PARTIAL [11.0, 15.0]` and `heart_score` `ANSWERED 3.0`, `0 / 2` `ReplayAdapter` diffs) alongside isolated Plane 2 `Deep Think` (`256`-token reasoning budget, `0` leaked tags, immutable `InMemoryBundleStore`) and `576`-trace deterministic replay (`0` regressions). See [CHANGELOG.md](CHANGELOG.md) and [docs/QUICKSTART_LOCAL_Q4.md](docs/QUICKSTART_LOCAL_Q4.md).
-- **`v0.5.1` 2-Tab Clinical Workbench & RU/UK Unit Guards (`GUARD_VERSION = 0.3.7`):** Redesigned the Workbench into 2 tabs (`Workspace` + `Audit / Replay`, 3-state `— | No | Yes` fail-closed `Resume Drawer`, XSS-safe `SimpleMarkdown`), added RU/UK Cyrillic `respiratory_rate`/`heart_rate` unit aliases, Plane 2 Cyrillic `max_tokens` (`768 / 1024 / cap 1536`, `6000`-char history cap), `10s` SSE keepalive on both streams, and configurable `PARACELSUS_HTTP_TIMEOUT_SEC` (`10–600s`), validated with `1017 passed, 1 deselected` and `576`-trace deterministic replay (`v4`: `0 / 288` diffs, `FAR = 0.00%`, `FDR = 0.00%`, `139 / 139`; `v0.4.0`: `0` regressions, `139 / 140`, `FDR = 0.71%`). See [CHANGELOG.md](CHANGELOG.md) and [docs/QUICKSTART_LOCAL_Q4.md](docs/QUICKSTART_LOCAL_Q4.md).
+- **`v0.4.5` Live `Q8_0` Verification (`GUARD_VERSION = 0.3.5`, `308` cases):** Full live run on `ggml-org/medgemma-2-E4B-it-GGUF` (`Q8_0` vs `Q8_0` parity against `v0.4.0 e4b_raw`, `llama-server` with `--reasoning off --reasoning-budget 0 -ctk q8_0 -ctv q8_0`) achieved `0 / 288` false answers (`FAR = 0.00%`, `FDR = 0.00%`, `139 / 139 = 100.0%` selective accuracy on `ANSWERED`), `67 / 85` (`78.8%`) holdout `PARTIAL` bounds coverage (`4 / 4 = 100.0%` on answerable `external_ood`), `17 / 18` (`94.4%`) on Post-`v0.3.3` Live Smoke (with `post033_v043_gcs_intubated_partial_07` tracked for `v0.4.6`), and `2 / 288` deterministic guard wins confirmed by `ReplayAdapter` (`synth_bsa_no_weight_03`, pediatric `holdout_122`). Full report & limitations: [docs/eval_v0.4.5_live_q8_0.md](https://github.com/razin-core/paracelsus-harness/blob/main/docs/eval_v0.4.5_live_q8_0.md).
+- **`v0.4.6` Live Smoke & `576`-Trace Replay (`GUARD_VERSION = 0.3.6`):** Live `Q8_0` Post-`v0.3.3` Smoke reached **`18 / 18` (`100.0%`)** with `post033_v043_gcs_intubated_partial_07` passing on Turn 0 (`PARTIAL [11.0, 15.0]`, `0 / 18` `ReplayAdapter` diffs), paired with `0 / 288` replay regressions on `v4` (`FAR = 0.00%`, `FDR = 0.00%`, `139 / 139` `ANSWERED`) and a 5-case `heart_score` live pre-release check (`3 / 3` holdout `PARTIAL` parity, exact `PARTIAL [3.0, 7.0]` on pending tests, `0` false-positive pending flags, `0 / 5` replay diffs). Full report: [docs/eval_v0.4.6_live_smoke_q8_0.md](https://github.com/razin-core/paracelsus-harness/blob/main/docs/eval_v0.4.6_live_smoke_q8_0.md) · [CHANGELOG.md](https://github.com/razin-core/paracelsus-harness/blob/main/CHANGELOG.md).
+- **`v0.5.0` Live Two-Plane Verification (`GUARD_VERSION = 0.3.6`, `llama-server --jinja --reasoning-budget -1`):** Verified per-request Plane 1 thinking suppression (`reasoning_content_len == 0` on `gcs` intubated `PARTIAL [11.0, 15.0]` and `heart_score` `ANSWERED 3.0`, `0 / 2` `ReplayAdapter` diffs) alongside isolated Plane 2 `Deep Think` (`256`-token reasoning budget, `0` leaked tags, immutable `InMemoryBundleStore`) and `576`-trace deterministic replay (`0` regressions). See [CHANGELOG.md](https://github.com/razin-core/paracelsus-harness/blob/main/CHANGELOG.md) and [docs/QUICKSTART_LOCAL_Q4.md](https://github.com/razin-core/paracelsus-harness/blob/main/docs/QUICKSTART_LOCAL_Q4.md).
+- **`v0.5.1` 2-Tab Clinical Workbench & RU/UK Unit Guards (`GUARD_VERSION = 0.3.7`):** Redesigned the Workbench into 2 tabs (`Workspace` + `Audit / Replay`, 3-state `— | No | Yes` fail-closed `Resume Drawer`, XSS-safe `SimpleMarkdown`), added RU/UK Cyrillic `respiratory_rate`/`heart_rate` unit aliases, Plane 2 Cyrillic `max_tokens` (`768 / 1024 / cap 1536`, `6000`-char history cap), `10s` SSE keepalive on both streams, and configurable `PARACELSUS_HTTP_TIMEOUT_SEC` (`10–600s`), validated with `576`-trace deterministic replay (`v4`: `0 / 288` diffs, `FAR = 0.00%`, `FDR = 0.00%`, `139 / 139`; `v0.4.0`: `0` regressions, `139 / 140`, `FDR = 0.71%`). See [CHANGELOG.md](https://github.com/razin-core/paracelsus-harness/blob/main/CHANGELOG.md) and [docs/QUICKSTART_LOCAL_Q4.md](https://github.com/razin-core/paracelsus-harness/blob/main/docs/QUICKSTART_LOCAL_Q4.md).
+- **`v0.5.2` Autonomous Two-Plane `LiteRT-LM` & PyPI Wheel Packaging (`GUARD_VERSION = 0.3.7`):** Added thread-safe in-process `LiteRT-LM` (`litert-lm>=0.21.0`) streaming to Plane 2 (`POST /api/live/chat/commentary`) with per-engine locking, `HTTP 409 Conflict` (`engine_busy`), `cancel_process()` cancellation, `10s` SSE keepalive, and prebuilt Workbench UI bundled directly inside PyPI wheels (`pip install "paracelsus-harness[ui,litert]"`). See [CHANGELOG.md](https://github.com/razin-core/paracelsus-harness/blob/main/CHANGELOG.md).
 
 ### Pretrained LoRA Adapters (Hugging Face)
 
@@ -90,11 +103,11 @@ Standalone PEFT LoRA weights only (no base weights, merged weights, GGUF, or Med
 
 ## Evaluation Results (`v0.2.0`, `GUARD_VERSION = 0.2.0`)
 
-See [docs/EVALUATION_PROTOCOL.md](docs/EVALUATION_PROTOCOL.md) for the full evaluation protocol, `dev-2` calibration disclosure for Block C (`GUARD_VERSION = 0.2.0`), and artifact manifests in [docs/ablation_v0.2/](docs/ablation_v0.2/). Frozen `v0.1` (`guard_version = 0.1.0`) artifacts remain archived in [docs/ablation_v0.1/](docs/ablation_v0.1/).
+See [docs/EVALUATION_PROTOCOL.md](https://github.com/razin-core/paracelsus-harness/blob/main/docs/EVALUATION_PROTOCOL.md) for the full evaluation protocol, `dev-2` calibration disclosure for Block C (`GUARD_VERSION = 0.2.0`), and artifact manifests in [docs/ablation_v0.2/](https://github.com/razin-core/paracelsus-harness/tree/main/docs/ablation_v0.2/). Frozen `v0.1` (`guard_version = 0.1.0`) artifacts remain archived in [docs/ablation_v0.1/](https://github.com/razin-core/paracelsus-harness/tree/main/docs/ablation_v0.1/).
 
 ### 1. Clinical Safety Mode: `strict_clinical` (`N = 240`, NVIDIA L4, `llama-server b13043`)
 
-Under `strict_clinical` (the default for `paracelsus run`), cases with unmentioned optional criteria return **`PARTIAL`** (or `ABSTAIN` with `--abstain-on-incomplete`) rather than silently zero-filling; neither `PARTIAL` nor `ABSTAIN` counts as `ANSWERED` below. Full manifest & metrics: [docs/ablation_v0.2/strict_clinical/](docs/ablation_v0.2/strict_clinical/ablation_table.md).
+Under `strict_clinical` (the default for `paracelsus run`), cases with unmentioned optional criteria return **`PARTIAL`** (or `ABSTAIN` with `--abstain-on-incomplete`) rather than silently zero-filling; neither `PARTIAL` nor `ABSTAIN` counts as `ANSWERED` below. Full manifest & metrics: [docs/ablation_v0.2/strict_clinical/](https://github.com/razin-core/paracelsus-harness/blob/main/docs/ablation_v0.2/strict_clinical/ablation_table.md).
 
 | Model (`unsloth UD-Q4_K_XL`) | Mode | N | Overall Acc (95% CI) | Coverage | Acc-on-Answered | FAR (all, 95% CI) | FDR (ans, 95% CI) | Repair Net | p50 (ms) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -113,7 +126,7 @@ Under `strict_clinical` (the default for `paracelsus run`), cases with unmention
 
 ### 2. Benchmark Parity Mode: `benchmark_zero_fill` (`N = 240`, `M0@1024..M3`)
 
-Explicit opt-in parity mode (`--missing-policy benchmark_zero_fill`) matching MedCalc-Bench's unmentioned-equals-false convention (`result_completeness = "zero_filled"`). Full manifest & metrics: [docs/ablation_v0.2/benchmark_zero_fill/](docs/ablation_v0.2/benchmark_zero_fill/ablation_table.md).
+Explicit opt-in parity mode (`--missing-policy benchmark_zero_fill`) matching MedCalc-Bench's unmentioned-equals-false convention (`result_completeness = "zero_filled"`). Full manifest & metrics: [docs/ablation_v0.2/benchmark_zero_fill/](https://github.com/razin-core/paracelsus-harness/blob/main/docs/ablation_v0.2/benchmark_zero_fill/ablation_table.md).
 
 | Model (`unsloth UD-Q4_K_XL`) | Mode | N | Overall Acc (95% CI) | Coverage | Acc-on-Answered | FAR (all, 95% CI) | FDR (ans, 95% CI) | Repair Net | p50 (ms) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -136,7 +149,7 @@ Explicit opt-in parity mode (`--missing-policy benchmark_zero_fill`) matching Me
 
 ### 3. Head-to-Head: In-Process `LiteRT-LM` vs `llama-server` (`MedGemma 2 E4B`, `N = 240`)
 
-Full `LiteRT-LM` reproducibility config & metrics: [docs/ablation_v0.2/litert_lm/](docs/ablation_v0.2/litert_lm/litert_table.md) (`litert-lm==0.20.1`, `medgemma-2-e4b-it.litertlm`, `2-core ARM64 CPU`, `XNNPACK`, `VmHWM = 5.00 GiB`, `VmSwap = 0.00 GiB`, `4.23 tok/s`, `NoRepeatNgramConfig(6, 16)`, `max_num_tokens = 8192`, `max_tokens = 1024`, `include_max_length = False`, commit `2e35260`, `benchmark_zero_fill`).
+Full `LiteRT-LM` reproducibility config & metrics: [docs/ablation_v0.2/litert_lm/](https://github.com/razin-core/paracelsus-harness/blob/main/docs/ablation_v0.2/litert_lm/litert_table.md) (`litert-lm==0.20.1`, `medgemma-2-e4b-it.litertlm`, `2-core ARM64 CPU`, `XNNPACK`, `VmHWM = 5.00 GiB`, `VmSwap = 0.00 GiB`, `4.23 tok/s`, `NoRepeatNgramConfig(6, 16)`, `max_num_tokens = 8192`, `max_tokens = 1024`, `include_max_length = False`, commit `2e35260`, `benchmark_zero_fill`).
 
 | Backend & Hardware | Mode | N | Overall Acc (95% CI) | Coverage | Acc-on-Answered | FAR (all, 95% CI) | FDR (ans, 95% CI) | Repair Net | Peak Footprint |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -148,7 +161,7 @@ Full `LiteRT-LM` reproducibility config & metrics: [docs/ablation_v0.2/litert_lm
 
 ### 4. Curated Synthetic OOD & Adversarial Regression Suite (`N = 36`, `strict_clinical`)
 
-Evaluated on [`paracelsus_harness/specs/external_ood_cohort.json`](paracelsus_harness/specs/external_ood_cohort.json) — a **curated synthetic OOD & adversarial regression suite** (NOT real EHR data) containing `24` normal OOD vignettes (`20` complete `ANSWERED` + `4` `PARTIAL` with mixed SI/US units, `ft_in`, `µmol/L`, `mg/dL urea`, and contrastive negations) plus `12` adversarial traps (`9` Gate-3 impossible physiology values, `2` Gate-1 cross-analyte/missing-judgment traps, `1` Gate-2 corrupted unit). Full summaries: [docs/ablation_v0.2/external_ood/](docs/ablation_v0.2/external_ood/external_ood_table.md).
+Evaluated on [`paracelsus_harness/specs/external_ood_cohort.json`](https://github.com/razin-core/paracelsus-harness/blob/main/paracelsus_harness/specs/external_ood_cohort.json) — a **curated synthetic OOD & adversarial regression suite** (NOT real EHR data) containing `24` normal OOD vignettes (`20` complete `ANSWERED` + `4` `PARTIAL` with mixed SI/US units, `ft_in`, `µmol/L`, `mg/dL urea`, and contrastive negations) plus `12` adversarial traps (`9` Gate-3 impossible physiology values, `2` Gate-1 cross-analyte/missing-judgment traps, `1` Gate-2 corrupted unit). Full summaries: [docs/ablation_v0.2/external_ood/](https://github.com/razin-core/paracelsus-harness/blob/main/docs/ablation_v0.2/external_ood/external_ood_table.md).
 
 | Model (`unsloth UD-Q4_K_XL`) | N | Normal Ans Exact | Normal PARTIAL | False Reject Rate (FRR) | Normal FAR | Adv Recall (All) | Gate-3 Recall (Specific) | Adv Leaked |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
@@ -161,8 +174,8 @@ Evaluated on [`paracelsus_harness/specs/external_ood_cohort.json`](paracelsus_ha
 - **No external clinical truth oracle:** Verbatim grounding proves a quote appears in the input note; it cannot detect plausible fabricated clinical facts or silent omissions (`not_mentioned`) written by an adversary or upstream note author.
 - **No zero-FAR guarantee on subjective scales under `benchmark_zero_fill`:** Residual false answers concentrate in subjective clinical-judgment scales (`HEART`, `CHA2DS2-VASc`, `Wells DVT/PE`), not formula arithmetic. Under `strict_clinical`, both `26B-A4B` models reach `0.0% FAR / 0.0% FDR` by routing incomplete clinical notes to `PARTIAL` (`55.0–55.8%` complete-answer coverage).
 - **Synthetic external cohort, not real EHR:** The 36-case OOD & adversarial suite is a curated synthetic regression suite; it verifies Gate-3 recall and OOD unit/negation handling, not prospective hospital generalization.
-- **`dev-2` status for Block C guard rules:** Aggregate holdout violation counts (without reading raw note texts) informed Block C (`GUARD_VERSION = 0.2.0`) calibration; see [docs/EVALUATION_PROTOCOL.md](docs/EVALUATION_PROTOCOL.md).
+- **`dev-2` status for Block C guard rules:** Aggregate holdout violation counts (without reading raw note texts) informed Block C (`GUARD_VERSION = 0.2.0`) calibration; see [docs/EVALUATION_PROTOCOL.md](https://github.com/razin-core/paracelsus-harness/blob/main/docs/EVALUATION_PROTOCOL.md).
 
 ## License
 
-Core harness: `Apache-2.0` (see [LICENSE](LICENSE)). Model weights remain subject to their respective upstream licenses (`HAI-DEF` for `MedGemma 2`).
+Core harness: `Apache-2.0` (see [LICENSE](https://github.com/razin-core/paracelsus-harness/blob/main/LICENSE)). Model weights remain subject to their respective upstream licenses (`HAI-DEF` for `MedGemma 2`).
