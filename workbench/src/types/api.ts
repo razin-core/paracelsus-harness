@@ -324,3 +324,131 @@ export interface CalculatorSourceResponse {
   fields: CalculatorSourceField[];
   gate_snippets: GateSnippet[];
 }
+
+export interface ClinicalBundlePreset {
+  bundle_id: string;
+  calculator_ids: string[];
+  title_en: string;
+  title_uk: string;
+  title_ru: string;
+  description_en: string;
+  description_uk: string;
+  description_ru: string;
+  clinical_note_en: string | null;
+  clinical_note_uk: string | null;
+  clinical_note_ru: string | null;
+}
+
+export interface CanonicalScalarConcept {
+  concept_id: string;
+  value_type: "float" | "enum";
+  canonical_unit: string | null;
+  analyte_id: string | null;
+  enum_values: string[];
+  qualifier_en: string | null;
+  mappings: [string, string][];
+}
+
+export interface BundlesCatalogResponse {
+  bundles: ClinicalBundlePreset[];
+  scalar_concepts: CanonicalScalarConcept[];
+  max_calculators: number;
+}
+
+export interface CrossCardScalarConflict {
+  flag_code: "cross_card_scalar_conflict";
+  concept_id: string;
+  canonical_unit: string | null;
+  values_by_calculator: Record<string, number | string>;
+  message: string;
+}
+
+export interface SharedMissingScalarItem {
+  concept_id: string;
+  value_type: "float" | "enum";
+  canonical_unit: string | null;
+  accepted_units: string[];
+  enum_values: string[];
+  qualifier_en: string | null;
+  calculator_ids: string[];
+}
+
+export interface FollowUpChecklistItem {
+  field_name: string;
+  concept_id: string | null;
+  calculator_ids: string[];
+  value_type: string;
+  description: string;
+  canonical_unit: string | null;
+  accepted_units: string[];
+  enum_values: string[];
+  impacted_bounds: Record<string, AnswerBounds>;
+}
+
+export interface BundleStreamRequestPayload {
+  patient_note: string;
+  bundle_id?: string | null;
+  calculator_ids?: string[] | null;
+  backend?: LiveBackendName;
+  preset?: LivePresetName;
+  abstain_on_incomplete?: boolean;
+  endpoint_url?: string;
+  model_id?: string;
+  litert_model_path?: string;
+  litert_device?: "cpu" | "gpu" | "npu";
+  temporal_mode?: "admission_baseline" | "latest_current";
+}
+
+export interface BundleResumeRequestPayload {
+  bundle_run_id: string;
+  shared_scalar_inputs?: Record<string, unknown>;
+  per_calc_inputs?: Record<string, Record<string, unknown>>;
+  allow_overwrite_grounded?: boolean;
+}
+
+export interface BundleResumeResponse {
+  bundle_run_id: string;
+  bundle_id: string;
+  cards: CaseDetailResponse[];
+  conflicts: CrossCardScalarConflict[];
+  shared_missing_scalars: SharedMissingScalarItem[];
+  follow_up_checklist: FollowUpChecklistItem[];
+}
+
+export interface ExportSummaryRequestPayload {
+  bundle_run_id?: string | null;
+  case_outputs?: Record<string, unknown>[] | null;
+  format?: "markdown" | "plain_text";
+  language?: "en" | "uk" | "ru";
+  redact?: boolean;
+  include_unverified_notes?: boolean;
+  unverified_notes?: string | null;
+  patient_note?: string | null;
+}
+
+export interface ExportSummaryResponse {
+  format: "markdown" | "plain_text";
+  language: "en" | "uk" | "ru";
+  redacted: boolean;
+  include_unverified_notes: boolean;
+  filename: string;
+  content: string;
+}
+
+export interface ChatHistoryTurn {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface CommentaryRequestPayload {
+  bundle_run_id: string;
+  user_question?: string | null;
+  history?: ChatHistoryTurn[];
+  language?: "en" | "uk" | "ru";
+  deep_think?: boolean;
+  reasoning_budget_tokens?: number;
+  max_tokens?: number;
+  endpoint_url?: string;
+  model_id?: string;
+  backend_profile?: "llama_server" | "openai_strict";
+}

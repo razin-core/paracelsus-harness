@@ -3,6 +3,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Command,
+  FileText,
   Filter,
   List,
   PanelLeftClose,
@@ -21,9 +22,11 @@ import {
   postResume,
 } from "./api/client";
 import { BrandLogo } from "./components/BrandLogo";
+import { ChatBundleWorkspace } from "./components/ChatBundleWorkspace";
 import { ClinicianModal } from "./components/ClinicianModal";
 import { CommandPalette, formatRunShortLabel } from "./components/CommandPalette";
 import { EvidenceNoteViewer } from "./components/EvidenceNoteViewer";
+import { ExportSummaryModal } from "./components/ExportSummaryModal";
 import { LiveModeWorkspace } from "./components/LiveModeWorkspace";
 import { VerificationPanel } from "./components/VerificationPanel";
 import { LOCALES, useI18n } from "./i18n";
@@ -39,7 +42,8 @@ import type {
 export default function App() {
   const { locale, setLocale, t } = useI18n();
   const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [appMode, setAppMode] = useState<"replay" | "live">("replay");
+  const [appMode, setAppMode] = useState<"replay" | "live" | "chat">("replay");
+  const [replayExportOpen, setReplayExportOpen] = useState(false);
   const [calculators, setCalculators] = useState<CalculatorInfo[]>([]);
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [activeRunId, setActiveRunId] = useState<string>("");
@@ -406,6 +410,15 @@ export default function App() {
         disclaimer={health?.regulatory_disclaimer ?? t("modalDisclaimerFallback")}
       />
 
+      {appMode === "replay" && caseDetail && (
+        <ExportSummaryModal
+          open={replayExportOpen}
+          onClose={() => setReplayExportOpen(false)}
+          cards={[caseDetail]}
+          patientNote={caseDetail.patient_note}
+        />
+      )}
+
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
@@ -477,6 +490,13 @@ export default function App() {
               >
                 {t("modeLive")}
               </button>
+              <button
+                type="button"
+                className={`mode-btn${appMode === "chat" ? " is-active" : ""}`}
+                onClick={() => setAppMode("chat")}
+              >
+                {t("modeChatBundles")}
+              </button>
             </div>
 
             <div className="lang-toggle" role="group" aria-label="Language">
@@ -544,6 +564,17 @@ export default function App() {
             </span>
             {appMode === "replay" && (
               <div className="case-stepper">
+                {caseDetail && (
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={() => setReplayExportOpen(true)}
+                    title={t("cbExportBtn")}
+                    aria-label={t("cbExportBtn")}
+                  >
+                    <FileText size={14} />
+                  </button>
+                )}
                 <button
                   type="button"
                   className="icon-btn"
@@ -573,7 +604,15 @@ export default function App() {
         </div>
       </header>
 
-      {/* Keep LiveModeWorkspace mounted when switching Replay <-> Live to preserve state */}
+      {/* Keep LiveModeWorkspace & ChatBundleWorkspace mounted when switching modes */}
+      <div
+        className="mode-pane-host"
+        hidden={appMode !== "chat"}
+        style={{ display: appMode === "chat" ? "flex" : "none" }}
+      >
+        <ChatBundleWorkspace calculators={calculators} />
+      </div>
+
       <div
         className="mode-pane-host"
         hidden={appMode !== "live"}
