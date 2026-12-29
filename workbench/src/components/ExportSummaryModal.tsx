@@ -3,6 +3,7 @@ import { Check, Copy, Download, FileText, Printer, X } from "lucide-react";
 import { postExportSummary } from "../api/client";
 import { useI18n } from "../i18n";
 import type { CaseDetailResponse, ExportSummaryResponse } from "../types/api";
+import { SimpleMarkdown } from "./SimpleMarkdown";
 
 interface ExportSummaryModalProps {
   open: boolean;
@@ -246,7 +247,7 @@ export function ExportSummaryModal({
       {/* Dedicated clean printable A4 report (visible only in @media print) */}
       {summary && (
         <section className="print-summary-sheet" aria-hidden="true">
-          <pre className="print-summary-pre">{summary.content}</pre>
+          <SimpleMarkdown text={summary.content} className="print-summary-md" />
         </section>
       )}
     </>

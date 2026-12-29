@@ -1,5 +1,6 @@
 import { AlertTriangle, Brain, Send, Square } from "lucide-react";
 import { useI18n } from "../i18n";
+import { SimpleMarkdown } from "./SimpleMarkdown";
 
 export interface Plane2Message {
   id: string;
@@ -78,7 +79,17 @@ export function WorkspacePlane2Chat({
                 </details>
               )}
               <div className="cb-chat-content">
-                {msg.content || (streaming && streamingMsgId === msg.id ? "…" : "")}
+                {msg.content ? (
+                  msg.role === "assistant" ? (
+                    <SimpleMarkdown text={msg.content} />
+                  ) : (
+                    msg.content
+                  )
+                ) : streaming && streamingMsgId === msg.id ? (
+                  "…"
+                ) : (
+                  ""
+                )}
               </div>
             </div>
           ))}
