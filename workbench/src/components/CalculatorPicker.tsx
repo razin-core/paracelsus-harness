@@ -5,8 +5,12 @@ import type { CalculatorInfo } from "../types/api";
 
 interface CalculatorPickerProps {
   calculators: CalculatorInfo[];
-  value: string;
-  onChange: (slug: string) => void;
+  value?: string;
+  onChange?: (slug: string) => void;
+  selectedSlugs?: string[];
+  maxSelected?: number;
+  onToggleSlug?: (slug: string) => void;
+  triggerLabel?: string;
 }
 
 const DOMAIN_ORDER: readonly string[] = [
@@ -17,7 +21,16 @@ const DOMAIN_ORDER: readonly string[] = [
   "hematology",
 ];
 
-export function CalculatorPicker({ calculators, value, onChange }: CalculatorPickerProps) {
+export function CalculatorPicker({
+  calculators,
+  value = "",
+  onChange,
+  selectedSlugs,
+  maxSelected = 6,
+  onToggleSlug,
+  triggerLabel,
+}: CalculatorPickerProps) {
+  const isMulti = Array.isArray(selectedSlugs);
   const { t, calcName } = useI18n();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -101,21 +114,31 @@ export function CalculatorPicker({ calculators, value, onChange }: CalculatorPic
 
   return (
     <>
-      <button
-        type="button"
-        className="calc-picker-trigger"
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={() => setOpen(true)}
-      >
-        <span className="calc-picker-trigger-text">
-          <span className="calc-picker-name">
-            {activeCalc ? calcName(activeCalc.slug, activeCalc.display_name) : value}
+      {triggerLabel ? (
+        <button
+          type="button"
+          className="cb-add-calc-btn mono"
+          aria-expanded={open}
+          onClick={() => setOpen(true)}
+        >
+          <span>{triggerLabel}</span>
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="calc-picker-trigger"
+          aria-expanded={open}
+          onClick={() => setOpen(true)}
+        >
+          <span className="calc-picker-trigger-text">
+            <span className="calc-picker-name">
+              {activeCalc ? calcName(activeCalc.slug, activeCalc.display_name) : value}
+            </span>
+            <span className="mono calc-picker-slug">{value}</span>
           </span>
-          <span className="mono calc-picker-slug">{value}</span>
-        </span>
-        <ChevronDown size={14} aria-hidden="true" className="calc-picker-chevron" />
-      </button>
+          <ChevronDown size={14} aria-hidden="true" className="calc-picker-chevron" />
+        </button>
+      )}
 
       <dialog
         ref={dialogRef}
@@ -159,17 +182,26 @@ export function CalculatorPicker({ calculators, value, onChange }: CalculatorPic
               <div key={group.domain} className="calc-picker-group">
                 <div className="palette-section-header">{group.label}</div>
                 {group.items.map((c) => {
-                  const selected = c.slug === value;
+                  const selected = isMulti
+                    ? (selectedSlugs ?? []).includes(c.slug)
+                    : c.slug === value;
+                  const atMax =
+                    isMulti && !selected && (selectedSlugs ?? []).length >= maxSelected;
                   return (
                     <button
                       key={c.slug}
                       type="button"
                       role="option"
                       aria-selected={selected}
+                      disabled={atMax}
                       className={`calc-picker-option${selected ? " is-selected" : ""}`}
                       onClick={() => {
-                        onChange(c.slug);
-                        setOpen(false);
+                        if (isMulti) {
+                          onToggleSlug?.(c.slug);
+                        } else {
+                          onChange?.(c.slug);
+                          setOpen(false);
+                        }
                       }}
                     >
                       <span className="calc-picker-opt-main">
