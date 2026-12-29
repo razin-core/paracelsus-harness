@@ -1313,7 +1313,8 @@ dialog::backdrop {
   background: var(--emerald-bg);
   color: var(--emerald-text);
 }
-.crit-absent {
+.crit-absent,
+.crit-unknown {
   background: var(--bg-subtle);
   color: var(--text-secondary);
 }

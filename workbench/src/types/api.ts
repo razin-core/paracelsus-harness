@@ -1,5 +1,6 @@
 export type OutcomeType = "ANSWERED" | "PARTIAL" | "ABSTAIN";
 export type ParameterSource = "extracted" | "default_zero_fill" | "operator_supplied";
+export type EffectiveCriterionStatus = "present" | "absent" | "not_mentioned";
 export type SpanTone = "extracted" | "absent" | "warning" | "violation";
 
 export interface HealthResponse {
@@ -184,6 +185,7 @@ export interface CaseDetailResponse {
   is_correct: boolean | null;
   unmentioned_fields: string[];
   parameter_provenance: Record<string, ParameterSource>;
+  effective_criterion_status?: Record<string, EffectiveCriterionStatus>;
   normalized_params: Record<string, number | boolean | string>;
   verified_spans: VerifiedEvidenceSpan[];
   violations: GuardViolation[];
@@ -209,6 +211,7 @@ export interface ResumeResponse {
   answer_bounds: AnswerBounds | null;
   unmentioned_fields: string[];
   parameter_provenance: Record<string, ParameterSource>;
+  effective_criterion_status?: Record<string, EffectiveCriterionStatus>;
   normalized_params: Record<string, number | boolean | string>;
   verified_spans: VerifiedEvidenceSpan[];
   violations: GuardViolation[];

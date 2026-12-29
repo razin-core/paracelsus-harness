@@ -683,3 +683,155 @@ def test_case_detail_direct_model_answer_terminal_error_and_v040_compat(
 
     d2 = c.get(f"/api/runs/{rid}/cases/v041_wt_01").json()
     assert any(v["code"] == "non_patient_target_value" for v in d2["violations"])
+
+
+def test_resume_preserves_extracted_absent_status_and_excludes_rejected_turn0(
+    tmp_path: Path,
+) -> None:
+    from contextlib import nullcontext
+
+    from paracelsus_harness.adapters.replay import ReplayAdapter
+
+    note = (
+        "76-year-old female admitted with new-onset atrial fibrillation and "
+        "history of hypertension. Denies diabetes mellitus."
+    )
+    turn0_reject_chf = json.dumps(
+        {
+            "parameters": {
+                "age": {
+                    "status": "present",
+                    "raw_quote": "76-year-old",
+                    "value": 76,
+                    "unit": "years",
+                },
+                "sex": {"status": "present", "raw_quote": "female", "value": "Female"},
+                "hypertension": {
+                    "status": "present",
+                    "raw_quote": "history of hypertension",
+                    "value": True,
+                },
+                "diabetes": {
+                    "status": "absent",
+                    "raw_quote": "Denies diabetes mellitus",
+                    "value": False,
+                },
+                "chf": {
+                    "status": "absent",
+                    "raw_quote": "new-onset atrial fibrillation",
+                    "value": False,
+                },
+                "stroke_tia_te": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "vascular_disease": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            }
+        }
+    )
+    turn1_pass = json.dumps(
+        {
+            "parameters": {
+                "age": {
+                    "status": "present",
+                    "raw_quote": "76-year-old",
+                    "value": 76,
+                    "unit": "years",
+                },
+                "sex": {"status": "present", "raw_quote": "female", "value": "Female"},
+                "hypertension": {
+                    "status": "present",
+                    "raw_quote": "history of hypertension",
+                    "value": True,
+                },
+                "diabetes": {
+                    "status": "absent",
+                    "raw_quote": "Denies diabetes mellitus",
+                    "value": False,
+                },
+                "chf": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "stroke_tia_te": {"status": "not_mentioned", "raw_quote": None, "value": None},
+                "vascular_disease": {"status": "not_mentioned", "raw_quote": None, "value": None},
+            }
+        }
+    )
+
+    def fake_factory(_req: object, _ep: str, _model: str) -> object:
+        return nullcontext(ReplayAdapter(responses=[turn0_reject_chf, turn1_pass]))
+
+    app = create_app(
+        runs_dir=tmp_path / "runs",
+        data_dir=tmp_path / "data",
+        static_dir=tmp_path / "no_static",
+        adapter_factory=fake_factory,
+    )
+    client = TestClient(app)
+
+    # 1. Live run (M3: Turn 0 rejects chf -> Turn 1 passes as PARTIAL)
+    live_resp = client.post(
+        "/api/live/run",
+        json={
+            "calculator_id": "cha2ds2_vasc",
+            "patient_note": note,
+            "preset": "coverage",
+        },
+    )
+    assert live_resp.status_code == 200
+    detail = live_resp.json()
+    assert detail["outcome"] == "PARTIAL"
+    assert detail["effective_criterion_status"]["diabetes"] == "absent"
+    assert detail["effective_criterion_status"]["hypertension"] == "present"
+    assert detail["effective_criterion_status"]["chf"] == "not_mentioned"
+
+    # 2. Resume with chf=True: diabetes MUST stay 'absent' (not flip to 'present'!)
+    resume_true = client.post(
+        "/api/resume",
+        json={
+            "previous_output": detail["output"],
+            "operator_inputs": {"chf": True},
+        },
+    )
+    assert resume_true.status_code == 200
+    r1 = resume_true.json()
+    assert r1["outcome"] == "PARTIAL"
+    assert r1["effective_criterion_status"]["diabetes"] == "absent"
+    assert r1["effective_criterion_status"]["chf"] == "present"
+    assert r1["parameter_provenance"]["chf"] == "operator_supplied"
+    assert r1["effective_criterion_status"]["stroke_tia_te"] == "not_mentioned"
+
+    # 3. Resume with stroke_tia_te=False: operator-supplied False -> status 'absent'
+    resume_false = client.post(
+        "/api/resume",
+        json={
+            "previous_output": r1["output"],
+            "operator_inputs": {"stroke_tia_te": False},
+        },
+    )
+    assert resume_false.status_code == 200
+    r2 = resume_false.json()
+    assert r2["effective_criterion_status"]["diabetes"] == "absent"
+    assert r2["effective_criterion_status"]["chf"] == "present"
+    assert r2["effective_criterion_status"]["stroke_tia_te"] == "absent"
+    assert r2["parameter_provenance"]["stroke_tia_te"] == "operator_supplied"
+
+    # 4. Rejected Turn 0 without repair (safety preset -> ABSTAIN) must NOT leak chf='absent'
+    def fake_abstain_factory(_req: object, _ep: str, _model: str) -> object:
+        return nullcontext(ReplayAdapter(responses=[turn0_reject_chf]))
+
+    app_abstain = create_app(
+        runs_dir=tmp_path / "runs2",
+        data_dir=tmp_path / "data2",
+        static_dir=tmp_path / "no_static2",
+        adapter_factory=fake_abstain_factory,
+    )
+    c_abstain = TestClient(app_abstain)
+    abstain_resp = c_abstain.post(
+        "/api/live/run",
+        json={
+            "calculator_id": "cha2ds2_vasc",
+            "patient_note": note,
+            "preset": "safety",
+        },
+    )
+    assert abstain_resp.status_code == 200
+    ab_detail = abstain_resp.json()
+    assert ab_detail["outcome"] == "ABSTAIN"
+    assert "chf" not in ab_detail["effective_criterion_status"]
+    assert ab_detail["effective_criterion_status"]["diabetes"] == "absent"
