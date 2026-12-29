@@ -8,17 +8,19 @@ import json
 import math
 import os
 import threading
+import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
 
+import anyio
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -34,10 +36,27 @@ from paracelsus_harness.adapters.base import ModelAdapter
 from paracelsus_harness.adapters.litert_lm import LiteRTAdapter
 from paracelsus_harness.adapters.openai_compat import OpenAICompatibleAdapter
 from paracelsus_harness.adapters.replay import ReplayAdapter
+from paracelsus_harness.bundles import (
+    CANONICAL_SCALAR_CONCEPTS,
+    CLINICAL_BUNDLES,
+    MAX_BUNDLE_CALCULATORS,
+    BundleRunRecord,
+    CanonicalScalarConcept,
+    ClinicalBundlePreset,
+    CrossCardScalarConflict,
+    FollowUpChecklistItem,
+    InMemoryBundleStore,
+    SharedMissingScalarItem,
+    build_bundle_follow_up,
+    detect_cross_card_scalar_conflicts,
+    resolve_bundle_calculators,
+    resume_bundle_with_operator_inputs,
+)
 from paracelsus_harness.calculators.registry import CALCULATOR_SPECS, get_calculator_spec
 from paracelsus_harness.engine import ParacelsusEngine
 from paracelsus_harness.eval.external_ood import load_external_ood_cohort
 from paracelsus_harness.eval.grader import grade_prediction
+from paracelsus_harness.export import ExportFormat, ExportLanguage, render_clinical_summary
 from paracelsus_harness.models import (
     AnswerBounds,
     ClinicalFlag,
@@ -48,6 +67,12 @@ from paracelsus_harness.models import (
     TemporalMode,
     TurnTrace,
     VerifiedEvidenceSpan,
+)
+from paracelsus_harness.ui.commentary import (
+    CommentaryRequest,
+    CommentaryStreamEvent,
+    build_commentary_payload,
+    stream_openai_commentary_events,
 )
 from paracelsus_harness.ui.replay_store import (
     LIVE_SESSIONS_RUN_ID,
@@ -485,6 +510,80 @@ class DeleteLiveSessionResponse(BaseModel):
     case_id: str
 
 
+class BundlesCatalogResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    bundles: list[ClinicalBundlePreset]
+    scalar_concepts: list[CanonicalScalarConcept]
+    max_calculators: int
+
+
+class BundleStreamRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    patient_note: str = Field(min_length=1, max_length=20_000)
+    bundle_id: str | None = None
+    calculator_ids: list[str] | None = None
+    backend: LiveBackendName = "openai_compat"
+    preset: LivePresetName = "coverage"
+    abstain_on_incomplete: bool = False
+    endpoint_url: str | None = None
+    model_id: str | None = None
+    litert_model_path: str | None = None
+    litert_device: Literal["cpu", "gpu", "npu"] = "cpu"
+    temporal_mode: TemporalMode = "admission_baseline"
+
+
+class BundleResumeRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    bundle_run_id: str = Field(min_length=1, max_length=80)
+    shared_scalar_inputs: dict[str, Any] = Field(default_factory=dict)
+    per_calc_inputs: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    allow_overwrite_grounded: bool = False
+
+    @field_validator("shared_scalar_inputs", "per_calc_inputs")
+    @classmethod
+    def _reject_non_finite_bundle_inputs(cls, value: dict[str, Any]) -> dict[str, Any]:
+        _assert_finite_json_values(value)
+        return value
+
+
+class BundleResumeResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    bundle_run_id: str
+    bundle_id: str
+    cards: list[CaseDetailResponse]
+    conflicts: list[CrossCardScalarConflict] = Field(default_factory=list)
+    shared_missing_scalars: list[SharedMissingScalarItem] = Field(default_factory=list)
+    follow_up_checklist: list[FollowUpChecklistItem] = Field(default_factory=list)
+
+
+class ExportSummaryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    bundle_run_id: str | None = Field(default=None, max_length=80)
+    case_outputs: list[EngineOutput] | None = None
+    format: ExportFormat = "markdown"
+    language: ExportLanguage = "en"
+    redact: bool = False
+    include_unverified_notes: bool = False
+    unverified_notes: str | None = Field(default=None, max_length=20_000)
+    patient_note: str | None = Field(default=None, max_length=20_000)
+
+
+class ExportSummaryResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    format: ExportFormat
+    language: ExportLanguage
+    redacted: bool
+    include_unverified_notes: bool
+    filename: str
+    content: str
+
+
 class _LiteRTAdapterCache:
     """Thread-safe cache for in-process LiteRTAdapter instances keyed by (model_path, device)."""
 
@@ -515,6 +614,64 @@ class _LiteRTAdapterCache:
 
 
 LiveAdapterFactory = Callable[[LiveRunRequest, str, str], AbstractContextManager[ModelAdapter]]
+CommentaryStreamFactory = Callable[
+    [str, dict[str, Any]],
+    AsyncIterator[CommentaryStreamEvent],
+]
+
+_SSE_HEADERS: dict[str, str] = {
+    "Cache-Control": "no-cache",
+    "Connection": "keep-alive",
+    "X-Accel-Buffering": "no",
+}
+
+
+def _format_sse(event_name: str, payload: dict[str, Any]) -> str:
+    return f"event: {event_name}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+
+
+def _output_to_live_case_detail(
+    out: EngineOutput,
+    *,
+    patient_note: str,
+    run_id: str = "live",
+) -> CaseDetailResponse:
+    spans, violations, flags = extract_final_spans_and_diagnostics(out)
+    norm_params = dict(out.turns[-1].guard_result.normalized_params) if out.turns else {}
+    inferred_mode = "M3" if len(out.turns) > 1 else "M2"
+    return CaseDetailResponse(
+        run_id=run_id,
+        case_id=out.case_id,
+        calculator_id=out.calculator_id,
+        patient_note=patient_note,
+        note_available=True,
+        question=None,
+        inferred_mode=inferred_mode,
+        outcome=out.outcome,
+        result_completeness=out.result_completeness,
+        missing_criterion_policy=out.missing_criterion_policy,
+        temporal_mode=out.temporal_mode,
+        temporal_resolution=out.temporal_resolution,
+        calculated_answer=out.calculated_answer,
+        provisional_answer=out.provisional_answer,
+        answer_bounds=out.answer_bounds,
+        z_model_calculated_answer=out.z_model_calculated_answer,
+        direct_model_answer=out.z_model_calculated_answer,
+        terminal_error_code=out.terminal_error_code,
+        ground_truth=None,
+        lower_limit=None,
+        upper_limit=None,
+        is_correct=None,
+        unmentioned_fields=list(out.unmentioned_fields),
+        parameter_provenance=dict(out.parameter_provenance),
+        effective_criterion_status=_compute_effective_criterion_status(out),
+        normalized_params=norm_params,
+        verified_spans=spans,
+        violations=violations,
+        warnings=flags,
+        turns=list(out.turns),
+        output=out,
+    )
 
 _DEFAULT_LIVE_ENDPOINT = "http://127.0.0.1:8080"
 _DEFAULT_LIVE_MODEL = "unsloth/medgemma-2-E4B-it-GGUF"
@@ -742,6 +899,8 @@ def create_app(
     allow_remote_endpoints: bool | None = None,
     allowed_hosts: list[str] | None = None,
     adapter_factory: LiveAdapterFactory | None = None,
+    bundle_store: InMemoryBundleStore | None = None,
+    commentary_stream_factory: CommentaryStreamFactory | None = None,
 ) -> FastAPI:
     """Create the Evidence Workbench FastAPI application."""
     store = ReplayStore(runs_dir=runs_dir, data_dir=data_dir)
@@ -767,6 +926,12 @@ def create_app(
         adapter_factory
         if adapter_factory is not None
         else _make_default_live_adapter_factory(litert_cache)
+    )
+    active_bundle_store = bundle_store if bundle_store is not None else InMemoryBundleStore()
+    resolved_commentary_stream = (
+        commentary_stream_factory
+        if commentary_stream_factory is not None
+        else stream_openai_commentary_events
     )
     sample_presets = _build_live_sample_presets()
 
@@ -1164,43 +1329,357 @@ def create_app(
                 detail=f"Live inference failed: {exc}",
             ) from exc
 
-        spans, violations, flags = extract_final_spans_and_diagnostics(out)
-        norm_params = (
-            dict(out.turns[-1].guard_result.normalized_params) if out.turns else {}
+        return _output_to_live_case_detail(out, patient_note=payload.patient_note, run_id="live")
+
+    @app.get("/api/bundles", response_model=BundlesCatalogResponse)
+    def get_bundles_catalog() -> BundlesCatalogResponse:
+        return BundlesCatalogResponse(
+            bundles=list(CLINICAL_BUNDLES),
+            scalar_concepts=list(CANONICAL_SCALAR_CONCEPTS),
+            max_calculators=MAX_BUNDLE_CALCULATORS,
         )
-        inferred_mode = "M3" if len(out.turns) > 1 else "M2"
-        return CaseDetailResponse(
-            run_id="live",
-            case_id=out.case_id,
-            calculator_id=out.calculator_id,
+
+    @app.post("/api/live/bundle/stream")
+    async def post_live_bundle_stream(
+        payload: BundleStreamRequest, request: Request
+    ) -> StreamingResponse:
+        _verify_post_origin(request, allowed_origin_hostnames)
+        try:
+            resolved_bundle_id, calc_ids = resolve_bundle_calculators(
+                bundle_id=payload.bundle_id,
+                calculator_ids=payload.calculator_ids,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        default_ep = os.environ.get("PARACELSUS_ENDPOINT_URL", _DEFAULT_LIVE_ENDPOINT)
+        raw_ep = payload.endpoint_url if payload.endpoint_url else default_ep
+        validated_ep = (
+            _validate_endpoint_url(raw_ep, allow_remote=resolved_allow_remote)
+            if payload.backend == "openai_compat"
+            else raw_ep
+        )
+        resolved_model = (
+            payload.model_id.strip()
+            if payload.model_id and payload.model_id.strip()
+            else (
+                Path(payload.litert_model_path).name
+                if payload.backend == "litert" and payload.litert_model_path
+                else _DEFAULT_LIVE_MODEL
+            )
+        )
+        max_repair_turns = 0 if payload.preset == "safety" else 2
+        bundle_run_id = f"bundle_{uuid.uuid4().hex[:12]}"
+
+        record = BundleRunRecord(
+            bundle_run_id=bundle_run_id,
+            bundle_id=resolved_bundle_id,
+            calculator_ids=list(calc_ids),
             patient_note=payload.patient_note,
-            note_available=True,
-            question=None,
-            inferred_mode=inferred_mode,
-            outcome=out.outcome,
-            result_completeness=out.result_completeness,
-            missing_criterion_policy=out.missing_criterion_policy,
-            temporal_mode=out.temporal_mode,
-            temporal_resolution=out.temporal_resolution,
-            calculated_answer=out.calculated_answer,
-            provisional_answer=out.provisional_answer,
-            answer_bounds=out.answer_bounds,
-            z_model_calculated_answer=out.z_model_calculated_answer,
-            direct_model_answer=out.z_model_calculated_answer,
-            terminal_error_code=out.terminal_error_code,
-            ground_truth=None,
-            lower_limit=None,
-            upper_limit=None,
-            is_correct=None,
-            unmentioned_fields=list(out.unmentioned_fields),
-            parameter_provenance=dict(out.parameter_provenance),
-            effective_criterion_status=_compute_effective_criterion_status(out),
-            normalized_params=norm_params,
-            verified_spans=spans,
-            violations=violations,
-            warnings=flags,
-            turns=list(out.turns),
-            output=out,
+            temporal_mode=payload.temporal_mode,
+            endpoint_url=validated_ep,
+            backend=payload.backend,
+            model_id=resolved_model,
+        )
+        active_bundle_store.put(record)
+
+        def _run_single_calc(calc_id: str) -> EngineOutput:
+            live_req = LiveRunRequest(
+                patient_note=payload.patient_note,
+                calculator_id=calc_id,
+                backend=payload.backend,
+                preset=payload.preset,
+                abstain_on_incomplete=payload.abstain_on_incomplete,
+                endpoint_url=payload.endpoint_url,
+                model_id=payload.model_id,
+                litert_model_path=payload.litert_model_path,
+                litert_device=payload.litert_device,
+                temporal_mode=payload.temporal_mode,
+            )
+            adapter_cm = resolved_adapter_factory(live_req, validated_ep, resolved_model)
+            with adapter_cm as adapter:
+                engine = ParacelsusEngine(
+                    adapter=adapter,
+                    model_id=resolved_model,
+                    max_repair_turns=max_repair_turns,
+                    abstain_on_incomplete=payload.abstain_on_incomplete,
+                )
+                return engine.run_case(
+                    case_id=f"{bundle_run_id}_{calc_id}",
+                    calculator_id=calc_id,
+                    patient_note=payload.patient_note,
+                    temporal_mode=payload.temporal_mode,
+                    missing_criterion_policy="strict_clinical",
+                    mode="run",
+                )
+
+        async def _event_generator() -> AsyncIterator[str]:
+            t0 = time.perf_counter()
+            yield _format_sse(
+                "bundle_started",
+                {
+                    "bundle_run_id": bundle_run_id,
+                    "bundle_id": resolved_bundle_id,
+                    "calculator_ids": calc_ids,
+                    "total": len(calc_ids),
+                },
+            )
+            for idx, calc_id in enumerate(calc_ids):
+                if await request.is_disconnected():
+                    return
+                yield _format_sse(
+                    "card_started",
+                    {"calculator_id": calc_id, "index": idx, "total": len(calc_ids)},
+                )
+                try:
+                    out = await anyio.to_thread.run_sync(_run_single_calc, calc_id)
+                except httpx.HTTPError as exc:
+                    yield _format_sse(
+                        "bundle_error",
+                        {
+                            "calculator_id": calc_id,
+                            "message": (
+                                f"Inference endpoint unreachable: {type(exc).__name__}"
+                            ),
+                        },
+                    )
+                    return
+                except Exception as exc:
+                    yield _format_sse(
+                        "bundle_error",
+                        {
+                            "calculator_id": calc_id,
+                            "message": f"Calculator failed: {type(exc).__name__}",
+                        },
+                    )
+                    return
+
+                active_bundle_store.update_card(bundle_run_id, calc_id, out)
+                detail = _output_to_live_case_detail(
+                    out, patient_note=payload.patient_note, run_id=bundle_run_id
+                )
+                yield _format_sse(
+                    "card_completed",
+                    {
+                        "calculator_id": calc_id,
+                        "index": idx,
+                        "detail": detail.model_dump(mode="json"),
+                    },
+                )
+
+            final_rec = active_bundle_store.get(bundle_run_id)
+            cards_map = final_rec.cards if final_rec is not None else {}
+            conflicts = detect_cross_card_scalar_conflicts(cards_map)
+            shared_missing, checklist = build_bundle_follow_up(cards_map)
+            elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            yield _format_sse(
+                "bundle_completed",
+                {
+                    "bundle_run_id": bundle_run_id,
+                    "bundle_id": resolved_bundle_id,
+                    "conflicts": [c.model_dump(mode="json") for c in conflicts],
+                    "shared_missing_scalars": [
+                        s.model_dump(mode="json") for s in shared_missing
+                    ],
+                    "follow_up_checklist": [
+                        item.model_dump(mode="json") for item in checklist
+                    ],
+                    "elapsed_ms": elapsed_ms,
+                },
+            )
+
+        return StreamingResponse(
+            _event_generator(),
+            media_type="text/event-stream",
+            headers=_SSE_HEADERS,
+        )
+
+    @app.post("/api/bundle/resume", response_model=BundleResumeResponse)
+    async def post_bundle_resume(request: Request) -> BundleResumeResponse:
+        _verify_post_origin(request, allowed_origin_hostnames)
+        raw_body = await request.body()
+        try:
+            parsed_body = json.loads(raw_body, parse_constant=_reject_json_constant)
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise HTTPException(
+                status_code=422, detail=f"Invalid JSON payload: {exc}"
+            ) from exc
+        try:
+            payload = BundleResumeRequest.model_validate(parsed_body)
+        except ValidationError as exc:
+            raise HTTPException(
+                status_code=422, detail=exc.errors(include_input=False)
+            ) from exc
+
+        record = active_bundle_store.get(payload.bundle_run_id)
+        if record is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Bundle run {payload.bundle_run_id!r} not found or expired.",
+            )
+
+        try:
+            updated_cards = resume_bundle_with_operator_inputs(
+                record.cards,
+                shared_scalar_inputs=payload.shared_scalar_inputs,
+                per_calc_inputs=payload.per_calc_inputs,
+                allow_overwrite_grounded=payload.allow_overwrite_grounded,
+                patient_note=record.patient_note,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        active_bundle_store.update_cards(record.bundle_run_id, updated_cards)
+        ordered_details = [
+            _output_to_live_case_detail(
+                updated_cards[cid],
+                patient_note=record.patient_note,
+                run_id=record.bundle_run_id,
+            )
+            for cid in record.calculator_ids
+            if cid in updated_cards
+        ]
+        conflicts = detect_cross_card_scalar_conflicts(updated_cards)
+        shared_missing, checklist = build_bundle_follow_up(updated_cards)
+        return BundleResumeResponse(
+            bundle_run_id=record.bundle_run_id,
+            bundle_id=record.bundle_id,
+            cards=ordered_details,
+            conflicts=conflicts,
+            shared_missing_scalars=shared_missing,
+            follow_up_checklist=checklist,
+        )
+
+    @app.post("/api/export/summary", response_model=ExportSummaryResponse)
+    def post_export_summary(
+        payload: ExportSummaryRequest, request: Request
+    ) -> ExportSummaryResponse:
+        _verify_post_origin(request, allowed_origin_hostnames)
+        outputs: list[EngineOutput] = []
+        note_for_hash = payload.patient_note
+        stem = "paracelsus_summary"
+
+        if payload.bundle_run_id:
+            record = active_bundle_store.get(payload.bundle_run_id)
+            if record is None:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail=f"Bundle run {payload.bundle_run_id!r} not found or expired.",
+                )
+            outputs = [
+                record.cards[cid]
+                for cid in record.calculator_ids
+                if cid in record.cards
+            ]
+            note_for_hash = record.patient_note
+            stem = f"paracelsus_{record.bundle_id}_{record.bundle_run_id}"
+        elif payload.case_outputs:
+            outputs = list(payload.case_outputs)
+            stem = f"paracelsus_{outputs[0].calculator_id}"
+        else:
+            raise HTTPException(
+                status_code=422,
+                detail="Provide either 'bundle_run_id' or non-empty 'case_outputs'.",
+            )
+
+        if not outputs:
+            raise HTTPException(
+                status_code=422,
+                detail="Bundle run has no completed calculator outputs yet.",
+            )
+
+        content = render_clinical_summary(
+            outputs,
+            export_format=payload.format,
+            language=payload.language,
+            redact=payload.redact,
+            include_unverified_notes=payload.include_unverified_notes,
+            unverified_notes=payload.unverified_notes,
+            patient_note=note_for_hash,
+        )
+        ext = "md" if payload.format == "markdown" else "txt"
+        return ExportSummaryResponse(
+            format=payload.format,
+            language=payload.language,
+            redacted=payload.redact,
+            include_unverified_notes=bool(
+                payload.include_unverified_notes
+                and payload.unverified_notes
+                and payload.unverified_notes.strip()
+            ),
+            filename=f"{stem}.{ext}",
+            content=content,
+        )
+
+    @app.post("/api/live/chat/commentary")
+    async def post_live_chat_commentary(
+        payload: CommentaryRequest, request: Request
+    ) -> StreamingResponse:
+        _verify_post_origin(request, allowed_origin_hostnames)
+        record = active_bundle_store.get(payload.bundle_run_id)
+        if record is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Bundle run {payload.bundle_run_id!r} not found or expired.",
+            )
+        if not record.cards:
+            raise HTTPException(
+                status_code=422,
+                detail="Bundle run has no completed Plane 1 results to discuss.",
+            )
+
+        default_ep = os.environ.get("PARACELSUS_ENDPOINT_URL", _DEFAULT_LIVE_ENDPOINT)
+        raw_ep = payload.endpoint_url or record.endpoint_url or default_ep
+        validated_ep = _validate_endpoint_url(raw_ep, allow_remote=resolved_allow_remote)
+        resolved_model = (
+            payload.model_id.strip()
+            if payload.model_id and payload.model_id.strip()
+            else (record.model_id or _DEFAULT_LIVE_MODEL)
+        )
+        req_body, eff_budget = build_commentary_payload(
+            record, payload, model_id=resolved_model
+        )
+
+        async def _commentary_generator() -> AsyncIterator[str]:
+            yield _format_sse(
+                "commentary_started",
+                {
+                    "bundle_run_id": record.bundle_run_id,
+                    "unverified_plane": True,
+                    "deep_think": payload.deep_think,
+                    "reasoning_budget_tokens": eff_budget,
+                },
+            )
+            try:
+                async for ev_name, ev_data in resolved_commentary_stream(
+                    validated_ep, req_body
+                ):
+                    if await request.is_disconnected():
+                        return
+                    yield _format_sse(ev_name, ev_data)
+            except httpx.HTTPError as exc:
+                yield _format_sse(
+                    "commentary_error",
+                    {
+                        "unverified_plane": True,
+                        "message": (
+                            f"Commentary endpoint unreachable: {type(exc).__name__}"
+                        ),
+                    },
+                )
+            except Exception as exc:
+                yield _format_sse(
+                    "commentary_error",
+                    {
+                        "unverified_plane": True,
+                        "message": f"Commentary stream failed: {type(exc).__name__}",
+                    },
+                )
+
+        return StreamingResponse(
+            _commentary_generator(),
+            media_type="text/event-stream",
+            headers=_SSE_HEADERS,
         )
 
     resolved_static = (
