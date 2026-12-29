@@ -52,6 +52,12 @@ uv run paracelsus ui --host 127.0.0.1 --port 8787
 
 Open `http://127.0.0.1:8787` in your browser, switch to **Live Mode**, and verify the local `llama-server` status indicator turns green.
 
+> **Slow / 2-vCPU CPU-only tip (`PARACELSUS_HTTP_TIMEOUT_SEC`):** Both Plane 1 and Plane 2 HTTP clients default to a `120s` request timeout. On low-core CPU machines running 4–6 card bundles or long Cyrillic notes, raise the timeout via `PARACELSUS_HTTP_TIMEOUT_SEC=300` (clamped to **`10–600s`**; invalid values safely fall back to `120s`):
+>
+> ```bash
+> PARACELSUS_HTTP_TIMEOUT_SEC=300 uv run paracelsus ui --host 127.0.0.1 --port 8787
+> ```
+
 ---
 
 ## 3. Optional GPU Profile for Upcoming `v0.5.0` `Deep Think` Mode

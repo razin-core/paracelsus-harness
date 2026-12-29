@@ -662,3 +662,195 @@ def test_creatinine_mg_per_l_and_calcium_mg_percent_units() -> None:
     )
     assert res_ca.passed is True, res_ca.violations
     assert res_ca.normalized_params["calcium"] == pytest.approx(8.9)
+
+
+def test_pr38_cyrillic_rr_hr_unit_aliases_and_fail_closed() -> None:
+    """PR #38: Cyrillic RU/UK RR/HR unit aliases pass Gate 1+2; incompatible units fail closed."""
+    spec_qsofa = get_calculator_spec("qsofa")
+
+    # 1. Russian 'ЧДД 28 в минуту' passes Gate 1 + Gate 2 cleanly with verbatim or canonical unit
+    for extracted_unit in ("в минуту", "breaths/min"):
+        res_ru = run_all_guards(
+            spec_qsofa,
+            "АД 90/50 мм рт. ст., ЧДД 28 в минуту, спутанность сознания.",
+            {
+                "respiratory_rate": {
+                    "status": "present",
+                    "raw_quote": "ЧДД 28 в минуту",
+                    "value": 28.0,
+                    "unit": extracted_unit,
+                },
+                "sbp": {
+                    "status": "present",
+                    "raw_quote": "АД 90/50 мм рт. ст.",
+                    "value": 90.0,
+                    "unit": "мм рт. ст.",
+                },
+                "altered_mentation": {
+                    "status": "present",
+                    "raw_quote": "спутанность сознания",
+                    "value": True,
+                },
+            },
+        )
+        assert res_ru.passed is True, res_ru.violations
+        assert res_ru.normalized_params["respiratory_rate"] == pytest.approx(28.0)
+
+    # 2. Ukrainian 'ЧД 24 за хвилину' passes Gate 1 + Gate 2 cleanly
+    res_uk = run_all_guards(
+        spec_qsofa,
+        "АТ 95/60 мм рт. ст., ЧД 24 за хвилину, порушення свідомості.",
+        {
+            "respiratory_rate": {
+                "status": "present",
+                "raw_quote": "ЧД 24 за хвилину",
+                "value": 24.0,
+                "unit": "за хвилину",
+            },
+            "sbp": {
+                "status": "present",
+                "raw_quote": "АТ 95/60 мм рт. ст.",
+                "value": 95.0,
+                "unit": "мм рт. ст.",
+            },
+            "altered_mentation": {
+                "status": "present",
+                "raw_quote": "порушення свідомості",
+                "value": True,
+            },
+        },
+    )
+    assert res_uk.passed is True, res_uk.violations
+    assert res_uk.normalized_params["respiratory_rate"] == pytest.approx(24.0)
+
+    # 3. RU/UK heart rate variants ('уд/мин', 'уд/хв', 'уд./мин', 'за хвилину') pass Gate 1 + Gate 2
+    spec_si = get_calculator_spec("shock_index")
+    hr_cases = (
+        (
+            "ЧСС 110 уд/мин, АД 90/60 мм рт. ст.",
+            "ЧСС 110 уд/мин",
+            110.0,
+            "уд/мин",
+            "АД 90/60 мм рт. ст.",
+            90.0,
+        ),
+        (
+            "ЧСС 96 уд/хв, АТ 100/60 мм рт. ст.",
+            "ЧСС 96 уд/хв",
+            96.0,
+            "уд/хв",
+            "АТ 100/60 мм рт. ст.",
+            100.0,
+        ),
+        (
+            "ЧСС 88 уд./мин, АД 110/70 мм рт. ст.",
+            "ЧСС 88 уд./мин",
+            88.0,
+            "уд./мин",
+            "АД 110/70 мм рт. ст.",
+            110.0,
+        ),
+        (
+            "Пульс 92 за хвилину, АТ 115/75 мм рт. ст.",
+            "Пульс 92 за хвилину",
+            92.0,
+            "за хвилину",
+            "АТ 115/75 мм рт. ст.",
+            115.0,
+        ),
+    )
+    for note, hr_quote, hr_val, hr_unit, sbp_quote, sbp_val in hr_cases:
+        res_hr = run_all_guards(
+            spec_si,
+            note,
+            {
+                "heart_rate": {
+                    "status": "present",
+                    "raw_quote": hr_quote,
+                    "value": hr_val,
+                    "unit": hr_unit,
+                },
+                "sbp": {
+                    "status": "present",
+                    "raw_quote": sbp_quote,
+                    "value": sbp_val,
+                    "unit": "мм рт. ст.",
+                },
+            },
+        )
+        assert res_hr.passed is True, (hr_quote, res_hr.violations)
+        assert res_hr.normalized_params["heart_rate"] == pytest.approx(hr_val)
+
+    # 4. Fail-closed control: incompatible units for respiratory_rate are rejected by Gate 2
+    for bad_unit in ("кг", "мм рт. ст.", "ммоль/л"):
+        assert resolve_unit_conversion("respiratory_rate", bad_unit) is None
+        res_bad = run_all_guards(
+            spec_qsofa,
+            f"ЧДД 28 {bad_unit}, АД 90/50 мм рт. ст., спутанность сознания.",
+            {
+                "respiratory_rate": {
+                    "status": "present",
+                    "raw_quote": f"ЧДД 28 {bad_unit}",
+                    "value": 28.0,
+                    "unit": bad_unit,
+                },
+                "sbp": {
+                    "status": "present",
+                    "raw_quote": "АД 90/50 мм рт. ст.",
+                    "value": 90.0,
+                    "unit": "мм рт. ст.",
+                },
+                "altered_mentation": {
+                    "status": "present",
+                    "raw_quote": "спутанность сознания",
+                    "value": True,
+                },
+            },
+        )
+        assert res_bad.passed is False
+        assert any(
+            v.gate == "unit_guard"
+            and v.field_name == "respiratory_rate"
+            and v.code == "unknown_or_incompatible_unit"
+            for v in res_bad.violations
+        ), (bad_unit, res_bad.violations)
+
+
+def test_pr38_resolve_http_timeout_sec_and_adapter_precedence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PR #38: PARACELSUS_HTTP_TIMEOUT_SEC clamps to [10, 600], safe fallback 120, explicit wins."""
+    from paracelsus_harness.adapters.openai_compat import (
+        DEFAULT_HTTP_TIMEOUT_SEC,
+        HTTP_TIMEOUT_ENV_VAR,
+        resolve_http_timeout_sec,
+    )
+
+    monkeypatch.delenv(HTTP_TIMEOUT_ENV_VAR, raising=False)
+    assert resolve_http_timeout_sec() == DEFAULT_HTTP_TIMEOUT_SEC == 120.0
+
+    monkeypatch.setenv(HTTP_TIMEOUT_ENV_VAR, "300")
+    assert resolve_http_timeout_sec() == 300.0
+    adapter_env = OpenAICompatibleAdapter("http://127.0.0.1:8080", "m")
+    try:
+        assert adapter_env.timeout_sec == 300.0
+    finally:
+        adapter_env.close()
+
+    # Explicit constructor argument takes precedence over env var
+    adapter_explicit = OpenAICompatibleAdapter("http://127.0.0.1:8080", "m", timeout_sec=45.0)
+    try:
+        assert adapter_explicit.timeout_sec == 45.0
+    finally:
+        adapter_explicit.close()
+
+    # Clamps at [10.0, 600.0]
+    monkeypatch.setenv(HTTP_TIMEOUT_ENV_VAR, "1")
+    assert resolve_http_timeout_sec() == 10.0
+    monkeypatch.setenv(HTTP_TIMEOUT_ENV_VAR, "9999")
+    assert resolve_http_timeout_sec() == 600.0
+
+    # Safe fallback on invalid / non-finite strings
+    for bad in ("abc", "nan", "NaN", "inf", "-inf", ""):
+        monkeypatch.setenv(HTTP_TIMEOUT_ENV_VAR, bad)
+        assert resolve_http_timeout_sec() == 120.0

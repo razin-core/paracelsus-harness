@@ -237,6 +237,10 @@ async function consumeSsePost(
     let eventName = "message";
     const dataLines: string[] = [];
     for (const line of trimmed.split(/\r?\n/)) {
+      if (line.startsWith(":")) {
+        // Standard SSE comment / keepalive frame (e.g. ": keepalive") — ignore cleanly.
+        continue;
+      }
       if (line.startsWith("event:")) {
         eventName = line.slice(6).trim();
       } else if (line.startsWith("data:")) {

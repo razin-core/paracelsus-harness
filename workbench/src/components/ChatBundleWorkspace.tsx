@@ -458,7 +458,7 @@ export function ChatBundleWorkspace({
   };
 
   const handleSendCommentary = async (customQuestion?: string) => {
-    if (!bundleRunId || streamingCommentary) return;
+    if (!bundleRunId || streamingCommentary || settings.backend === "litert") return;
     commentaryAbortRef.current?.abort();
     const controller = new AbortController();
     commentaryAbortRef.current = controller;
@@ -876,6 +876,9 @@ export function ChatBundleWorkspace({
             streaming={streamingCommentary}
             streamingMsgId={streamingMsgId}
             error={commentaryError}
+            disabledReason={
+              settings.backend === "litert" ? t("cbPlane2LiteRtNotice") : null
+            }
             onChangeInput={setCommentaryInput}
             onToggleDeepThink={setDeepThink}
             onSend={() => void handleSendCommentary()}

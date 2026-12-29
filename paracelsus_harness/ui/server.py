@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import ipaddress
 import json
@@ -11,12 +12,11 @@ import threading
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Iterator
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, suppress
 from pathlib import Path
 from typing import Annotated, Any, Literal
 from urllib.parse import urlparse
 
-import anyio
 import httpx
 from fastapi import FastAPI, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -37,6 +37,7 @@ from paracelsus_harness.adapters.litert_lm import LiteRTAdapter
 from paracelsus_harness.adapters.openai_compat import (
     OpenAICompatibleAdapter,
     resolve_backend_profile,
+    resolve_http_timeout_sec,
 )
 from paracelsus_harness.adapters.replay import ReplayAdapter
 from paracelsus_harness.bundles import (
@@ -627,6 +628,8 @@ _SSE_HEADERS: dict[str, str] = {
     "Connection": "keep-alive",
     "X-Accel-Buffering": "no",
 }
+_SSE_KEEPALIVE = ": keepalive\n\n"
+_DEFAULT_SSE_KEEPALIVE_SEC = 10.0
 
 
 def _format_sse(event_name: str, payload: dict[str, Any]) -> str:
@@ -783,6 +786,7 @@ def _make_default_live_adapter_factory(
             return OpenAICompatibleAdapter(
                 base_url=resolved_endpoint,
                 model=resolved_model,
+                timeout_sec=resolve_http_timeout_sec(),
                 backend_profile=resolve_backend_profile(resolved_endpoint),
             )
         if importlib.util.find_spec("litert_lm") is None:
@@ -908,6 +912,7 @@ def create_app(
     adapter_factory: LiveAdapterFactory | None = None,
     bundle_store: InMemoryBundleStore | None = None,
     commentary_stream_factory: CommentaryStreamFactory | None = None,
+    sse_keepalive_sec: float = _DEFAULT_SSE_KEEPALIVE_SEC,
 ) -> FastAPI:
     """Create the Evidence Workbench FastAPI application."""
     store = ReplayStore(runs_dir=runs_dir, data_dir=data_dir)
@@ -940,6 +945,7 @@ def create_app(
         if commentary_stream_factory is not None
         else stream_openai_commentary_events
     )
+    resolved_keepalive_sec = max(0.01, float(sse_keepalive_sec))
     sample_presets = _build_live_sample_presets()
 
     app = FastAPI(
@@ -1439,7 +1445,24 @@ def create_app(
                     {"calculator_id": calc_id, "index": idx, "total": len(calc_ids)},
                 )
                 try:
-                    out = await anyio.to_thread.run_sync(_run_single_calc, calc_id)
+                    calc_task = asyncio.create_task(asyncio.to_thread(_run_single_calc, calc_id))
+                    last_keepalive = time.monotonic()
+                    poll_step = min(1.0, resolved_keepalive_sec)
+                    while not calc_task.done():
+                        done, _ = await asyncio.wait({calc_task}, timeout=poll_step)
+                        if done:
+                            break
+                        if await request.is_disconnected():
+                            calc_task.cancel()
+                            calc_task.add_done_callback(
+                                lambda t: t.exception() if not t.cancelled() else None
+                            )
+                            return
+                        now = time.monotonic()
+                        if (now - last_keepalive) >= resolved_keepalive_sec:
+                            yield _SSE_KEEPALIVE
+                            last_keepalive = now
+                    out = await calc_task
                 except httpx.HTTPError as exc:
                     yield _format_sse(
                         "bundle_error",
@@ -1657,13 +1680,38 @@ def create_app(
                     "reasoning_budget_tokens": eff_budget,
                 },
             )
+            stream_ait = resolved_commentary_stream(validated_ep, req_body).__aiter__()
+            last_keepalive = time.monotonic()
+            poll_step = min(1.0, resolved_keepalive_sec)
+            next_task: asyncio.Task[CommentaryStreamEvent] | None = None
+
+            async def _next_commentary_event() -> CommentaryStreamEvent:
+                return await stream_ait.__anext__()
+
             try:
-                async for ev_name, ev_data in resolved_commentary_stream(
-                    validated_ep, req_body
-                ):
+                while True:
+                    if next_task is None:
+                        next_task = asyncio.create_task(_next_commentary_event())
+                    done, _ = await asyncio.wait({next_task}, timeout=poll_step)
+                    if not done:
+                        if await request.is_disconnected():
+                            next_task.cancel()
+                            return
+                        now = time.monotonic()
+                        if (now - last_keepalive) >= resolved_keepalive_sec:
+                            yield _SSE_KEEPALIVE
+                            last_keepalive = now
+                        continue
+                    try:
+                        ev_name, ev_data = next_task.result()
+                    except StopAsyncIteration:
+                        next_task = None
+                        break
+                    next_task = None
                     if await request.is_disconnected():
                         return
                     yield _format_sse(ev_name, ev_data)
+                    last_keepalive = time.monotonic()
             except httpx.HTTPError as exc:
                 yield _format_sse(
                     "commentary_error",
@@ -1682,6 +1730,15 @@ def create_app(
                         "message": f"Commentary stream failed: {type(exc).__name__}",
                     },
                 )
+            finally:
+                if next_task is not None and not next_task.done():
+                    next_task.cancel()
+                    with suppress(BaseException):
+                        await next_task
+                aclose = getattr(stream_ait, "aclose", None)
+                if callable(aclose):
+                    with suppress(BaseException):
+                        await aclose()
 
         return StreamingResponse(
             _commentary_generator(),

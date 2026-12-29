@@ -589,7 +589,7 @@ def test_calculator_source_endpoint_allowlist_and_bounds(
     assert resp.status_code == 200
     body = resp.json()
     assert body["slug"] == slug
-    assert body["guard_version"] == "0.3.6"
+    assert body["guard_version"] == "0.3.7"
     assert body["source_available"] is True
     assert "def " in body["formula_source"]
     assert "def " in body["dispatch_source"]
@@ -835,3 +835,116 @@ def test_resume_preserves_extracted_absent_status_and_excludes_rejected_turn0(
     assert ab_detail["outcome"] == "ABSTAIN"
     assert "chf" not in ab_detail["effective_criterion_status"]
     assert ab_detail["effective_criterion_status"]["diabetes"] == "absent"
+
+
+def test_pr38_sse_keepalive_both_streams(tmp_path: Path) -> None:
+    """PR #38: Both bundle/stream and chat/commentary emit `: keepalive` during slow inference."""
+    import asyncio
+    import time
+    from collections.abc import AsyncIterator
+    from contextlib import nullcontext
+    from typing import Any
+
+    from paracelsus_harness.adapters.base import AdapterResponse
+    from paracelsus_harness.adapters.replay import ReplayAdapter
+
+    valid_map_json = json.dumps(
+        {
+            "extraction_notes": "slow map",
+            "parameters": {
+                "sbp": {
+                    "status": "present",
+                    "raw_quote": "BP 120/80 mmHg",
+                    "value": 120.0,
+                    "unit": "mmHg",
+                },
+                "dbp": {
+                    "status": "present",
+                    "raw_quote": "BP 120/80 mmHg",
+                    "value": 80.0,
+                    "unit": "mmHg",
+                },
+            },
+        }
+    )
+
+    class _SlowAdapter(ReplayAdapter):
+        def complete(
+            self,
+            messages: list[dict[str, str]],
+            *,
+            json_schema: dict[str, Any] | None = None,
+            schema_name: str | None = None,
+            max_tokens: int = 1024,
+            temperature: float = 0.0,
+        ) -> AdapterResponse:
+            time.sleep(0.14)
+            return super().complete(
+                messages,
+                json_schema=json_schema,
+                schema_name=schema_name,
+                max_tokens=max_tokens,
+                temperature=temperature,
+            )
+
+    def slow_adapter_factory(_req: object, _ep: str, _model: str) -> object:
+        return nullcontext(_SlowAdapter(responses=[valid_map_json]))
+
+    async def slow_commentary_stream(
+        _ep: str, _payload: dict[str, Any]
+    ) -> AsyncIterator[tuple[str, dict[str, Any]]]:
+        await asyncio.sleep(0.14)
+        yield ("content_delta", {"delta": "ok", "unverified_plane": True})
+        yield ("commentary_completed", {"unverified_plane": True, "finish_reason": "stop"})
+
+    app = create_app(
+        runs_dir=tmp_path / "runs",
+        data_dir=tmp_path / "data",
+        static_dir=tmp_path / "no_static",
+        adapter_factory=slow_adapter_factory,  # type: ignore[arg-type]
+        commentary_stream_factory=slow_commentary_stream,
+        sse_keepalive_sec=0.05,
+    )
+    tc = TestClient(app)
+
+    # 1. Plane 1 bundle SSE keepalive
+    b_resp = tc.post(
+        "/api/live/bundle/stream",
+        json={
+            "patient_note": "BP 120/80 mmHg.",
+            "calculator_ids": ["map"],
+            "backend": "openai_compat",
+            "preset": "safety",
+        },
+    )
+    assert b_resp.status_code == 200
+    assert b_resp.headers["cache-control"] == "no-cache"
+    assert b_resp.headers["x-accel-buffering"] == "no"
+    assert ": keepalive\n\n" in b_resp.text
+    assert "event: card_completed" in b_resp.text
+    assert "event: bundle_completed" in b_resp.text
+
+    # Extract bundle_run_id from bundle_started frame
+    bundle_run_id: str | None = None
+    for block in b_resp.text.split("\n\n"):
+        if "event: bundle_started" in block:
+            for line in block.splitlines():
+                if line.startswith("data:"):
+                    bundle_run_id = json.loads(line[5:].strip())["bundle_run_id"]
+    assert bundle_run_id
+
+    # 2. Plane 2 commentary SSE keepalive
+    c_resp = tc.post(
+        "/api/live/chat/commentary",
+        json={
+            "bundle_run_id": bundle_run_id,
+            "user_question": "What caveats?",
+            "language": "ru",
+        },
+    )
+    assert c_resp.status_code == 200
+    assert c_resp.headers["cache-control"] == "no-cache"
+    assert c_resp.headers["x-accel-buffering"] == "no"
+    assert ": keepalive\n\n" in c_resp.text
+    assert "event: content_delta" in c_resp.text
+    assert "event: commentary_completed" in c_resp.text
