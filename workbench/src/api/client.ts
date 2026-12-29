@@ -209,8 +209,12 @@ async function consumeSsePost(
   });
   if (!resp.ok) {
     let detail = `HTTP ${resp.status}`;
+    let errorCode: string | undefined;
     try {
-      const body = (await resp.json()) as { detail?: unknown };
+      const body = (await resp.json()) as { detail?: unknown; code?: unknown };
+      if (typeof body.code === "string") {
+        errorCode = body.code;
+      }
       if (typeof body.detail === "string") {
         detail = body.detail;
       } else if (body.detail) {
@@ -219,8 +223,9 @@ async function consumeSsePost(
     } catch {
       // ignore non-json error
     }
-    const err = new Error(detail) as Error & { status?: number };
+    const err = new Error(detail) as Error & { status?: number; code?: string };
     err.status = resp.status;
+    err.code = errorCode;
     throw err;
   }
   if (!resp.body) {

@@ -12,8 +12,12 @@ Architectural isolation invariants:
 
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
+import time
 from collections.abc import AsyncIterator
+from contextlib import suppress
 from typing import Any, Literal
 
 import httpx
@@ -30,6 +34,7 @@ from paracelsus_harness.bundles import (
     detect_cross_card_scalar_conflicts,
 )
 
+CommentaryBackend = Literal["openai_compat", "litert"]
 CommentaryLanguage = Literal["en", "uk", "ru"]
 CommentaryStreamEvent = tuple[str, dict[str, Any]]
 
@@ -37,7 +42,9 @@ MIN_REASONING_BUDGET_TOKENS = 64
 MAX_REASONING_BUDGET_TOKENS = 512
 MAX_COMMENTARY_HISTORY_TURNS = 8
 MAX_COMMENTARY_HISTORY_CHARS = 6000
+MAX_LITERT_COMMENTARY_HISTORY_CHARS = 3500
 DEFAULT_COMMENTARY_MAX_TOKENS = 768
+MAX_LITERT_COMMENTARY_TOKENS = 512
 MAX_COMMENTARY_TOKENS = 1536
 MIN_COMMENTARY_TOKENS = 64
 _DEFAULT_REASONING_BUDGET_MESSAGE = "\nEnough analysis. Provide the concise answer now.\n"
@@ -66,9 +73,12 @@ class CommentaryRequest(BaseModel):
     deep_think: bool = False
     reasoning_budget_tokens: int = 256
     max_tokens: int = DEFAULT_COMMENTARY_MAX_TOKENS
+    backend: CommentaryBackend | None = None
     endpoint_url: str | None = None
     model_id: str | None = None
     backend_profile: BackendProfile | None = None
+    litert_model_path: str | None = None
+    litert_device: Literal["cpu", "gpu", "npu"] | None = None
 
 
 def clamp_reasoning_budget(deep_think: bool, requested_tokens: int) -> int:
@@ -122,14 +132,13 @@ def build_plane1_frozen_snapshot(record: BundleRunRecord) -> dict[str, Any]:
     }
 
 
-def build_commentary_payload(
+def build_commentary_messages(
     record: BundleRunRecord,
     req: CommentaryRequest,
     *,
-    model_id: str,
-    endpoint_url: str | None = None,
-) -> tuple[dict[str, Any], int]:
-    """Build `/v1/chat/completions` streaming payload for Plane 2 commentary."""
+    max_history_chars: int = MAX_COMMENTARY_HISTORY_CHARS,
+) -> list[dict[str, str]]:
+    """Build bounded chat messages from a frozen read-only Plane 1 snapshot + history."""
     lang_name = _LANGUAGE_NAMES[req.language]
     system_prompt = (
         "You are a clinical reasoning assistant operating strictly in Plane 2 "
@@ -153,8 +162,7 @@ def build_commentary_payload(
         },
     ]
 
-    # Cap multi-turn history to last 8 turns and <= 6000 total chars (zero reasoning_content)
-    # so 6-card Cyrillic bundles + 1536 max completion tokens stay safely inside -c 8192.
+    # Cap multi-turn history to last 8 turns and <= max_history_chars (zero reasoning_content).
     recent_turns = req.history[-MAX_COMMENTARY_HISTORY_TURNS:]
     bounded_reversed: list[dict[str, str]] = []
     used_chars = 0
@@ -162,9 +170,9 @@ def build_commentary_payload(
         text = turn.content.strip()
         if not text:
             continue
-        if bounded_reversed and (used_chars + len(text)) > MAX_COMMENTARY_HISTORY_CHARS:
+        if bounded_reversed and (used_chars + len(text)) > max_history_chars:
             break
-        remaining = MAX_COMMENTARY_HISTORY_CHARS - used_chars
+        remaining = max_history_chars - used_chars
         if len(text) > remaining:
             text = text[-remaining:]
         bounded_reversed.append({"role": turn.role, "content": text})
@@ -185,6 +193,20 @@ def build_commentary_payload(
                 ),
             }
         )
+    return messages
+
+
+def build_commentary_payload(
+    record: BundleRunRecord,
+    req: CommentaryRequest,
+    *,
+    model_id: str,
+    endpoint_url: str | None = None,
+) -> tuple[dict[str, Any], int]:
+    """Build `/v1/chat/completions` streaming payload for Plane 2 commentary."""
+    messages = build_commentary_messages(
+        record, req, max_history_chars=MAX_COMMENTARY_HISTORY_CHARS
+    )
 
     effective_profile = resolve_backend_profile(
         endpoint_url or req.endpoint_url or record.endpoint_url,
@@ -272,3 +294,229 @@ async def stream_openai_commentary_events(
         "commentary_completed",
         {"unverified_plane": True, "finish_reason": finish_reason or "stop"},
     )
+
+
+def build_litert_commentary_inputs(
+    record: BundleRunRecord,
+    req: CommentaryRequest,
+) -> tuple[str, list[dict[str, Any]], str, int]:
+    """Build conservative LiteRT-LM Plane 2 inputs bounded for 4096-token KV caches.
+
+    Returns ``(system_prompt, history_messages, final_user_message, max_output_tokens)``.
+    Thinking is always disabled (``enable_thinking=False``) on LiteRT-LM regardless of
+    ``req.deep_think``.
+    """
+    messages = build_commentary_messages(
+        record, req, max_history_chars=MAX_LITERT_COMMENTARY_HISTORY_CHARS
+    )
+    system_prompt = messages[0]["content"]
+    history_messages: list[dict[str, Any]] = [
+        {"role": m["role"], "content": [{"type": "text", "text": m["content"]}]}
+        for m in messages[1:-1]
+    ]
+    final_user_message = messages[-1]["content"]
+    max_output_tokens = min(clamp_max_tokens(req.max_tokens), MAX_LITERT_COMMENTARY_TOKENS)
+    return system_prompt, history_messages, final_user_message, max_output_tokens
+
+
+def extract_litert_chunk_text(chunk: Any) -> str:
+    """Defensively extract text from a streamed LiteRT-LM Message chunk.
+
+    In ``litert-lm 0.21.0``, ``send_message_stream`` / ``send_message_async`` yields
+    incremental delta Messages shaped like
+    ``{'role': 'assistant', 'content': [{'type': 'text', 'text': '...'}]}``.
+    Only ``type == 'text'`` items with non-empty string text are accepted.
+    """
+    if isinstance(chunk, str):
+        return chunk
+    content: Any = (
+        chunk.get("content") if isinstance(chunk, dict) else getattr(chunk, "content", None)
+    )
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, dict):
+                if item.get("type") == "text":
+                    text = item.get("text")
+                    if isinstance(text, str) and text:
+                        parts.append(text)
+            elif hasattr(item, "text"):
+                item_type = getattr(item, "type", None)
+                text = getattr(item, "text", None)
+                if (
+                    (item_type is None or str(item_type).lower() in {"text", "contenttype.text"})
+                    and isinstance(text, str)
+                    and text
+                ):
+                    parts.append(text)
+        return "".join(parts)
+    return ""
+
+
+async def stream_litert_commentary_events(
+    *,
+    adapter: Any,
+    engine_lock: threading.Lock,
+    system_prompt: str,
+    history_messages: list[dict[str, Any]],
+    user_message: str,
+    max_output_tokens: int,
+    timeout_sec: float | None = None,
+) -> AsyncIterator[CommentaryStreamEvent]:
+    """Stream Plane 2 commentary from a cached in-process LiteRT-LM Engine.
+
+    Thread-safety contract (mandatory to prevent C++ abort/segfault in litert-lm 0.21.0):
+    1. Caller acquires ``engine_lock`` BEFORE invoking this generator and transfers lock
+       ownership to it.
+    2. ``create_conversation``, streaming iteration, and ``conv.close()`` execute strictly
+       on a single dedicated worker thread.
+    3. The asyncio thread ONLY calls ``conv.cancel_process()`` (synchronized with
+       ``conv_ref_lock`` so it never races ``conv.close()``), never ``conv.close()``.
+    4. The worker thread's ``finally`` block closes ``conv`` FIRST and releases
+       ``engine_lock`` STRICTLY AFTER ``conv.close()`` finishes.
+    """
+    loop = asyncio.get_running_loop()
+    effective_timeout = resolve_http_timeout_sec(timeout_sec)
+    deadline = time.monotonic() + effective_timeout
+    queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue()
+    cancel_requested = threading.Event()
+    conv_ref_lock = threading.Lock()
+    active_conv: list[Any] = [None]
+
+    def _request_cancel() -> None:
+        cancel_requested.set()
+        with conv_ref_lock:
+            conv = active_conv[0]
+            if conv is not None:
+                cancel_fn = getattr(conv, "cancel_process", None)
+                if callable(cancel_fn):
+                    with suppress(Exception):
+                        cancel_fn()
+
+    def _worker() -> None:
+        conv: Any | None = None
+        try:
+            if cancel_requested.is_set():
+                return
+            close_prev = getattr(adapter, "close_active_conversation", None)
+            if callable(close_prev):
+                close_prev()
+            engine, mod = adapter.get_engine_and_module()
+            thinking_cfg = mod.ThinkingConfig(
+                enable_thinking=False,
+                thinking_token_budget=0,
+            )
+            sampler_cfg = mod.SamplerConfig(temperature=0.2)
+            create_kwargs: dict[str, Any] = {
+                "system_message": system_prompt,
+                "thinking_config": thinking_cfg,
+                "sampler_config": sampler_cfg,
+                "max_output_tokens": max_output_tokens,
+            }
+            if history_messages:
+                create_kwargs["messages"] = history_messages
+            conv = engine.create_conversation(**create_kwargs)
+            with conv_ref_lock:
+                active_conv[0] = conv
+            if cancel_requested.is_set():
+                cancel_fn = getattr(conv, "cancel_process", None)
+                if callable(cancel_fn):
+                    with suppress(Exception):
+                        cancel_fn()
+                return
+
+            stream_fn = getattr(conv, "send_message_stream", None)
+            if not callable(stream_fn):
+                stream_fn = conv.send_message_async
+            stream_iter = stream_fn(
+                user_message,
+                max_output_tokens=max_output_tokens,
+                thinking_config=thinking_cfg,
+            )
+            for chunk in stream_iter:
+                if cancel_requested.is_set():
+                    break
+                delta = extract_litert_chunk_text(chunk)
+                if delta:
+                    loop.call_soon_threadsafe(queue.put_nowait, ("delta", delta))
+            if not cancel_requested.is_set():
+                loop.call_soon_threadsafe(queue.put_nowait, ("done", "stop"))
+        except Exception as exc:
+            if not cancel_requested.is_set():
+                loop.call_soon_threadsafe(queue.put_nowait, ("error", exc))
+        finally:
+            with conv_ref_lock:
+                active_conv[0] = None
+            if conv is not None:
+                close_fn = getattr(conv, "close", None)
+                if callable(close_fn):
+                    with suppress(Exception):
+                        close_fn()
+            engine_lock.release()
+            loop.call_soon_threadsafe(queue.put_nowait, ("sentinel", None))
+
+    worker = threading.Thread(
+        target=_worker,
+        name="paracelsus-litert-plane2",
+        daemon=True,
+    )
+    try:
+        worker.start()
+    except Exception:
+        engine_lock.release()
+        raise
+
+    try:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0.0:
+                _request_cancel()
+                await asyncio.to_thread(worker.join)
+                yield (
+                    "commentary_error",
+                    {
+                        "unverified_plane": True,
+                        "message": "LiteRT-LM commentary timed out.",
+                    },
+                )
+                return
+            try:
+                kind, value = await asyncio.wait_for(queue.get(), timeout=remaining)
+            except TimeoutError:
+                _request_cancel()
+                await asyncio.to_thread(worker.join)
+                yield (
+                    "commentary_error",
+                    {
+                        "unverified_plane": True,
+                        "message": "LiteRT-LM commentary timed out.",
+                    },
+                )
+                return
+            if kind == "sentinel":
+                return
+            if kind == "delta":
+                yield ("content_delta", {"delta": str(value), "unverified_plane": True})
+            elif kind == "done":
+                yield (
+                    "commentary_completed",
+                    {"unverified_plane": True, "finish_reason": str(value)},
+                )
+            elif kind == "error":
+                exc_obj = value
+                err_text = str(exc_obj).lower()
+                if "resource_exhausted" in err_text or "context window" in err_text:
+                    msg = (
+                        "LiteRT-LM context window exceeded; shorten history or start a "
+                        "fresh commentary turn."
+                    )
+                else:
+                    msg = f"LiteRT-LM commentary failed: {type(exc_obj).__name__}"
+                yield ("commentary_error", {"unverified_plane": True, "message": msg})
+                return
+    finally:
+        if worker.is_alive():
+            _request_cancel()
+            await asyncio.to_thread(worker.join)

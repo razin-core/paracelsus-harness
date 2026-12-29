@@ -458,11 +458,12 @@ export function ChatBundleWorkspace({
   };
 
   const handleSendCommentary = async (customQuestion?: string) => {
-    if (!bundleRunId || streamingCommentary || settings.backend === "litert") return;
+    if (!bundleRunId || streamingCommentary) return;
     commentaryAbortRef.current?.abort();
     const controller = new AbortController();
     commentaryAbortRef.current = controller;
 
+    const isLitert = settings.backend === "litert";
     const questionText = (customQuestion ?? commentaryInput).trim();
     const historyPayload: ChatHistoryTurn[] = commentaryMessages
       .filter((m) => m.content.trim().length > 0)
@@ -499,12 +500,17 @@ export function ChatBundleWorkspace({
           user_question: questionText || null,
           history: historyPayload,
           language: locale,
-          deep_think: deepThink,
-          reasoning_budget_tokens: deepThink ? 256 : 0,
-          endpoint_url: settings.endpointUrl || undefined,
-          model_id: settings.modelId || undefined,
+          deep_think: isLitert ? false : deepThink,
+          reasoning_budget_tokens: isLitert ? 0 : deepThink ? 256 : 0,
+          backend: settings.backend,
+          endpoint_url: isLitert ? undefined : settings.endpointUrl || undefined,
+          model_id: isLitert ? undefined : settings.modelId || undefined,
           backend_profile:
-            settings.backendProfile === "auto" ? undefined : settings.backendProfile,
+            isLitert || settings.backendProfile === "auto"
+              ? undefined
+              : settings.backendProfile,
+          litert_model_path: isLitert ? settings.litertModelPath || undefined : undefined,
+          litert_device: isLitert ? settings.litertDevice : undefined,
         },
         (ev) => {
           if (ev.event === "reasoning_delta") {
@@ -529,12 +535,18 @@ export function ChatBundleWorkspace({
       );
     } catch (err) {
       if ((err as Error).name !== "AbortError") {
-        const msg = err instanceof Error ? err.message : "Commentary failed.";
-        setCommentaryError(
-          msg.toLowerCase().includes("not found") || msg.toLowerCase().includes("expired")
-            ? t("cbResumeExpiredHint")
-            : msg
-        );
+        const typedErr = err as Error & { status?: number; code?: string };
+        const msg = typedErr instanceof Error ? typedErr.message : "Commentary failed.";
+        if (typedErr.status === 409 || typedErr.code === "engine_busy") {
+          setCommentaryMessages((prev) => prev.filter((m) => m.id !== assistantId));
+          setCommentaryError(t("cbPlane2EngineBusy"));
+        } else {
+          setCommentaryError(
+            msg.toLowerCase().includes("not found") || msg.toLowerCase().includes("expired")
+              ? t("cbResumeExpiredHint")
+              : msg
+          );
+        }
       }
     } finally {
       setStreamingCommentary(false);
@@ -876,8 +888,8 @@ export function ChatBundleWorkspace({
             streaming={streamingCommentary}
             streamingMsgId={streamingMsgId}
             error={commentaryError}
-            disabledReason={
-              settings.backend === "litert" ? t("cbPlane2LiteRtNotice") : null
+            deepThinkDisabledReason={
+              settings.backend === "litert" ? t("cbDeepThinkLitertHint") : null
             }
             onChangeInput={setCommentaryInput}
             onToggleDeepThink={setDeepThink}

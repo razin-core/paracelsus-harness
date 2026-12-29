@@ -448,7 +448,10 @@ export interface CommentaryRequestPayload {
   deep_think?: boolean;
   reasoning_budget_tokens?: number;
   max_tokens?: number;
+  backend?: LiveBackendName;
   endpoint_url?: string;
   model_id?: string;
   backend_profile?: "llama_server" | "openai_strict";
+  litert_model_path?: string;
+  litert_device?: "cpu" | "gpu" | "npu";
 }

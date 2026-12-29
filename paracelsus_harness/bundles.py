@@ -768,6 +768,8 @@ class BundleRunRecord:
     endpoint_url: str
     backend: str
     model_id: str
+    litert_model_path: str | None = None
+    litert_device: Literal["cpu", "gpu", "npu"] = "cpu"
     cards: dict[str, EngineOutput] = field(default_factory=dict)
     created_at_monotonic: float = field(default_factory=time.monotonic)
     created_at_utc: str = field(
