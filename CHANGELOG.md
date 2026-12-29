@@ -3,6 +3,30 @@
 All notable changes to `paracelsus-harness` are documented in this file.
 Earlier release notes (`v0.4.0`–`v0.4.5`) are published on [GitHub Releases](https://github.com/razin-core/paracelsus-harness/releases).
 
+## [0.5.2] - 2026-12-29
+
+> **Versions:** `__version__ = "0.5.2"` · `workbench = "0.5.2"` · `GUARD_VERSION = "0.3.7"` (unchanged) · `CALCULATOR_VERSION = "0.1.0"` · `PROMPT_VERSION = "0.2.0"` (`prompts.py` SHA-256 unchanged) · `39` verified calculators.
+
+### In-Process `LiteRT-LM` Plane 2 Commentary (PR #40, `7605ffd1`)
+
+- **Thread-Safe `Engine` / `Conversation` Lifecycle:** Added per-engine `threading.Lock` (`_CachedLiteRTEntry.engine_lock`) shared across Plane 1 and Plane 2 in `_LiteRTAdapterCache` (`paracelsus_harness/ui/server.py`), single-thread `Conversation` ownership (`create_conversation`, `send_message_stream` / `send_message_async`, and `conv.close()` strictly on a dedicated worker thread; asyncio thread calls only `conv.cancel_process()` synchronized via `conv_ref_lock`), lock release strictly after `conv.close()`, and FastAPI `lifespan` shutdown calling `close_all()` under `engine_lock` before `engine.close()`.
+- **Plane 2 `LiteRT-LM` Streaming & Guardrails (`commentary.py`, `server.py`, `bundles.py`):** Extended `CommentaryRequest` and `BundleRunRecord` with optional `backend`, `litert_model_path`, and `litert_device`, unified `.litertlm` path validation (`_resolve_and_validate_litert_model_path`, rejecting traversal/wrong extension/missing paths with `HTTP 400`), enforced conservative `4K` KV-cache limits (`MAX_LITERT_COMMENTARY_HISTORY_CHARS = 3500`, `MAX_LITERT_COMMENTARY_TOKENS = 512`), fail-safe `ThinkingConfig(enable_thinking=False, thinking_token_budget=0)` even when `deep_think=True`, `HTTP 409 Conflict` (`code: "engine_busy"`) after `2.0s` lock timeout, and `10s` SSE `: keepalive` during CPU prefill.
+- **Workbench UI (`workbench/src/`):** Unlocked Plane 2 chat for `LiteRT-LM`, disabled only the `Deep Think` checkbox with localized (`EN`/`UK`/`RU`) guidance (`cbDeepThinkLitertHint`), and added localized `HTTP 409` (`cbPlane2EngineBusy`) handling.
+- **Local ARM64 CPU Smoke (`medgemma-2-e4b-it.litertlm`, `litert-lm 0.21.0`, `0 CU`):** Verified `send_message_stream` yields incremental delta chunks (`12` chunks, `0` leaked tags, immutable `BundleRunRecord`), mid-stream `cancel_process()` → `conv.close()`, and follow-up turn recovery on the same `Engine` with zero C++ crash.
+
+### PyPI Packaging, OIDC Publishing & Docs Polish (PR #41)
+
+- **PEP 639 & Bundled UI Packaging (`pyproject.toml`, `.gitignore`, `server.py`):** Upgraded build system to `hatchling>=1.27` with PEP 639 `license = "Apache-2.0"` + `license-files = ["LICENSE"]`, PyPI `[project.urls]`, `keywords`, and `classifiers`. Added `[tool.hatch.build] artifacts = ["paracelsus_harness/ui/static/**"]` and clean `sdist` exclusions (no `node_modules/`/`runs/`, and `paracelsus_harness/ui/static/` stays gitignored so `pip install git+...` works without Node.js). Updated `paracelsus_harness/ui/server.py` with deterministic static lookup (`paracelsus_harness/ui/static` → `workbench/dist` → clean `HTTP 503` UI-missing fallback with `/api/doctor` and `/api/health` remaining `200 OK`).
+- **CI Packaging Smoke & OIDC Trusted Publishing:** Added `package-smoke` job to `.github/workflows/ci.yml` (`npm run build` → `uv build` → archive audit → `uvx twine check --strict` → isolated wheel install smoke verifying `paracelsus doctor` + `GET / == 200` + `GET /api/doctor == 200`) and `.github/workflows/publish.yml` with least-privilege OIDC (`workflow_dispatch` → TestPyPI, `release: [published]` → PyPI).
+- **PyPI-Safe `README.md` & `assets/banner.svg`:** Replaced the stale `v0.1.0` pill in `assets/banner.svg` with a timeless `GATE 1–3 · VERIFIED` pill, switched the README DOI badge from slow `zenodo.org` to fast `shields.io`, converted all relative links/images to absolute GitHub/raw URLs, and documented `pip install paracelsus-harness[ui,litert]`.
+
+### Validation Summary
+
+- **Offline Unit, Static & Packaging Checks:** `pytest` (`1024 passed, 1 deselected` `litert_live` marker), `ruff check .` (`0` errors), `mypy paracelsus_harness` (`0` issues across `50` files), `workbench npm run build` (`paracelsus-workbench@0.5.2`), `paracelsus doctor` (`0.5.2` / `0.3.7` / `39`), `uvx twine check --strict dist/*` (`PASSED`, `0` warnings), isolated wheel install smoke (`GET / == 200` + `GET /api/doctor == 200`), and `run_llama_eval_pipeline.py --dry-run` PASS.
+- **`576`-Trace Deterministic Replay Gate (`GUARD_VERSION = "0.3.7"`):**
+  - `288` `v4` (`Q8_0`) traces (`runs/v0.4.5_stage3/e4b_q8_0/`): **`0 / 288` diffs**, **`FAR = 0.00%`**, **`FDR = 0.00%`**, **`139 / 139 = 100.0%`** selective accuracy.
+  - `288` `v0.4.0` (`Q8_0`) traces (`runs/v0.4.0_stage3/e4b_raw/`): **`0` regressions**, **`FAR = 0.00%`**, **`139 / 140`** selective accuracy (`1` legacy answerable miss `holdout_545`, **`FDR = 1 / 140 = 0.71%`**).
+
 ## [0.5.1] - 2026-12-29
 
 > **Versions:** `__version__ = "0.5.1"` · `workbench = "0.5.1"` · `GUARD_VERSION = "0.3.7"` · `CALCULATOR_VERSION = "0.1.0"` · `PROMPT_VERSION = "0.2.0"` (`prompts.py` SHA-256 unchanged) · `39` verified calculators.

@@ -17,3 +17,4 @@ runs/
 .specify/
 workbench/node_modules/
 workbench/dist/
+paracelsus_harness/ui/static/

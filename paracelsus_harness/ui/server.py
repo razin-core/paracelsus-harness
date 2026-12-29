@@ -875,6 +875,46 @@ def _build_live_sample_presets() -> list[LiveSamplePreset]:
     return presets
 
 
+def _resolve_ui_static_dir(
+    *,
+    static_dir: Path | None = None,
+    packaged_dir: Path | None = None,
+    dev_dist_dir: Path | None = None,
+) -> Path | None:
+    """Resolve the Evidence Workbench frontend directory with deterministic priority.
+
+    Priority:
+    1. Explicit ``static_dir`` override (when provided).
+    2. Packaged wheel/sdist static directory (``paracelsus_harness/ui/static``).
+    3. Local git-checkout dev build (``workbench/dist``).
+    Returns ``None`` if no built ``index.html`` is present (API-only fallback).
+    """
+    if static_dir is not None:
+        return (
+            static_dir
+            if (static_dir.is_dir() and (static_dir / "index.html").is_file())
+            else None
+        )
+
+    pkg_candidate = (
+        packaged_dir
+        if packaged_dir is not None
+        else Path(__file__).resolve().parent / "static"
+    )
+    if pkg_candidate.is_dir() and (pkg_candidate / "index.html").is_file():
+        return pkg_candidate
+
+    dev_candidate = (
+        dev_dist_dir
+        if dev_dist_dir is not None
+        else Path(__file__).resolve().parents[2] / "workbench" / "dist"
+    )
+    if dev_candidate.is_dir() and (dev_candidate / "index.html").is_file():
+        return dev_candidate
+
+    return None
+
+
 def _make_default_live_adapter_factory(
     litert_cache: _LiteRTAdapterCache,
 ) -> LiveAdapterFactory:
@@ -1070,6 +1110,7 @@ def create_app(
     )
 
     @app.get("/api/health", response_model=HealthResponse)
+    @app.get("/api/doctor", response_model=HealthResponse)
     def get_health() -> HealthResponse:
         runs = store.list_runs()
         return HealthResponse(
@@ -1913,12 +1954,8 @@ def create_app(
             headers=_SSE_HEADERS,
         )
 
-    resolved_static = (
-        static_dir
-        if static_dir is not None
-        else Path(__file__).resolve().parents[2] / "workbench" / "dist"
-    )
-    if resolved_static.is_dir() and (resolved_static / "index.html").is_file():
+    resolved_static = _resolve_ui_static_dir(static_dir=static_dir)
+    if resolved_static is not None:
         assets_dir = resolved_static / "assets"
         if assets_dir.is_dir():
             app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="workbench-assets")
@@ -1937,6 +1974,21 @@ def create_app(
             ):
                 return FileResponse(candidate)
             return FileResponse(index_html)
+    else:
+        @app.get("/", include_in_schema=False)
+        def serve_missing_ui() -> JSONResponse:
+            return JSONResponse(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                content={
+                    "status": "ui_bundle_missing",
+                    "detail": (
+                        "Evidence Workbench frontend bundle is not built. "
+                        "Install the prebuilt wheel (`pip install 'paracelsus-harness[ui]'`) "
+                        "or build locally via `cd workbench && npm run build`. "
+                        "All /api/* endpoints remain available."
+                    ),
+                },
+            )
 
     return app
 
