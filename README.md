@@ -15,7 +15,7 @@
 
 Deterministic clinical parameter extraction and verification harness for evaluating open-weight medical LLMs (`Gemma 4` vs `MedGemma 2`) across **39 versioned clinical calculators** (12 Tier-1 + 8 `v0.2.1` + 15 `v0.4.3` + 4 `v0.4.4` formula/scoring calculators with `nsk7153/MedCalc-Bench-Verified` parity, native `EN`/`UK`/`RU` Cyrillic Gate 1–3 & `Auto-Suggest`, plus a 36-case curated synthetic OOD & adversarial regression suite).
 
-## Architecture (`v0.5.0`, `GUARD_VERSION = 0.3.6`)
+## Architecture (`v0.5.1`, `GUARD_VERSION = 0.3.7`)
 
 1. **LLM Extraction Only:** The model extracts verbatim quotes (`raw_quote` / `raw_quotes`) and raw values/units via GBNF / `LL_GUIDANCE` constrained JSON Schema (`extraction_notes -> parameters -> [z_model_calculated_answer in eval mode]`). The model never performs final arithmetic or unit conversion.
 2. **Three Deterministic Gates:**
@@ -50,7 +50,7 @@ uv run paracelsus run --backend litert --litert-device cpu --model path/to/medge
 
 ### Optional Evidence Workbench UI (`[ui]`)
 
-For visual auditing of replay traces, `verified_spans`, interactive `PARTIAL` completion, 0ms clinician-operator overrides, local Live Mode (`llama-server` / `LiteRT-LM`), **Multi-Calculator Clinical Bundles + Two-Plane Chat**, and deterministic Markdown / `@media print` PDF summary export, install the optional `ui` extra (`fastapi>=0.115`, `uvicorn>=0.32`; core dependencies remain `pydantic`, `httpx`, `typer`):
+For visual auditing of replay traces, `verified_spans`, interactive `PARTIAL` completion, 0ms clinician-operator overrides, and the 2-tab **Clinical Workbench (`Workspace` + `Audit / Replay`)** with local Live Mode (`llama-server` / `LiteRT-LM`), **Multi-Calculator Clinical Bundles + Two-Plane Chat**, and deterministic Markdown / `@media print` PDF summary export, install the optional `ui` extra (`fastapi>=0.115`, `uvicorn>=0.32`; core dependencies remain `pydantic`, `httpx`, `typer`):
 
 ```bash
 uv sync --extra ui
@@ -77,6 +77,7 @@ Evaluated on frozen core `edb5843` (`llama-server b13043`, `Q8_0` GGUF, `--reaso
 - **`v0.4.5` Live `Q8_0` Verification (`GUARD_VERSION = 0.3.5`, `308` cases):** Full live run on `ggml-org/medgemma-2-E4B-it-GGUF` (`Q8_0` vs `Q8_0` parity against `v0.4.0 e4b_raw`, `llama-server` with `--reasoning off --reasoning-budget 0 -ctk q8_0 -ctv q8_0`) achieved `0 / 288` false answers (`FAR = 0.00%`, `FDR = 0.00%`, `139 / 139 = 100.0%` selective accuracy on `ANSWERED`), `67 / 85` (`78.8%`) holdout `PARTIAL` bounds coverage (`4 / 4 = 100.0%` on answerable `external_ood`), `17 / 18` (`94.4%`) on Post-`v0.3.3` Live Smoke (with `post033_v043_gcs_intubated_partial_07` tracked for `v0.4.6`), and `2 / 288` deterministic guard wins confirmed by `ReplayAdapter` (`synth_bsa_no_weight_03`, pediatric `holdout_122`). Full report & limitations: [docs/eval_v0.4.5_live_q8_0.md](docs/eval_v0.4.5_live_q8_0.md).
 - **`v0.4.6` Live Smoke & `576`-Trace Replay (`GUARD_VERSION = 0.3.6`):** Live `Q8_0` Post-`v0.3.3` Smoke reached **`18 / 18` (`100.0%`)** with `post033_v043_gcs_intubated_partial_07` passing on Turn 0 (`PARTIAL [11.0, 15.0]`, `0 / 18` `ReplayAdapter` diffs), paired with `0 / 288` replay regressions on `v4` (`FAR = 0.00%`, `FDR = 0.00%`, `139 / 139` `ANSWERED`) and a 5-case `heart_score` live pre-release check (`3 / 3` holdout `PARTIAL` parity, exact `PARTIAL [3.0, 7.0]` on pending tests, `0` false-positive pending flags, `0 / 5` replay diffs). Full report: [docs/eval_v0.4.6_live_smoke_q8_0.md](docs/eval_v0.4.6_live_smoke_q8_0.md) · [CHANGELOG.md](CHANGELOG.md).
 - **`v0.5.0` Live Two-Plane Verification (`GUARD_VERSION = 0.3.6`, `llama-server --jinja --reasoning-budget -1`):** Verified per-request Plane 1 thinking suppression (`reasoning_content_len == 0` on `gcs` intubated `PARTIAL [11.0, 15.0]` and `heart_score` `ANSWERED 3.0`, `0 / 2` `ReplayAdapter` diffs) alongside isolated Plane 2 `Deep Think` (`256`-token reasoning budget, `0` leaked tags, immutable `InMemoryBundleStore`) and `576`-trace deterministic replay (`0` regressions). See [CHANGELOG.md](CHANGELOG.md) and [docs/QUICKSTART_LOCAL_Q4.md](docs/QUICKSTART_LOCAL_Q4.md).
+- **`v0.5.1` 2-Tab Clinical Workbench & RU/UK Unit Guards (`GUARD_VERSION = 0.3.7`):** Redesigned the Workbench into 2 tabs (`Workspace` + `Audit / Replay`, 3-state `— | No | Yes` fail-closed `Resume Drawer`, XSS-safe `SimpleMarkdown`), added RU/UK Cyrillic `respiratory_rate`/`heart_rate` unit aliases, Plane 2 Cyrillic `max_tokens` (`768 / 1024 / cap 1536`, `6000`-char history cap), `10s` SSE keepalive on both streams, and configurable `PARACELSUS_HTTP_TIMEOUT_SEC` (`10–600s`), validated with `1017 passed, 1 deselected` and `576`-trace deterministic replay (`v4`: `0 / 288` diffs, `FAR = 0.00%`, `FDR = 0.00%`, `139 / 139`; `v0.4.0`: `0` regressions, `139 / 140`, `FDR = 0.71%`). See [CHANGELOG.md](CHANGELOG.md) and [docs/QUICKSTART_LOCAL_Q4.md](docs/QUICKSTART_LOCAL_Q4.md).
 
 ### Pretrained LoRA Adapters (Hugging Face)
 

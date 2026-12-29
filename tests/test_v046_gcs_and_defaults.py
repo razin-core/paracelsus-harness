@@ -385,7 +385,7 @@ def test_post033_gcs_intubated_partial_07_e2e_all_branches_pass(
 
 def test_registry_default_value_invariant_all_39_calculators() -> None:
     """Enforce audited default_value allowlist across all 39 registered calculators."""
-    assert __version__ == "0.5.0"
+    assert __version__ == "0.5.1"
     assert GUARD_VERSION == "0.3.7"
     assert len(CALCULATOR_SPECS) == 39
 
