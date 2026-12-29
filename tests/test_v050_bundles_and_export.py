@@ -779,3 +779,78 @@ def test_pr35_audit_units_backend_profile_and_history_char_budget(tmp_path: Path
     hist_msgs = hist_payload["messages"][2:-1]
     assert sum(len(m["content"]) for m in hist_msgs) <= MAX_COMMENTARY_HISTORY_CHARS
     assert len(hist_msgs) == 4  # 4 * 1800 = 7200 <= 8000, 5th would exceed 8000
+
+
+def test_pr36_commentary_deep_think_max_tokens_budget_and_cap() -> None:
+    """PR #36: Deep Think adds +eff_budget to max_tokens on llama_server, capped at 1024."""
+    from paracelsus_harness.ui.commentary import MAX_COMMENTARY_TOKENS
+
+    rec = BundleRunRecord(
+        bundle_run_id="b_budget",
+        bundle_id="custom",
+        calculator_ids=["gcs"],
+        patient_note="Intubated, E4 M6.",
+        temporal_mode="admission_baseline",
+        endpoint_url="http://127.0.0.1:18080",
+        backend="openai_compat",
+        model_id="medgemma-2-e4b",
+        cards={},
+    )
+
+    # deep_think=False -> stays at base max_tokens (512)
+    off_payload, off_budget = build_commentary_payload(
+        rec,
+        CommentaryRequest(
+            bundle_run_id="b_budget",
+            deep_think=False,
+            reasoning_budget_tokens=256,
+            max_tokens=512,
+        ),
+        model_id="medgemma-2-e4b",
+    )
+    assert off_budget == 0
+    assert off_payload["max_tokens"] == 512
+
+    # deep_think=True, reasoning_budget_tokens=256 -> 512 + 256 == 768
+    on_payload, on_budget = build_commentary_payload(
+        rec,
+        CommentaryRequest(
+            bundle_run_id="b_budget",
+            deep_think=True,
+            reasoning_budget_tokens=256,
+            max_tokens=512,
+        ),
+        model_id="medgemma-2-e4b",
+    )
+    assert on_budget == 256
+    assert on_payload["max_tokens"] == 768
+    assert on_payload["reasoning_budget_tokens"] == 256
+
+    # Hard ceiling <= 1024 even with larger base max_tokens + budget
+    cap_payload, cap_budget = build_commentary_payload(
+        rec,
+        CommentaryRequest(
+            bundle_run_id="b_budget",
+            deep_think=True,
+            reasoning_budget_tokens=9999,
+            max_tokens=800,
+        ),
+        model_id="medgemma-2-e4b",
+    )
+    assert cap_budget == 512
+    assert cap_payload["max_tokens"] == MAX_COMMENTARY_TOKENS == 1024
+
+    # openai_strict omits reasoning budget and keeps base max_tokens
+    strict_payload, strict_budget = build_commentary_payload(
+        rec,
+        CommentaryRequest(
+            bundle_run_id="b_budget",
+            deep_think=True,
+            reasoning_budget_tokens=256,
+            max_tokens=512,
+            endpoint_url="https://api.openai.com/v1",
+        ),
+        model_id="gpt-4o-mini",
+    )
+    assert strict_budget == 0
+    assert strict_payload["max_tokens"] == 512

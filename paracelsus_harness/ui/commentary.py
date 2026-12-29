@@ -184,12 +184,22 @@ def build_commentary_payload(
         endpoint_url or req.endpoint_url or record.endpoint_url,
         req.backend_profile,
     )
-    eff_budget = clamp_reasoning_budget(req.deep_think, req.reasoning_budget_tokens)
+    eff_budget = (
+        clamp_reasoning_budget(req.deep_think, req.reasoning_budget_tokens)
+        if effective_profile == "llama_server"
+        else 0
+    )
+    base_max_tokens = clamp_max_tokens(req.max_tokens)
+    effective_max_tokens = (
+        min(base_max_tokens + eff_budget, MAX_COMMENTARY_TOKENS)
+        if (req.deep_think and eff_budget > 0)
+        else base_max_tokens
+    )
     payload: dict[str, Any] = {
         "model": model_id,
         "messages": messages,
         "temperature": 0.2,
-        "max_tokens": clamp_max_tokens(req.max_tokens),
+        "max_tokens": effective_max_tokens,
         "stream": True,
     }
     if effective_profile == "llama_server":
@@ -204,7 +214,7 @@ def build_commentary_payload(
             payload["reasoning_budget_tokens"] = 0
             payload["thinking_budget_tokens"] = 0
 
-    return payload, (eff_budget if effective_profile == "llama_server" else 0)
+    return payload, eff_budget
 
 
 async def stream_openai_commentary_events(
