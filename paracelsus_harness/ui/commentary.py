@@ -19,7 +19,11 @@ from typing import Any, Literal
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
-from paracelsus_harness.adapters.openai_compat import BackendProfile, resolve_backend_profile
+from paracelsus_harness.adapters.openai_compat import (
+    BackendProfile,
+    resolve_backend_profile,
+    resolve_http_timeout_sec,
+)
 from paracelsus_harness.bundles import (
     BundleRunRecord,
     build_bundle_follow_up,
@@ -32,8 +36,9 @@ CommentaryStreamEvent = tuple[str, dict[str, Any]]
 MIN_REASONING_BUDGET_TOKENS = 64
 MAX_REASONING_BUDGET_TOKENS = 512
 MAX_COMMENTARY_HISTORY_TURNS = 8
-MAX_COMMENTARY_HISTORY_CHARS = 8000
-MAX_COMMENTARY_TOKENS = 1024
+MAX_COMMENTARY_HISTORY_CHARS = 6000
+DEFAULT_COMMENTARY_MAX_TOKENS = 768
+MAX_COMMENTARY_TOKENS = 1536
 MIN_COMMENTARY_TOKENS = 64
 _DEFAULT_REASONING_BUDGET_MESSAGE = "\nEnough analysis. Provide the concise answer now.\n"
 
@@ -60,7 +65,7 @@ class CommentaryRequest(BaseModel):
     language: CommentaryLanguage = "en"
     deep_think: bool = False
     reasoning_budget_tokens: int = 256
-    max_tokens: int = 512
+    max_tokens: int = DEFAULT_COMMENTARY_MAX_TOKENS
     endpoint_url: str | None = None
     model_id: str | None = None
     backend_profile: BackendProfile | None = None
@@ -148,7 +153,8 @@ def build_commentary_payload(
         },
     ]
 
-    # Cap multi-turn history to last 8 turns and <= 8000 total chars (zero reasoning_content).
+    # Cap multi-turn history to last 8 turns and <= 6000 total chars (zero reasoning_content)
+    # so 6-card Cyrillic bundles + 1536 max completion tokens stay safely inside -c 8192.
     recent_turns = req.history[-MAX_COMMENTARY_HISTORY_TURNS:]
     bounded_reversed: list[dict[str, str]] = []
     used_chars = 0
@@ -221,13 +227,14 @@ async def stream_openai_commentary_events(
     endpoint_url: str,
     payload: dict[str, Any],
     *,
-    timeout_sec: float = 120.0,
+    timeout_sec: float | None = None,
 ) -> AsyncIterator[CommentaryStreamEvent]:
     """Stream OpenAI-compatible SSE deltas separated into reasoning_delta and content_delta."""
     url = f"{endpoint_url.rstrip('/')}/v1/chat/completions"
+    effective_timeout = resolve_http_timeout_sec(timeout_sec)
     finish_reason: str | None = None
     async with httpx.AsyncClient(
-        timeout=httpx.Timeout(timeout_sec),
+        timeout=httpx.Timeout(effective_timeout),
         follow_redirects=False,
     ) as client:
         async with client.stream("POST", url, json=payload) as resp:

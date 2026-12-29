@@ -8,6 +8,9 @@ interface SimpleMarkdownProps {
 /**
  * Lightweight, zero-dependency, XSS-safe Markdown renderer (pure React nodes, no HTML injection).
  * Supports headings, GitHub-style alerts ([!IMPORTANT]/[WARNING]), GFM tables, lists, **bold**, and `code`.
+ * Security invariant: `[text](url)` links are intentionally NOT parsed into `<a>` elements, so
+ * unsafe URL schemes (`javascript:`, `data:`, `vbscript:`) always render as inert plain text.
+ * If link rendering is ever added in the future, strictly allow only `https://` and `http://`.
  */
 function renderInline(line: string, keyPrefix: string): ReactNode[] {
   const nodes: ReactNode[] = [];

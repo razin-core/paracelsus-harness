@@ -778,12 +778,15 @@ def test_pr35_audit_units_backend_profile_and_history_char_budget(tmp_path: Path
     # History messages sit between snapshot (idx 1) and user_question (idx -1)
     hist_msgs = hist_payload["messages"][2:-1]
     assert sum(len(m["content"]) for m in hist_msgs) <= MAX_COMMENTARY_HISTORY_CHARS
-    assert len(hist_msgs) == 4  # 4 * 1800 = 7200 <= 8000, 5th would exceed 8000
+    assert len(hist_msgs) == 3  # 3 * 1800 = 5400 <= 6000, 4th would exceed 6000
 
 
 def test_pr36_commentary_deep_think_max_tokens_budget_and_cap() -> None:
-    """PR #36: Deep Think adds +eff_budget to max_tokens on llama_server, capped at 1024."""
-    from paracelsus_harness.ui.commentary import MAX_COMMENTARY_TOKENS
+    """PR #38: Plane 2 default max_tokens=768, Deep Think +256->1024, hard ceiling <= 1536."""
+    from paracelsus_harness.ui.commentary import (
+        DEFAULT_COMMENTARY_MAX_TOKENS,
+        MAX_COMMENTARY_TOKENS,
+    )
 
     rec = BundleRunRecord(
         bundle_run_id="b_budget",
@@ -797,60 +800,112 @@ def test_pr36_commentary_deep_think_max_tokens_budget_and_cap() -> None:
         cards={},
     )
 
-    # deep_think=False -> stays at base max_tokens (512)
+    # deep_think=False -> defaults to 768 (Cyrillic headroom)
     off_payload, off_budget = build_commentary_payload(
         rec,
         CommentaryRequest(
             bundle_run_id="b_budget",
             deep_think=False,
             reasoning_budget_tokens=256,
-            max_tokens=512,
         ),
         model_id="medgemma-2-e4b",
     )
     assert off_budget == 0
-    assert off_payload["max_tokens"] == 512
+    assert off_payload["max_tokens"] == DEFAULT_COMMENTARY_MAX_TOKENS == 768
 
-    # deep_think=True, reasoning_budget_tokens=256 -> 512 + 256 == 768
+    # deep_think=True, reasoning_budget_tokens=256 -> 768 + 256 == 1024
     on_payload, on_budget = build_commentary_payload(
         rec,
         CommentaryRequest(
             bundle_run_id="b_budget",
             deep_think=True,
             reasoning_budget_tokens=256,
-            max_tokens=512,
         ),
         model_id="medgemma-2-e4b",
     )
     assert on_budget == 256
-    assert on_payload["max_tokens"] == 768
+    assert on_payload["max_tokens"] == 1024
     assert on_payload["reasoning_budget_tokens"] == 256
 
-    # Hard ceiling <= 1024 even with larger base max_tokens + budget
+    # Hard ceiling <= 1536 even with larger base max_tokens + budget
     cap_payload, cap_budget = build_commentary_payload(
         rec,
         CommentaryRequest(
             bundle_run_id="b_budget",
             deep_think=True,
             reasoning_budget_tokens=9999,
-            max_tokens=800,
+            max_tokens=1400,
         ),
         model_id="medgemma-2-e4b",
     )
     assert cap_budget == 512
-    assert cap_payload["max_tokens"] == MAX_COMMENTARY_TOKENS == 1024
+    assert cap_payload["max_tokens"] == MAX_COMMENTARY_TOKENS == 1536
 
-    # openai_strict omits reasoning budget and keeps base max_tokens
+    # openai_strict omits reasoning budget and keeps base max_tokens (768)
     strict_payload, strict_budget = build_commentary_payload(
         rec,
         CommentaryRequest(
             bundle_run_id="b_budget",
             deep_think=True,
             reasoning_budget_tokens=256,
-            max_tokens=512,
             endpoint_url="https://api.openai.com/v1",
         ),
         model_id="gpt-4o-mini",
     )
     assert strict_budget == 0
-    assert strict_payload["max_tokens"] == 512
+    assert strict_payload["max_tokens"] == 768
+
+
+def test_pr38_commentary_stream_uses_http_timeout_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PR #38: Plane 2 stream_openai_commentary_events reads PARACELSUS_HTTP_TIMEOUT_SEC."""
+    import asyncio
+
+    from paracelsus_harness.ui import commentary as commentary_mod
+
+    seen_timeouts: list[float | None] = []
+
+    class _DummyStreamResp:
+        def raise_for_status(self) -> None:
+            return None
+
+        async def aiter_lines(self) -> Any:
+            yield 'data: {"choices":[{"delta":{"content":"hi"},"finish_reason":"stop"}]}'
+            yield "data: [DONE]"
+
+        async def __aenter__(self) -> _DummyStreamResp:
+            return self
+
+        async def __aexit__(self, *_args: object) -> None:
+            return None
+
+    class _CapturingAsyncClient:
+        def __init__(self, *, timeout: httpx.Timeout, follow_redirects: bool = False) -> None:
+            seen_timeouts.append(timeout.read)
+
+        def stream(self, *_args: object, **_kwargs: object) -> _DummyStreamResp:
+            return _DummyStreamResp()
+
+        async def __aenter__(self) -> _CapturingAsyncClient:
+            return self
+
+        async def __aexit__(self, *_args: object) -> None:
+            return None
+
+    monkeypatch.setattr(commentary_mod.httpx, "AsyncClient", _CapturingAsyncClient)
+
+    async def _drain(explicit: float | None) -> list[tuple[str, dict[str, Any]]]:
+        out: list[tuple[str, dict[str, Any]]] = []
+        async for ev in commentary_mod.stream_openai_commentary_events(
+            "http://127.0.0.1:8080", {"model": "m"}, timeout_sec=explicit
+        ):
+            out.append(ev)
+        return out
+
+    monkeypatch.setenv("PARACELSUS_HTTP_TIMEOUT_SEC", "240")
+    evs1 = asyncio.run(_drain(None))
+    assert any(name == "content_delta" for name, _ in evs1)
+    assert seen_timeouts[-1] == 240.0
+
+    # Explicit timeout_sec overrides env var
+    asyncio.run(_drain(55.0))
+    assert seen_timeouts[-1] == 55.0

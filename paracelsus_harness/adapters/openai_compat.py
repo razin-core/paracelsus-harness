@@ -6,6 +6,7 @@ import email.utils
 import ipaddress
 import logging
 import math
+import os
 import time
 from datetime import UTC, datetime
 from types import TracebackType
@@ -22,6 +23,47 @@ logger = logging.getLogger(__name__)
 _MAX_RESPONSE_BYTES = 2 * 1024 * 1024  # 2 MiB hard upper bound on response body
 _RETRYABLE_STATUS_CODES = frozenset({429, 502, 503, 504})
 _MAX_RETRY_AFTER_SEC = 60.0
+
+DEFAULT_HTTP_TIMEOUT_SEC = 120.0
+MIN_HTTP_TIMEOUT_SEC = 10.0
+MAX_HTTP_TIMEOUT_SEC = 600.0
+HTTP_TIMEOUT_ENV_VAR = "PARACELSUS_HTTP_TIMEOUT_SEC"
+
+
+def resolve_http_timeout_sec(explicit: float | None = None) -> float:
+    """Resolve HTTP timeout seconds from an explicit argument or PARACELSUS_HTTP_TIMEOUT_SEC.
+
+    An explicit ``timeout_sec`` argument takes precedence (must be strictly positive and finite).
+    When omitted, reads ``PARACELSUS_HTTP_TIMEOUT_SEC`` clamped to ``[10.0, 600.0]`` seconds,
+    falling back safely to ``120.0`` when unset, non-numeric, or non-finite.
+    """
+    if explicit is not None:
+        val = float(explicit)
+        if not math.isfinite(val) or val <= 0:
+            raise ValueError("timeout_sec must be strictly positive and finite.")
+        return val
+    raw = os.environ.get(HTTP_TIMEOUT_ENV_VAR, "").strip()
+    if not raw:
+        return DEFAULT_HTTP_TIMEOUT_SEC
+    try:
+        parsed = float(raw)
+    except ValueError:
+        logger.warning(
+            "Ignoring invalid %s=%r; falling back to %.1fs.",
+            HTTP_TIMEOUT_ENV_VAR,
+            raw,
+            DEFAULT_HTTP_TIMEOUT_SEC,
+        )
+        return DEFAULT_HTTP_TIMEOUT_SEC
+    if not math.isfinite(parsed):
+        logger.warning(
+            "Ignoring non-finite %s=%r; falling back to %.1fs.",
+            HTTP_TIMEOUT_ENV_VAR,
+            raw,
+            DEFAULT_HTTP_TIMEOUT_SEC,
+        )
+        return DEFAULT_HTTP_TIMEOUT_SEC
+    return max(MIN_HTTP_TIMEOUT_SEC, min(MAX_HTTP_TIMEOUT_SEC, parsed))
 
 
 def _parse_retry_after_seconds(header_value: str | None) -> float | None:
@@ -92,7 +134,7 @@ class OpenAICompatibleAdapter:
         model: str,
         *,
         api_key: str | None = None,
-        timeout_sec: float = 120.0,
+        timeout_sec: float | None = None,
         cache_prompt: bool = True,
         backend_profile: BackendProfile = "llama_server",
         max_retries: int = 3,
@@ -101,8 +143,7 @@ class OpenAICompatibleAdapter:
     ) -> None:
         if not model.strip():
             raise ValueError("model must be a non-empty string.")
-        if timeout_sec <= 0:
-            raise ValueError("timeout_sec must be strictly positive.")
+        effective_timeout = resolve_http_timeout_sec(timeout_sec)
         if backend_profile not in {"llama_server", "openai_strict"}:
             raise ValueError(f"Unsupported backend_profile: {backend_profile!r}")
         if max_retries < 1:
@@ -112,6 +153,7 @@ class OpenAICompatibleAdapter:
 
         self.base_url = _validate_base_url(base_url)
         self.model = model
+        self.timeout_sec = effective_timeout
         self.cache_prompt = cache_prompt
         self.backend_profile: BackendProfile = backend_profile
         self.max_retries = max_retries
@@ -124,7 +166,7 @@ class OpenAICompatibleAdapter:
             client
             if client is not None
             else httpx.Client(
-                timeout=httpx.Timeout(timeout_sec),
+                timeout=httpx.Timeout(effective_timeout),
                 headers=headers,
                 follow_redirects=False,
             )

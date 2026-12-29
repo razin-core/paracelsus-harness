@@ -16,6 +16,7 @@ interface WorkspacePlane2ChatProps {
   streaming: boolean;
   streamingMsgId: string | null;
   error: string | null;
+  disabledReason?: string | null;
   onChangeInput: (next: string) => void;
   onToggleDeepThink: (next: boolean) => void;
   onSend: () => void;
@@ -29,12 +30,14 @@ export function WorkspacePlane2Chat({
   streaming,
   streamingMsgId,
   error,
+  disabledReason = null,
   onChangeInput,
   onToggleDeepThink,
   onSend,
   onStop,
 }: WorkspacePlane2ChatProps) {
   const { t } = useI18n();
+  const isDisabled = Boolean(disabledReason);
 
   return (
     <section
@@ -51,6 +54,7 @@ export function WorkspacePlane2Chat({
           <input
             type="checkbox"
             checked={deepThink}
+            disabled={isDisabled}
             onChange={(e) => onToggleDeepThink(e.target.checked)}
           />
           <Brain size={13} aria-hidden="true" />
@@ -59,6 +63,17 @@ export function WorkspacePlane2Chat({
       </header>
 
       <p className="cb-plane2-notice muted">{t("cbPlane2Notice")}</p>
+
+      {disabledReason && (
+        <div
+          className="cb-clinical-note"
+          role="status"
+          data-testid="plane2-litert-notice"
+        >
+          <AlertTriangle size={13} aria-hidden="true" />
+          <span>{disabledReason}</span>
+        </div>
+      )}
 
       {error && (
         <div className="export-error" role="alert">
@@ -101,12 +116,13 @@ export function WorkspacePlane2Chat({
           type="text"
           className="cb-chat-input"
           value={input}
+          disabled={isDisabled}
           placeholder={t("cbDiscussPlaceholder")}
           onChange={(e) => onChangeInput(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
-              if (!streaming && input.trim()) onSend();
+              if (!isDisabled && !streaming && input.trim()) onSend();
             }
           }}
         />
@@ -125,7 +141,7 @@ export function WorkspacePlane2Chat({
             type="button"
             className="btn-secondary"
             data-testid="plane2-ask-btn"
-            disabled={messages.length > 0 && !input.trim()}
+            disabled={isDisabled || (messages.length > 0 && !input.trim())}
             onClick={onSend}
           >
             <Send size={13} aria-hidden="true" />
