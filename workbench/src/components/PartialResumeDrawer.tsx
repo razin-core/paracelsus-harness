@@ -129,7 +129,28 @@ export function PartialResumeDrawer({
                 </div>
 
                 {entry.kind === "bool" && (
-                  <div className="segmented-toggle" role="group" aria-label={name}>
+                  <div
+                    className="segmented-toggle tri-bool-toggle"
+                    role="group"
+                    aria-label={name}
+                    data-tri-field={name}
+                    data-tri-state={
+                      entry.value === null ? "unset" : entry.value ? "true" : "false"
+                    }
+                  >
+                    <button
+                      type="button"
+                      aria-pressed={entry.value === null}
+                      className={`seg-btn mono${entry.value === null ? " is-active is-unset" : ""}`}
+                      onClick={() =>
+                        setDraft((prev) => ({
+                          ...prev,
+                          [name]: { kind: "bool", value: null },
+                        }))
+                      }
+                    >
+                      {t("triUnset")}
+                    </button>
                     <button
                       type="button"
                       aria-pressed={entry.value === false}
@@ -137,14 +158,11 @@ export function PartialResumeDrawer({
                       onClick={() =>
                         setDraft((prev) => ({
                           ...prev,
-                          [name]: {
-                            kind: "bool",
-                            value: entry.value === false ? null : false,
-                          },
+                          [name]: { kind: "bool", value: false },
                         }))
                       }
                     >
-                      {t("absentFalse")}
+                      {t("triNo")}
                     </button>
                     <button
                       type="button"
@@ -153,14 +171,11 @@ export function PartialResumeDrawer({
                       onClick={() =>
                         setDraft((prev) => ({
                           ...prev,
-                          [name]: {
-                            kind: "bool",
-                            value: entry.value === true ? null : true,
-                          },
+                          [name]: { kind: "bool", value: true },
                         }))
                       }
                     >
-                      {t("presentTrue")}
+                      {t("triYes")}
                     </button>
                   </div>
                 )}

@@ -433,9 +433,16 @@ export function VerificationPanel({
                 const info = fieldMap.get(name);
                 const val = detail.normalized_params[name];
                 const isUnmentioned = detail.unmentioned_fields.includes(name);
-                const prov: ParameterSource | "missing" =
-                  detail.parameter_provenance[name] ??
-                  (isUnmentioned ? "default_zero_fill" : val !== undefined ? "extracted" : "missing");
+                const isStrictUnmentioned =
+                  isUnmentioned && detail.missing_criterion_policy !== "benchmark_zero_fill";
+                const prov: ParameterSource | "missing" = isStrictUnmentioned
+                  ? "missing"
+                  : (detail.parameter_provenance[name] ??
+                    (isUnmentioned
+                      ? "default_zero_fill"
+                      : val !== undefined
+                        ? "extracted"
+                        : "missing"));
                 const rawQuote = spanByField.get(name);
                 const critStatus = getDisplayCriterionStatus(
                   detail,
@@ -582,6 +589,8 @@ export function VerificationPanel({
                           )}
                           {editError && <div className="inline-error-mini">{editError}</div>}
                         </div>
+                      ) : isStrictUnmentioned ? (
+                        <span className="muted mono">—</span>
                       ) : (
                         formatParamValue(val, info?.canonical_unit)
                       )}

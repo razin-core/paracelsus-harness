@@ -1,25 +1,19 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
-  Brain,
-  CheckCircle2,
-  ChevronDown,
-  ChevronUp,
-  FileText,
+  Check,
+  Copy,
   Layers,
   MessageSquare,
   Play,
-  Send,
   ShieldCheck,
-  ShieldOff,
-  Sparkles,
   Square,
   Wand2,
 } from "lucide-react";
 import {
   fetchBundlesCatalog,
-  fetchLiveStatus,
   postBundleResume,
+  postExportSummary,
   postLiveSuggest,
   streamLiveBundle,
   streamLiveCommentary,
@@ -33,35 +27,41 @@ import type {
   ClinicalBundlePreset,
   CrossCardScalarConflict,
   FollowUpChecklistItem,
-  LivePresetName,
-  LiveStatusResponse,
+  LiveSamplePreset,
   SharedMissingScalarItem,
 } from "../types/api";
+import { CalculatorPicker } from "./CalculatorPicker";
 import { EvidenceNoteViewer } from "./EvidenceNoteViewer";
-import { ExportSummaryModal } from "./ExportSummaryModal";
+import type { EngineSettingsState } from "./SettingsPopover";
 import { VerificationPanel } from "./VerificationPanel";
+import { WorkspacePlane1Cards } from "./WorkspacePlane1Cards";
+import { WorkspacePlane2Chat, type Plane2Message } from "./WorkspacePlane2Chat";
+import { WorkspaceResumeDrawer } from "./WorkspaceResumeDrawer";
+
+export interface WorkspaceExportContext {
+  bundleRunId: string | null;
+  cards: CaseDetailResponse[];
+  patientNote: string;
+  unverifiedNotes: string | null;
+}
 
 interface ChatBundleWorkspaceProps {
   calculators: CalculatorInfo[];
+  settings: EngineSettingsState;
+  samplePresets: LiveSamplePreset[];
+  onExportContextChange: (ctx: WorkspaceExportContext) => void;
+  onInspectInAudit: (card: CaseDetailResponse) => void;
 }
 
-interface Plane2Message {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  reasoning?: string;
-}
-
-function formatNum(val: number | null | undefined): string {
-  if (val === null || val === undefined) return "—";
-  if (Number.isInteger(val)) return String(val);
-  return Number(val.toFixed(2)).toString();
-}
-
-export function ChatBundleWorkspace({ calculators }: ChatBundleWorkspaceProps) {
+export function ChatBundleWorkspace({
+  calculators,
+  settings,
+  samplePresets,
+  onExportContextChange,
+  onInspectInAudit,
+}: ChatBundleWorkspaceProps) {
   const { locale, t, calcName } = useI18n();
   const [catalog, setCatalog] = useState<BundlesCatalogResponse | null>(null);
-  const [liveStatus, setLiveStatus] = useState<LiveStatusResponse | null>(null);
   const [selectedBundleId, setSelectedBundleId] = useState<string>("afib_anticoag");
   const [selectedCalcs, setSelectedCalcs] = useState<string[]>([
     "cha2ds2_vasc",
@@ -69,9 +69,7 @@ export function ChatBundleWorkspace({ calculators }: ChatBundleWorkspaceProps) {
     "cockcroft_gault_crcl",
   ]);
   const [patientNote, setPatientNote] = useState<string>("");
-  const [endpointUrl, setEndpointUrl] = useState<string>("");
-  const [modelId, setModelId] = useState<string>("");
-  const [preset, setPreset] = useState<LivePresetName>("coverage");
+  const [noteViewMode, setNoteViewMode] = useState<"edit" | "spans">("edit");
   const [suggestLoading, setSuggestLoading] = useState(false);
 
   // Plane 1 bundle execution state
@@ -83,11 +81,13 @@ export function ChatBundleWorkspace({ calculators }: ChatBundleWorkspaceProps) {
   const [conflicts, setConflicts] = useState<CrossCardScalarConflict[]>([]);
   const [sharedMissing, setSharedMissing] = useState<SharedMissingScalarItem[]>([]);
   const [followUp, setFollowUp] = useState<FollowUpChecklistItem[]>([]);
+  const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
   const [expandedCardId, setExpandedCardId] = useState<string | null>(null);
   const [activeFields, setActiveFields] = useState<string[]>([]);
   const [lockedFields, setLockedFields] = useState<string[]>([]);
+  const [copiedMd, setCopiedMd] = useState(false);
 
-  // BundleResumeDrawer drafts
+  // Resume drawer drafts (strictly empty by default -> 3-state '— | No | Yes')
   const [sharedDrafts, setSharedDrafts] = useState<
     Record<string, { value: string; unit: string }>
   >({});
@@ -96,9 +96,6 @@ export function ChatBundleWorkspace({ calculators }: ChatBundleWorkspaceProps) {
   >({});
   const [resumingBundle, setResumingBundle] = useState(false);
   const [resumeError, setResumeError] = useState<string | null>(null);
-
-  // Export modal state
-  const [exportOpen, setExportOpen] = useState(false);
 
   // Plane 2 opt-in commentary state (strictly isolated from Plane 1)
   const [commentaryOpen, setCommentaryOpen] = useState(false);
@@ -120,33 +117,48 @@ export function ChatBundleWorkspace({ calculators }: ChatBundleWorkspaceProps) {
 
   useEffect(() => {
     let cancelled = false;
-    async function boot() {
-      try {
-        const [cat, st] = await Promise.all([fetchBundlesCatalog(), fetchLiveStatus()]);
+    fetchBundlesCatalog()
+      .then((cat) => {
         if (cancelled) return;
         setCatalog(cat);
-        setLiveStatus(st);
-        setEndpointUrl(st.default_endpoint_url);
         if (cat.bundles.length > 0) {
           setSelectedBundleId(cat.bundles[0].bundle_id);
           setSelectedCalcs([...cat.bundles[0].calculator_ids]);
         }
-        if (st.sample_presets.length > 0) {
-          setPatientNote((prev) => prev || st.sample_presets[0].patient_note);
-        }
-      } catch (err) {
+      })
+      .catch((err) => {
         if (!cancelled) {
           setBundleError(err instanceof Error ? err.message : "Failed to load bundles catalog");
         }
-      }
-    }
-    void boot();
+      });
     return () => {
       cancelled = true;
       bundleAbortRef.current?.abort();
       commentaryAbortRef.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    if (samplePresets.length > 0) {
+      setPatientNote((prev) => prev || samplePresets[0].patient_note);
+    }
+  }, [samplePresets]);
+
+  const unverifiedNotesText = useMemo(() => {
+    const parts = commentaryMessages
+      .filter((m) => m.role === "assistant" && m.content.trim())
+      .map((m) => m.content.trim());
+    return parts.join("\n\n");
+  }, [commentaryMessages]);
+
+  useEffect(() => {
+    onExportContextChange({
+      bundleRunId,
+      cards,
+      patientNote,
+      unverifiedNotes: unverifiedNotesText || null,
+    });
+  }, [bundleRunId, cards, patientNote, unverifiedNotesText, onExportContextChange]);
 
   const bundleTitle = (b: ClinicalBundlePreset): string => {
     if (locale === "uk") return b.title_uk;
@@ -226,6 +238,7 @@ export function ChatBundleWorkspace({ calculators }: ChatBundleWorkspaceProps) {
     setConflicts([]);
     setSharedMissing([]);
     setFollowUp([]);
+    setSelectedCardId(null);
     setExpandedCardId(null);
     setSharedDrafts({});
     setPerCalcBoolDrafts({});
@@ -239,10 +252,16 @@ export function ChatBundleWorkspace({ calculators }: ChatBundleWorkspaceProps) {
           patient_note: patientNote,
           bundle_id: selectedBundleId === "custom" ? null : selectedBundleId,
           calculator_ids: selectedBundleId === "custom" ? selectedCalcs : null,
-          backend: "openai_compat",
-          preset,
-          endpoint_url: endpointUrl || undefined,
-          model_id: modelId || undefined,
+          backend: settings.backend,
+          preset: settings.preset,
+          temporal_mode: settings.temporalMode,
+          endpoint_url:
+            settings.backend === "openai_compat" ? settings.endpointUrl || undefined : undefined,
+          model_id:
+            settings.backend === "openai_compat" ? settings.modelId || undefined : undefined,
+          litert_model_path:
+            settings.backend === "litert" ? settings.litertModelPath || undefined : undefined,
+          litert_device: settings.backend === "litert" ? settings.litertDevice : undefined,
         },
         (ev) => {
           if (ev.event === "bundle_started") {
@@ -256,9 +275,11 @@ export function ChatBundleWorkspace({ calculators }: ChatBundleWorkspaceProps) {
                 ...prev.filter((c) => c.calculator_id !== detail.calculator_id),
                 detail,
               ]);
+              setSelectedCardId((prev) => prev ?? detail.calculator_id);
             }
           } else if (ev.event === "bundle_completed") {
             setRunningCalcId(null);
+            setNoteViewMode("spans");
             setConflicts((ev.data.conflicts as CrossCardScalarConflict[]) ?? []);
             const nextShared = (ev.data.shared_missing_scalars as SharedMissingScalarItem[]) ?? [];
             setSharedMissing(nextShared);
@@ -289,7 +310,25 @@ export function ChatBundleWorkspace({ calculators }: ChatBundleWorkspaceProps) {
       setRunningBundle(false);
       setRunningCalcId(null);
     }
-  }, [patientNote, selectedCalcs, runningBundle, selectedBundleId, preset, endpointUrl, modelId]);
+  }, [patientNote, selectedCalcs, runningBundle, selectedBundleId, settings]);
+
+  const handleChangeBoolDraft = (calcId: string, fieldName: string, next: boolean | undefined) => {
+    setPerCalcBoolDrafts((prev) => {
+      const calcMap = { ...(prev[calcId] ?? {}) };
+      if (next === undefined) {
+        delete calcMap[fieldName];
+      } else {
+        calcMap[fieldName] = next;
+      }
+      const nextAll = { ...prev };
+      if (Object.keys(calcMap).length === 0) {
+        delete nextAll[calcId];
+      } else {
+        nextAll[calcId] = calcMap;
+      }
+      return nextAll;
+    });
+  };
 
   const handleBundleResume = async () => {
     if (!bundleRunId) return;
@@ -327,6 +366,7 @@ export function ChatBundleWorkspace({ calculators }: ChatBundleWorkspaceProps) {
         Object.keys(sharedPayload).length === 0 &&
         Object.keys(perCalcPayload).length === 0
       ) {
+        setResumeError(t("resumeNeedOneError"));
         setResumingBundle(false);
         return;
       }
@@ -381,6 +421,35 @@ export function ChatBundleWorkspace({ calculators }: ChatBundleWorkspaceProps) {
     }
   };
 
+  const handleQuickCopyMd = async () => {
+    if (cards.length === 0) return;
+    try {
+      const resp = await postExportSummary(
+        bundleRunId
+          ? {
+              bundle_run_id: bundleRunId,
+              format: "markdown",
+              language: locale,
+              redact: true,
+              include_unverified_notes: false,
+            }
+          : {
+              case_outputs: cards.map((c) => c.output),
+              patient_note: patientNote,
+              format: "markdown",
+              language: locale,
+              redact: true,
+              include_unverified_notes: false,
+            }
+      );
+      await navigator.clipboard.writeText(resp.content);
+      setCopiedMd(true);
+      window.setTimeout(() => setCopiedMd(false), 1800);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
   const handleStopCommentary = () => {
     commentaryAbortRef.current?.abort();
     commentaryAbortRef.current = null;
@@ -432,8 +501,10 @@ export function ChatBundleWorkspace({ calculators }: ChatBundleWorkspaceProps) {
           language: locale,
           deep_think: deepThink,
           reasoning_budget_tokens: deepThink ? 256 : 0,
-          endpoint_url: endpointUrl || undefined,
-          model_id: modelId || undefined,
+          endpoint_url: settings.endpointUrl || undefined,
+          model_id: settings.modelId || undefined,
+          backend_profile:
+            settings.backendProfile === "auto" ? undefined : settings.backendProfile,
         },
         (ev) => {
           if (ev.event === "reasoning_delta") {
@@ -471,16 +542,14 @@ export function ChatBundleWorkspace({ calculators }: ChatBundleWorkspaceProps) {
     }
   };
 
-  const unverifiedNotesText = useMemo(() => {
-    const assistantParts = commentaryMessages
-      .filter((m) => m.role === "assistant" && m.content.trim())
-      .map((m) => m.content.trim());
-    return assistantParts.join("\n\n");
-  }, [commentaryMessages]);
-
   const missingBoolItems = useMemo(
     () => followUp.filter((item) => item.value_type === "bool" && item.concept_id === null),
     [followUp]
+  );
+
+  const selectedCard = useMemo(
+    () => cards.find((c) => c.calculator_id === selectedCardId) ?? cards[0] ?? null,
+    [cards, selectedCardId]
   );
 
   const expandedCard = useMemo(
@@ -488,123 +557,152 @@ export function ChatBundleWorkspace({ calculators }: ChatBundleWorkspaceProps) {
     [cards, expandedCardId]
   );
 
+  const addCalcLabel = t("cbAddCalcBtn").replace("{count}", String(calculators.length || 39));
+
   return (
-    <div className="cb-workspace">
-      <ExportSummaryModal
-        open={exportOpen}
-        onClose={() => setExportOpen(false)}
-        bundleRunId={bundleRunId}
-        cards={cards}
-        patientNote={patientNote}
-        unverifiedNotes={unverifiedNotesText || null}
-      />
-
-      {/* Composer & Bundle Picker */}
-      <section className="cb-composer" aria-label={t("modeChatBundles")}>
-        <div className="cb-presets-row">
-          <span className="cb-section-label mono">
-            <Layers size={13} aria-hidden="true" /> {t("cbPresetsLabel")}
-          </span>
-          <div className="cb-chip-list">
-            {(catalog?.bundles ?? []).map((b) => (
+    <div className="ws-layout">
+      {/* Left Sticky Column (40% Desktop / Full-width top on Mobile) */}
+      <section className="ws-left-col" aria-label={t("modeWorkspace")}>
+        <div className="cb-composer">
+          <div className="ws-note-header">
+            <div className="mode-toggle" role="group" aria-label="Note view mode">
               <button
-                key={b.bundle_id}
                 type="button"
-                className={`filter-chip${selectedBundleId === b.bundle_id ? " is-active" : ""}`}
-                onClick={() => handleSelectPreset(b)}
+                data-testid="note-tab-edit"
+                className={`mode-btn${noteViewMode === "edit" ? " is-active" : ""}`}
+                onClick={() => setNoteViewMode("edit")}
               >
-                {bundleTitle(b)}
+                {t("noteTabEdit")}
               </button>
-            ))}
-            <button
-              type="button"
-              className="filter-chip cb-suggest-btn"
-              disabled={suggestLoading || !patientNote.trim()}
-              onClick={() => void handleAutoSuggest()}
-            >
-              <Wand2 size={12} aria-hidden="true" />
-              <span>{t("cbAutoSuggestBtn")}</span>
-            </button>
-          </div>
-        </div>
-
-        {activePreset && bundleNote(activePreset) && (
-          <div className="cb-clinical-note" role="note">
-            <AlertTriangle size={13} aria-hidden="true" />
-            <span>{bundleNote(activePreset)}</span>
-          </div>
-        )}
-
-        <div className="cb-selected-row">
-          <span className="cb-section-label mono">
-            {t("cbSelectedCalcsLabel")} ({selectedCalcs.length}/{catalog?.max_calculators ?? 6} ·{" "}
-            {t("cbMaxCalcsHint")}):
-          </span>
-          <div className="cb-selected-chips">
-            {selectedCalcs.map((slug) => (
               <button
-                key={slug}
                 type="button"
-                className="cb-calc-pill mono"
-                onClick={() => handleToggleCalc(slug)}
-                title="Click to remove"
+                data-testid="note-tab-spans"
+                disabled={!selectedCard}
+                className={`mode-btn${noteViewMode === "spans" && selectedCard ? " is-active" : ""}`}
+                onClick={() => setNoteViewMode("spans")}
               >
-                {calcName(slug, slug)} ×
+                {t("noteTabSpans")}
               </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="cb-note-box">
-          <textarea
-            className="cb-note-textarea"
-            rows={4}
-            value={patientNote}
-            placeholder={t("cbNotePlaceholder")}
-            onChange={(e) => setPatientNote(e.target.value)}
-            onKeyDown={(e) => {
-              if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-                e.preventDefault();
-                void handleRunBundle();
-              }
-            }}
-          />
-          <div className="cb-composer-footer">
-            <div className="cb-endpoint-meta mono">
-              <span
-                className={`cb-status-dot${liveStatus?.llama_server_reachable ? " is-ok" : ""}`}
-                aria-hidden="true"
-              />
-              <input
-                type="text"
-                className="cb-inline-input mono"
-                value={endpointUrl}
-                onChange={(e) => setEndpointUrl(e.target.value)}
-                aria-label="Endpoint URL"
-                placeholder="http://127.0.0.1:8080"
-              />
-              <input
-                type="text"
-                className="cb-inline-input mono"
-                value={modelId}
-                onChange={(e) => setModelId(e.target.value)}
-                aria-label="Model ID"
-                placeholder="model (optional)"
-              />
-              <select
-                className="cb-inline-select mono"
-                value={preset}
-                onChange={(e) => setPreset(e.target.value as LivePresetName)}
-                aria-label="Verification preset"
-              >
-                <option value="coverage">M3 (repair)</option>
-                <option value="safety">M2 (0 repair)</option>
-              </select>
             </div>
 
+            {samplePresets.length > 0 && noteViewMode === "edit" && (
+              <select
+                className="cb-inline-select ws-sample-select"
+                value=""
+                aria-label={t("cbSamplePlaceholder")}
+                onChange={(e) => {
+                  const found = samplePresets.find((p) => p.case_id === e.target.value);
+                  if (found) {
+                    setPatientNote(found.patient_note);
+                  }
+                }}
+              >
+                <option value="">{t("cbSamplePlaceholder")}</option>
+                {samplePresets.map((p) => (
+                  <option key={p.case_id} value={p.case_id}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            )}
+          </div>
+
+          {noteViewMode === "spans" && selectedCard ? (
+            <div className="ws-spans-embed">
+              <EvidenceNoteViewer
+                detail={selectedCard}
+                calculator={calculatorBySlug.get(selectedCard.calculator_id)}
+                activeFields={activeFields}
+                lockedFields={lockedFields}
+                onHoverFields={setActiveFields}
+                onSelectFields={setLockedFields}
+              />
+            </div>
+          ) : (
+            <textarea
+              className="cb-note-textarea"
+              rows={6}
+              value={patientNote}
+              placeholder={t("cbNotePlaceholder")}
+              onChange={(e) => setPatientNote(e.target.value)}
+              onKeyDown={(e) => {
+                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                  e.preventDefault();
+                  void handleRunBundle();
+                }
+              }}
+            />
+          )}
+
+          <div className="cb-presets-row">
+            <span className="cb-section-label mono">
+              <Layers size={12} aria-hidden="true" /> {t("cbPresetsLabel")}
+            </span>
+            <div className="cb-chip-list">
+              {(catalog?.bundles ?? []).map((b) => (
+                <button
+                  key={b.bundle_id}
+                  type="button"
+                  className={`filter-chip${selectedBundleId === b.bundle_id ? " is-active" : ""}`}
+                  onClick={() => handleSelectPreset(b)}
+                >
+                  {bundleTitle(b)}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="filter-chip cb-suggest-btn"
+                disabled={suggestLoading || !patientNote.trim()}
+                onClick={() => void handleAutoSuggest()}
+              >
+                <Wand2 size={12} aria-hidden="true" />
+                <span>{t("cbAutoSuggestBtn")}</span>
+              </button>
+            </div>
+          </div>
+
+          {activePreset && bundleNote(activePreset) && (
+            <div className="cb-clinical-note" role="note">
+              <AlertTriangle size={13} aria-hidden="true" />
+              <span>{bundleNote(activePreset)}</span>
+            </div>
+          )}
+
+          <div className="cb-selected-row">
+            <div className="cb-selected-chips">
+              {selectedCalcs.map((slug) => (
+                <button
+                  key={slug}
+                  type="button"
+                  className="cb-calc-pill mono"
+                  onClick={() => handleToggleCalc(slug)}
+                  title="Click to remove"
+                >
+                  {calcName(slug, slug)} ×
+                </button>
+              ))}
+              <CalculatorPicker
+                calculators={calculators}
+                selectedSlugs={selectedCalcs}
+                maxSelected={catalog?.max_calculators ?? 6}
+                onToggleSlug={handleToggleCalc}
+                triggerLabel={addCalcLabel}
+              />
+            </div>
+          </div>
+
+          <div className="cb-composer-footer">
+            <span className="mono muted ws-calcs-count">
+              {selectedCalcs.length}/{catalog?.max_calculators ?? 6} · {t("cbMaxCalcsHint")}
+            </span>
             <div className="cb-composer-actions">
               {runningBundle ? (
-                <button type="button" className="btn-danger" onClick={handleStopBundle}>
+                <button
+                  type="button"
+                  className="btn-danger"
+                  data-testid="plane1-stop-btn"
+                  onClick={handleStopBundle}
+                >
                   <Square size={13} aria-hidden="true" />
                   <span>{t("cbStopBtn")}</span>
                 </button>
@@ -612,6 +710,7 @@ export function ChatBundleWorkspace({ calculators }: ChatBundleWorkspaceProps) {
                 <button
                   type="button"
                   className="btn-primary"
+                  data-testid="plane1-run-btn"
                   disabled={!patientNote.trim() || selectedCalcs.length === 0}
                   onClick={() => void handleRunBundle()}
                 >
@@ -621,401 +720,169 @@ export function ChatBundleWorkspace({ calculators }: ChatBundleWorkspaceProps) {
               )}
             </div>
           </div>
-        </div>
 
-        {bundleError && (
-          <div className="export-error" role="alert">
-            {bundleError}
-          </div>
-        )}
+          {bundleError && (
+            <div className="export-error" role="alert">
+              {bundleError}
+            </div>
+          )}
+        </div>
       </section>
 
-      {/* Plane 1: Verified Gate 1-3 Cards & Deterministic Tools */}
-      {(cards.length > 0 || runningBundle) && (
-        <section className="cb-plane1-section" aria-label={t("cbVerifiedPlaneBadge")}>
-          <header className="cb-plane-header">
-            <span className="cb-plane-badge cb-plane-verified mono">
-              <ShieldCheck size={14} aria-hidden="true" />
-              {t("cbVerifiedPlaneBadge")}
-            </span>
-            <div className="cb-plane-actions">
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={cards.length === 0 || runningBundle}
-                onClick={() => setExportOpen(true)}
-              >
-                <FileText size={14} aria-hidden="true" />
-                <span>{t("cbExportBtn")}</span>
-              </button>
-              {!commentaryOpen && (
+      {/* Right Column (60% Desktop / Stacked below on Mobile): Plane 1 + Plane 2 */}
+      <section className="ws-right-col">
+        {cards.length === 0 && !runningBundle ? (
+          <div className="ws-empty-card">
+            <ShieldCheck size={20} className="ws-empty-icon" aria-hidden="true" />
+            <h2 className="ws-empty-title">{t("liveEmptyTitle")}</h2>
+            <p className="muted ws-empty-body">{t("liveEmptyBody")}</p>
+          </div>
+        ) : (
+          <section
+            className="cb-plane1-section"
+            aria-label={t("cbVerifiedPlaneBadge")}
+            data-testid="plane1-container"
+          >
+            <header className="cb-plane-header">
+              <span className="cb-plane-badge cb-plane-verified mono">
+                <ShieldCheck size={14} aria-hidden="true" />
+                {t("cbVerifiedPlaneBadge")}
+              </span>
+              <div className="cb-plane-actions">
                 <button
                   type="button"
-                  className="btn-secondary"
-                  disabled={cards.length === 0 || runningBundle || !bundleRunId}
-                  onClick={() => void handleSendCommentary()}
+                  className="btn-secondary btn-compact"
+                  disabled={cards.length === 0 || runningBundle}
+                  onClick={() => void handleQuickCopyMd()}
                 >
-                  <MessageSquare size={14} aria-hidden="true" />
-                  <span>{t("cbDiscussStartBtn")}</span>
+                  {copiedMd ? <Check size={13} /> : <Copy size={13} />}
+                  <span>{copiedMd ? t("expCopiedBtn") : t("cbCopyMdBtn")}</span>
                 </button>
-              )}
-            </div>
-          </header>
+                {!commentaryOpen && (
+                  <button
+                    type="button"
+                    className="btn-secondary btn-compact"
+                    data-testid="plane2-start-btn"
+                    disabled={cards.length === 0 || runningBundle || !bundleRunId}
+                    onClick={() => setCommentaryOpen(true)}
+                  >
+                    <MessageSquare size={13} aria-hidden="true" />
+                    <span>{t("cbDiscussStartBtn")}</span>
+                  </button>
+                )}
+              </div>
+            </header>
 
-          {conflicts.length > 0 && (
-            <div className="cb-conflict-banner" role="alert">
-              <AlertTriangle size={15} aria-hidden="true" />
-              <div>
-                <strong>{t("cbConflictTitle")}</strong>
-                <ul>
-                  {conflicts.map((c) => (
-                    <li key={c.concept_id} className="mono">
-                      {c.message}
+            {conflicts.length > 0 && (
+              <div
+                className="cb-conflict-banner"
+                role="alert"
+                data-testid="cross-card-conflict-banner"
+              >
+                <AlertTriangle size={15} aria-hidden="true" />
+                <div>
+                  <strong>{t("cbConflictTitle")}</strong>
+                  <ul>
+                    {conflicts.map((c) => (
+                      <li key={c.concept_id} className="mono">
+                        {c.message}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            )}
+
+            <WorkspacePlane1Cards
+              cards={cards}
+              selectedCardId={selectedCard?.calculator_id ?? null}
+              expandedCardId={expandedCardId}
+              runningBundle={runningBundle}
+              runningCalcId={runningCalcId}
+              onSelectCard={(calcId) => {
+                setSelectedCardId(calcId);
+                setActiveFields([]);
+                setLockedFields([]);
+              }}
+              onToggleExpandCard={(calcId) =>
+                setExpandedCardId((prev) => (prev === calcId ? null : calcId))
+              }
+              onInspectInAudit={onInspectInAudit}
+            />
+
+            {expandedCard && (
+              <div className="cb-expanded-detail-single">
+                <VerificationPanel
+                  detail={expandedCard}
+                  calculator={calculatorBySlug.get(expandedCard.calculator_id)}
+                  activeFields={activeFields}
+                  lockedFields={lockedFields}
+                  isOverridden={false}
+                  submittingResume={resumingBundle}
+                  resumeError={resumeError}
+                  onHoverFields={setActiveFields}
+                  onSelectFields={setLockedFields}
+                  onResume={(inputs, allowOverwrite) =>
+                    handleCardResume(expandedCard.calculator_id, inputs, allowOverwrite)
+                  }
+                  onResetReplay={() => {}}
+                />
+              </div>
+            )}
+
+            <WorkspaceResumeDrawer
+              sharedMissing={sharedMissing}
+              missingBoolItems={missingBoolItems}
+              sharedDrafts={sharedDrafts}
+              perCalcBoolDrafts={perCalcBoolDrafts}
+              resumingBundle={resumingBundle}
+              resumeError={resumeError}
+              onChangeSharedDraft={(cid, next) =>
+                setSharedDrafts((prev) => ({ ...prev, [cid]: next }))
+              }
+              onChangeBoolDraft={handleChangeBoolDraft}
+              onApply={() => void handleBundleResume()}
+            />
+
+            <div className="cb-followup-box">
+              <h3 className="cb-followup-title mono">{t("cbFollowUpTitle")}</h3>
+              {followUp.length === 0 ? (
+                <p className="muted">{t("cbFollowUpEmpty")}</p>
+              ) : (
+                <ul className="cb-followup-list">
+                  {followUp.map((item) => (
+                    <li
+                      key={`${item.concept_id ?? item.calculator_ids.join(",")}:${item.field_name}`}
+                    >
+                      <span className="mono">
+                        <strong>{item.field_name}</strong>
+                        {item.canonical_unit ? ` (${item.canonical_unit})` : ""} [
+                        {item.calculator_ids.join(", ")}]
+                      </span>
+                      <span className="muted"> — {item.description}</span>
                     </li>
                   ))}
                 </ul>
-              </div>
-            </div>
-          )}
-
-          {/* Streaming Plane 1 Cards Grid */}
-          <div className="cb-cards-grid">
-            {cards.map((card) => {
-              const isExpanded = expandedCardId === card.calculator_id;
-              return (
-                <article
-                  key={card.calculator_id}
-                  className={`cb-card cb-card-${card.outcome.toLowerCase()}${isExpanded ? " is-selected" : ""}`}
-                >
-                  <div className="cb-card-top">
-                    <span className={`status-badge status-${card.outcome.toLowerCase()}`}>
-                      {card.outcome === "ANSWERED" && <CheckCircle2 size={12} aria-hidden="true" />}
-                      {card.outcome === "PARTIAL" && <AlertTriangle size={12} aria-hidden="true" />}
-                      {card.outcome === "ABSTAIN" && <ShieldOff size={12} aria-hidden="true" />}
-                      {card.outcome}
-                    </span>
-                    <span className="mono muted">{card.calculator_id}</span>
-                  </div>
-                  <h3 className="cb-card-title">
-                    {calcName(card.calculator_id, card.calculator_id)}
-                  </h3>
-                  <div className="cb-card-score mono">
-                    {card.calculated_answer !== null ? (
-                      <strong>{formatNum(card.calculated_answer)}</strong>
-                    ) : card.answer_bounds ? (
-                      <span>
-                        {formatNum(card.provisional_answer)}{" "}
-                        <small className="muted">
-                          [{formatNum(card.answer_bounds.min)} .. {formatNum(card.answer_bounds.max)}]
-                        </small>
-                      </span>
-                    ) : (
-                      <span className="muted">—</span>
-                    )}
-                  </div>
-                  <div className="cb-card-meta mono muted">
-                    <span>
-                      {card.verified_spans.length} spans · {card.unmentioned_fields.length} missing
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className="cb-card-inspect-btn"
-                    onClick={() =>
-                      setExpandedCardId((prev) =>
-                        prev === card.calculator_id ? null : card.calculator_id
-                      )
-                    }
-                  >
-                    {isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-                    <span>{isExpanded ? t("cbHideCardBtn") : t("cbInspectCardBtn")}</span>
-                  </button>
-                </article>
-              );
-            })}
-
-            {runningBundle && runningCalcId && (
-              <article className="cb-card cb-card-loading" aria-live="polite">
-                <div className="cb-card-top">
-                  <span className="pill pill-muted mono">{runningCalcId}</span>
-                </div>
-                <p className="muted mono">{t("cbRunningCard")}</p>
-              </article>
-            )}
-          </div>
-
-          {/* Expanded Full EvidenceNoteViewer + VerificationPanel for selected card */}
-          {expandedCard && (
-            <div className="cb-expanded-detail">
-              <EvidenceNoteViewer
-                detail={expandedCard}
-                calculator={calculatorBySlug.get(expandedCard.calculator_id)}
-                activeFields={activeFields}
-                lockedFields={lockedFields}
-                onHoverFields={setActiveFields}
-                onSelectFields={setLockedFields}
-              />
-              <VerificationPanel
-                detail={expandedCard}
-                calculator={calculatorBySlug.get(expandedCard.calculator_id)}
-                activeFields={activeFields}
-                lockedFields={lockedFields}
-                isOverridden={false}
-                submittingResume={resumingBundle}
-                resumeError={resumeError}
-                onHoverFields={setActiveFields}
-                onSelectFields={setLockedFields}
-                onResume={(inputs, allowOverwrite) =>
-                  handleCardResume(expandedCard.calculator_id, inputs, allowOverwrite)
-                }
-                onResetReplay={() => {}}
-              />
-            </div>
-          )}
-
-          {/* Shared Scalar & Missing Criteria BundleResumeDrawer (0 ms · 0 LLM) */}
-          {(sharedMissing.length > 0 || missingBoolItems.length > 0) && (
-            <div className="cb-resume-drawer">
-              <header className="cb-drawer-header">
-                <span className="mono">
-                  <Sparkles size={13} aria-hidden="true" /> {t("cbResumeDrawerTitle")}
-                </span>
-              </header>
-
-              {resumeError && (
-                <div className="export-error" role="alert">
-                  {resumeError}
-                </div>
               )}
-
-              <div className="cb-resume-grid">
-                {sharedMissing.map((item) => {
-                  const draft = sharedDrafts[item.concept_id] ?? {
-                    value: "",
-                    unit: item.canonical_unit ?? item.accepted_units[0] ?? "",
-                  };
-                  return (
-                    <div key={item.concept_id} className="cb-resume-field">
-                      <label className="mono">
-                        <strong>{item.concept_id}</strong>{" "}
-                        <span className="muted">[{item.calculator_ids.join(", ")}]</span>
-                      </label>
-                      {item.qualifier_en && (
-                        <small className="muted">{item.qualifier_en}</small>
-                      )}
-                      {item.value_type === "enum" ? (
-                        <select
-                          className="cb-inline-select"
-                          value={draft.value}
-                          onChange={(e) =>
-                            setSharedDrafts((prev) => ({
-                              ...prev,
-                              [item.concept_id]: { value: e.target.value, unit: "" },
-                            }))
-                          }
-                        >
-                          <option value="">—</option>
-                          {item.enum_values.map((v) => (
-                            <option key={v} value={v}>
-                              {v}
-                            </option>
-                          ))}
-                        </select>
-                      ) : (
-                        <div className="cb-scalar-inputs">
-                          <input
-                            type="number"
-                            step="any"
-                            className="cb-inline-input mono"
-                            placeholder="value"
-                            value={draft.value}
-                            onChange={(e) =>
-                              setSharedDrafts((prev) => ({
-                                ...prev,
-                                [item.concept_id]: { ...draft, value: e.target.value },
-                              }))
-                            }
-                          />
-                          <select
-                            className="cb-inline-select mono"
-                            value={draft.unit}
-                            onChange={(e) =>
-                              setSharedDrafts((prev) => ({
-                                ...prev,
-                                [item.concept_id]: { ...draft, unit: e.target.value },
-                              }))
-                            }
-                          >
-                            {(item.accepted_units.length > 0
-                              ? item.accepted_units
-                              : [item.canonical_unit ?? "dimensionless"]
-                            ).map((u) => (
-                              <option key={u} value={u}>
-                                {u}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-
-                {missingBoolItems.map((item) => {
-                  const calcId = item.calculator_ids[0];
-                  const val = perCalcBoolDrafts[calcId]?.[item.field_name];
-                  return (
-                    <div key={`${calcId}:${item.field_name}`} className="cb-resume-field">
-                      <span className="mono">
-                        <strong>{item.field_name}</strong>{" "}
-                        <span className="muted">[{calcId}]</span>
-                      </span>
-                      <div className="cb-bool-toggle-row">
-                        <button
-                          type="button"
-                          className={`filter-chip${val === false ? " is-active" : ""}`}
-                          onClick={() =>
-                            setPerCalcBoolDrafts((prev) => ({
-                              ...prev,
-                              [calcId]: { ...(prev[calcId] ?? {}), [item.field_name]: false },
-                            }))
-                          }
-                        >
-                          {t("boolFalse")}
-                        </button>
-                        <button
-                          type="button"
-                          className={`filter-chip${val === true ? " is-active" : ""}`}
-                          onClick={() =>
-                            setPerCalcBoolDrafts((prev) => ({
-                              ...prev,
-                              [calcId]: { ...(prev[calcId] ?? {}), [item.field_name]: true },
-                            }))
-                          }
-                        >
-                          {t("boolTrue")}
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-
-              <div className="cb-drawer-footer">
-                <button
-                  type="button"
-                  className="btn-primary"
-                  disabled={resumingBundle}
-                  onClick={() => void handleBundleResume()}
-                >
-                  <CheckCircle2 size={14} aria-hidden="true" />
-                  <span>{t("cbResumeApplyBtn")}</span>
-                </button>
-              </div>
             </div>
-          )}
+          </section>
+        )}
 
-          {/* Deterministic 0ms Follow-Up Checklist */}
-          <div className="cb-followup-box">
-            <h3 className="cb-followup-title mono">{t("cbFollowUpTitle")}</h3>
-            {followUp.length === 0 ? (
-              <p className="muted">{t("cbFollowUpEmpty")}</p>
-            ) : (
-              <ul className="cb-followup-list">
-                {followUp.map((item) => (
-                  <li key={`${item.concept_id ?? item.calculator_ids.join(",")}:${item.field_name}`}>
-                    <span className="mono">
-                      <strong>{item.field_name}</strong>
-                      {item.canonical_unit ? ` (${item.canonical_unit})` : ""} [
-                      {item.calculator_ids.join(", ")}]
-                    </span>
-                    <span className="muted"> — {item.description}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </section>
-      )}
-
-      {/* Plane 2: Opt-In Unverified AI Commentary (Visually & Architecturally Isolated) */}
-      {commentaryOpen && (
-        <section className="cb-plane2-section" aria-label={t("cbDiscussTitle")}>
-          <header className="cb-plane-header">
-            <span className="cb-plane-badge cb-plane-unverified mono">
-              <AlertTriangle size={14} aria-hidden="true" />
-              {t("cbUnverifiedPlaneBadge")}
-            </span>
-            <label className="cb-deep-think-toggle mono">
-              <input
-                type="checkbox"
-                checked={deepThink}
-                onChange={(e) => setDeepThink(e.target.checked)}
-              />
-              <Brain size={13} aria-hidden="true" />
-              <span>{t("cbDeepThinkLabel")}</span>
-            </label>
-          </header>
-
-          <p className="cb-plane2-notice muted">{t("cbPlane2Notice")}</p>
-
-          {commentaryError && (
-            <div className="export-error" role="alert">
-              {commentaryError}
-            </div>
-          )}
-
-          <div className="cb-chat-thread">
-            {commentaryMessages.map((msg) => (
-              <div key={msg.id} className={`cb-chat-msg cb-chat-${msg.role}`}>
-                {msg.role === "assistant" && msg.reasoning && msg.reasoning.trim() && (
-                  <details className="cb-thought-details">
-                    <summary className="cb-thought-summary mono">
-                      {t("cbThoughtAccordion")}
-                    </summary>
-                    <pre className="cb-thought-pre mono">{msg.reasoning}</pre>
-                  </details>
-                )}
-                <div className="cb-chat-content">
-                  {msg.content || (streamingCommentary && streamingMsgId === msg.id ? "…" : "")}
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="cb-chat-composer">
-            <input
-              type="text"
-              className="cb-chat-input"
-              value={commentaryInput}
-              placeholder={t("cbDiscussPlaceholder")}
-              onChange={(e) => setCommentaryInput(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  void handleSendCommentary();
-                }
-              }}
-            />
-            {streamingCommentary ? (
-              <button type="button" className="btn-danger" onClick={handleStopCommentary}>
-                <Square size={13} aria-hidden="true" />
-                <span>{t("cbStopBtn")}</span>
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="btn-secondary"
-                disabled={!commentaryInput.trim()}
-                onClick={() => void handleSendCommentary()}
-              >
-                <Send size={13} aria-hidden="true" />
-                <span>{t("cbDiscussSendBtn")}</span>
-              </button>
-            )}
-          </div>
-        </section>
-      )}
+        {commentaryOpen && (
+          <WorkspacePlane2Chat
+            messages={commentaryMessages}
+            input={commentaryInput}
+            deepThink={deepThink}
+            streaming={streamingCommentary}
+            streamingMsgId={streamingMsgId}
+            error={commentaryError}
+            onChangeInput={setCommentaryInput}
+            onToggleDeepThink={setDeepThink}
+            onSend={() => void handleSendCommentary()}
+            onStop={handleStopCommentary}
+          />
+        )}
+      </section>
     </div>
   );
 }

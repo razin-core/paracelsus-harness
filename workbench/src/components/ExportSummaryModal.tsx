@@ -3,6 +3,7 @@ import { Check, Copy, Download, FileText, Printer, X } from "lucide-react";
 import { postExportSummary } from "../api/client";
 import { useI18n } from "../i18n";
 import type { CaseDetailResponse, ExportSummaryResponse } from "../types/api";
+import { SimpleMarkdown } from "./SimpleMarkdown";
 
 interface ExportSummaryModalProps {
   open: boolean;
@@ -25,7 +26,7 @@ export function ExportSummaryModal({
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement | null>(null);
 
-  const [redact, setRedact] = useState(false);
+  const [redact, setRedact] = useState(true);
   const [includeUnverified, setIncludeUnverified] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -46,25 +47,37 @@ export function ExportSummaryModal({
   }, [open]);
 
   // Mandatory light-dismiss fallback for browsers without HTMLDialogElement.prototype.closedBy (e.g. Safari)
+  // Requires pointerdown + pointerup outside dialog content box so text-selection drags don't dismiss.
   useEffect(() => {
     const dialog = dialogRef.current;
     if (!dialog || "closedBy" in HTMLDialogElement.prototype) return;
 
-    const handleBackdropClick = (event: MouseEvent) => {
-      if (event.target !== dialog) return;
+    const isOutside = (event: PointerEvent) => {
       const rect = dialog.getBoundingClientRect();
-      const inside =
-        rect.top <= event.clientY &&
-        event.clientY <= rect.top + rect.height &&
-        rect.left <= event.clientX &&
-        event.clientX <= rect.left + rect.width;
-      if (!inside) {
+      return (
+        event.clientX < rect.left ||
+        event.clientX > rect.right ||
+        event.clientY < rect.top ||
+        event.clientY > rect.bottom
+      );
+    };
+    let pressedOutside = false;
+    const onPointerDown = (e: PointerEvent) => {
+      pressedOutside = isOutside(e);
+    };
+    const onPointerUp = (e: PointerEvent) => {
+      if (pressedOutside && isOutside(e)) {
         dialog.close();
       }
+      pressedOutside = false;
     };
 
-    dialog.addEventListener("click", handleBackdropClick);
-    return () => dialog.removeEventListener("click", handleBackdropClick);
+    dialog.addEventListener("pointerdown", onPointerDown);
+    dialog.addEventListener("pointerup", onPointerUp);
+    return () => {
+      dialog.removeEventListener("pointerdown", onPointerDown);
+      dialog.removeEventListener("pointerup", onPointerUp);
+    };
   }, []);
 
   const refreshSummary = useCallback(async () => {
@@ -144,12 +157,21 @@ export function ExportSummaryModal({
             <div className="export-modal-title-row">
               <FileText size={16} aria-hidden="true" />
               <h2 id={titleId}>{t("expModalTitle")}</h2>
+              <span
+                className={`pill mono ${includeUnverified && hasUnverifiedNotes ? "pill-amber" : "pill-muted"}`}
+                data-testid="export-plane2-badge"
+              >
+                {includeUnverified && hasUnverifiedNotes
+                  ? t("expPlane2Included")
+                  : t("expPlane2Excluded")}
+              </span>
             </div>
             <button
               type="button"
               className="icon-btn"
               onClick={onClose}
               aria-label={t("expCloseBtn")}
+              autoFocus
             >
               <X size={16} />
             </button>
@@ -225,7 +247,7 @@ export function ExportSummaryModal({
       {/* Dedicated clean printable A4 report (visible only in @media print) */}
       {summary && (
         <section className="print-summary-sheet" aria-hidden="true">
-          <pre className="print-summary-pre">{summary.content}</pre>
+          <SimpleMarkdown text={summary.content} className="print-summary-md" />
         </section>
       )}
     </>
