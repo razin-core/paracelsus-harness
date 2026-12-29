@@ -252,11 +252,16 @@ export function ChatBundleWorkspace({
           patient_note: patientNote,
           bundle_id: selectedBundleId === "custom" ? null : selectedBundleId,
           calculator_ids: selectedBundleId === "custom" ? selectedCalcs : null,
-          backend: "openai_compat",
+          backend: settings.backend,
           preset: settings.preset,
           temporal_mode: settings.temporalMode,
-          endpoint_url: settings.endpointUrl || undefined,
-          model_id: settings.modelId || undefined,
+          endpoint_url:
+            settings.backend === "openai_compat" ? settings.endpointUrl || undefined : undefined,
+          model_id:
+            settings.backend === "openai_compat" ? settings.modelId || undefined : undefined,
+          litert_model_path:
+            settings.backend === "litert" ? settings.litertModelPath || undefined : undefined,
+          litert_device: settings.backend === "litert" ? settings.litertDevice : undefined,
         },
         (ev) => {
           if (ev.event === "bundle_started") {

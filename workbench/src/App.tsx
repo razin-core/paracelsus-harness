@@ -41,6 +41,7 @@ import type {
   CaseListItem,
   HealthResponse,
   LiveSamplePreset,
+  LocalModelInfo,
   OutcomeType,
   RunSummary,
 } from "./types/api";
@@ -56,14 +57,19 @@ export default function App() {
 
   // Shared Model/Engine Settings (top-bar popover)
   const [engineSettings, setEngineSettings] = useState<EngineSettingsState>({
+    backend: "openai_compat",
     endpointUrl: "http://127.0.0.1:8080",
     modelId: "",
     backendProfile: "auto",
+    litertModelPath: "",
+    litertDevice: "cpu",
     preset: "coverage",
     temporalMode: "admission_baseline",
   });
   const [serverReachable, setServerReachable] = useState(false);
   const [serverStatusText, setServerStatusText] = useState("checking…");
+  const [litertAvailable, setLitertAvailable] = useState(false);
+  const [localModels, setLocalModels] = useState<LocalModelInfo[]>([]);
   const [checkingStatus, setCheckingStatus] = useState(false);
   const [samplePresets, setSamplePresets] = useState<LiveSamplePreset[]>([]);
 
@@ -121,11 +127,20 @@ export default function App() {
       const st = await fetchLiveStatus(urlOverride);
       setServerReachable(st.llama_server_reachable);
       setServerStatusText(st.llama_server_status);
+      setLitertAvailable(st.litert_lm_available);
+      setLocalModels(st.local_models);
       setSamplePresets(st.sample_presets);
-      if (!urlOverride && st.default_endpoint_url) {
+      const firstLitert = st.local_models.find((m) => m.format === "litertlm");
+      if (!urlOverride) {
         setEngineSettings((prev) => ({
           ...prev,
-          endpointUrl: st.default_endpoint_url,
+          endpointUrl: st.default_endpoint_url || prev.endpointUrl,
+          litertModelPath: prev.litertModelPath || firstLitert?.path || "",
+          // Auto-select local LiteRT-LM when llama-server is offline and a .litertlm model is ready
+          backend:
+            !st.llama_server_reachable && st.litert_lm_available && firstLitert
+              ? "litert"
+              : prev.backend,
         }));
       }
     } catch {
@@ -494,6 +509,8 @@ export default function App() {
             onChange={setEngineSettings}
             serverReachable={serverReachable}
             serverStatusText={serverStatusText}
+            litertAvailable={litertAvailable}
+            localModels={localModels}
             checkingStatus={checkingStatus}
             onRecheckStatus={() => void checkLiveEndpoint(engineSettings.endpointUrl)}
           />
