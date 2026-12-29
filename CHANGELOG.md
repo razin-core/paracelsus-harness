@@ -3,6 +3,33 @@
 All notable changes to `paracelsus-harness` are documented in this file.
 Earlier release notes (`v0.4.0`–`v0.4.5`) are published on [GitHub Releases](https://github.com/razin-core/paracelsus-harness/releases).
 
+## [0.5.1] - 2026-12-29
+
+> **Versions:** `__version__ = "0.5.1"` · `workbench = "0.5.1"` · `GUARD_VERSION = "0.3.7"` · `CALCULATOR_VERSION = "0.1.0"` · `PROMPT_VERSION = "0.2.0"` (`prompts.py` SHA-256 unchanged) · `39` verified calculators.
+
+### Workbench UI/UX Redesign (PR #37, `a84acb23`)
+
+- **2-Tab Clinical Workbench Architecture:** Consolidated `Live` and `Chat & Bundles` into a single `Workspace` tab paired with an engineering `Audit / Replay` tab and a compact `SettingsPopover` (`llama-server` / `LiteRT-LM` selector with endpoint auto-detect and `backend_profile` controls).
+- **Responsive Mobile & Desktop Layout:** Mobile-first (`390px`/`360px`) and dense desktop (`1440px`) layout preserving a clear Two-Plane visual boundary (`Plane 1 Verified · Gate 1–3` vs dashed `Plane 2 Unverified AI Commentary`), verified with `0px` horizontal overflow across `18` matrix views (`1440`/`390`/`360` × `EN`/`UK`/`RU` × `Workspace`/`Audit`).
+- **Fail-Closed `Resume Drawer` UX Fix:** Replaced fail-open boolean defaults with 3-state `— | No | Yes` controls (`per_calc_inputs: {}` by default until explicitly selected by the clinician-operator).
+- **Workflow, Safety & Print Polish:** Added unified `Edit Note | Evidence Spans` toggle, searchable `+ Add calculator (39)` picker, in-flight `Run / Ask → Stop` (`AbortController`) swap on active SSE streams, accurate `strict_clinical` status display (no false `zero_fill / False`), zero-dependency XSS-safe `SimpleMarkdown.tsx` (pure React nodes, no `dangerouslySetInnerHTML`, no `<a>` link rendering), and clean `@media print` A4 output hiding inactive tabs.
+
+### Guard Engine (`GUARD_VERSION = "0.3.7"`) & Backend Hardening (PR #38, `c77a73a9`)
+
+- **Cyrillic RU/UK Unit Aliases (`paracelsus_harness/specs/units.json`, `GUARD_VERSION = "0.3.7"`):** Added RU/UK aliases for `respiratory_rate` (`"в минуту"`, `"в мин"`, `"в мин."`, `"/мин"`, `"за хвилину"`, `"за хв"`, `"за хв."`, `"/хв"`, `"дыханий/мин"`, `"дыханий в минуту"`, `"дихань/хв"`, `"дихань за хвилину"`), achieved parity on `heart_rate` (`"уд./мин"`, `"уд./хв"`, `"в минуту"`, `"в мин"`, `"в мин."`, `"за хвилину"`, `"за хв"`, `"за хв."`, `"ударов/мин"`, `"ударов в минуту"`, `"ударів/хв"`, `"ударів за хвилину"`), and filled RU/UK lab alias parity (`"г/Л"` on `hemoglobin`/`fibrinogen`, `"х10^9/л"` / `"10^9/Л"` on `platelets`/`wbc`) while keeping fail-closed `unknown_or_incompatible_unit` rejection on incompatible units (`"кг"`, `"мм рт. ст."`, `"ммоль/л"`). Resolves the live Catch-22 observed on `"ЧДД 28 в минуту"`.
+- **Plane 2 Cyrillic `max_tokens` & `8K` Context Headroom (`paracelsus_harness/ui/commentary.py`):** Raised default `max_tokens` (`512 → 768`) and `MAX_COMMENTARY_TOKENS` (`1024 → 1536`, giving `768 + 256 = 1024` under `Deep Think`), while tightening `MAX_COMMENTARY_HISTORY_CHARS` (`8000 → 6000`) to preserve `~600+` tokens of headroom inside `-c 8192` on 6-card Cyrillic bundles.
+- **SSE Keepalive & Client Parser (`paracelsus_harness/ui/server.py`, `workbench/src/api/client.ts`):** Added `: keepalive\n\n` emission every `10s` with `<= 1s` `request.is_disconnected()` polling and `finally: aclose()` cleanup on both `POST /api/live/bundle/stream` and `POST /api/live/chat/commentary` (preserving `Cache-Control: no-cache`, `Connection: keep-alive`, `X-Accel-Buffering: no`), plus explicit `:`-comment skipping in `consumeSsePost`.
+- **Configurable HTTP Timeout (`PARACELSUS_HTTP_TIMEOUT_SEC`):** Added `resolve_http_timeout_sec()` (default `120.0s`, clamped `[10.0, 600.0]`, safe fallback to `120.0s` on invalid/`NaN`/`inf` values, explicit constructor argument precedence) wired to both Plane 1 (`openai_compat.py`, `server.py`) and Plane 2 (`commentary.py`), documented in [docs/QUICKSTART_LOCAL_Q4.md](docs/QUICKSTART_LOCAL_Q4.md).
+- **Plane 2 `LiteRT-LM` Guard:** Added localized (`EN`/`UK`/`RU`) notice and send disable in Plane 2 when `LiteRT-LM` is active in `SettingsPopover`.
+
+### Validation Summary
+
+- **Offline Unit, Static & Build Checks:** `pytest` (`1017 passed, 1 deselected` `litert_live` marker), `ruff check .` (`0` errors), `mypy paracelsus_harness` (`0` issues across `50` files), `workbench npm run build` PASS, `paracelsus doctor` (`0.5.1` / `0.3.7` / `39`), `run_llama_eval_pipeline.py --dry-run` PASS.
+- **`576`-Trace Deterministic Replay Gate (`GUARD_VERSION = "0.3.7"`):**
+  - `288` `v4` (`Q8_0`) traces (`runs/v0.4.5_stage3/e4b_q8_0/`): **`0 / 288` diffs**, **`FAR = 0.00%`**, **`FDR = 0.00%`**, **`139 / 139 = 100.0%`** selective accuracy.
+  - `288` `v0.4.0` (`Q8_0`) traces (`runs/v0.4.0_stage3/e4b_raw/`): **`0` regressions**, **`FAR = 0.00%`**, **`139 / 140`** selective accuracy (`1` legacy answerable miss `holdout_545`, **`FDR = 1 / 140 = 0.71%`**).
+- **Live Mobile Verification (PR #37, Android + Colab `T4`, `UD-Q4_K_XL`, `0.68 CU`):** Confirmed RU intubation guard (`gcs PARTIAL [10..14]`) and clean Plane 2 `Deep Think` thought/content separation (`0` leaked tags, refusal to prescribe anticoagulant dosage).
+
 ## [0.5.0] - 2026-12-29
 
 > **Versions:** `__version__ = "0.5.0"` · `workbench = "0.5.0"` · `GUARD_VERSION = "0.3.6"` (unchanged) · `CALCULATOR_VERSION = "0.1.0"` · `PROMPT_VERSION = "0.2.0"` (`prompts.py` SHA-256 unchanged) · `39` verified calculators.
