@@ -3,6 +3,31 @@
 All notable changes to `paracelsus-harness` are documented in this file.
 Earlier release notes (`v0.4.0`–`v0.4.5`) are published on [GitHub Releases](https://github.com/razin-core/paracelsus-harness/releases).
 
+## [0.5.0] - 2026-12-29
+
+> **Versions:** `__version__ = "0.5.0"` · `workbench = "0.5.0"` · `GUARD_VERSION = "0.3.6"` (unchanged) · `CALCULATOR_VERSION = "0.1.0"` · `PROMPT_VERSION = "0.2.0"` (`prompts.py` SHA-256 unchanged) · `39` verified calculators.
+
+### Evidence Workbench: Multi-Calculator Bundles, Two-Plane Chat & Deterministic Export
+
+- **UI `absent → present` Resume Fix & Turn-1 Repair Hint (PR #31):**
+  - Added backend `effective_criterion_status` (`present` | `absent` | `not_mentioned`) to `CaseDetailResponse` and `ResumeResponse` in `paracelsus_harness/ui/server.py` computed strictly from accepted final state without mixing rejected Gate 1 turns, preserving extracted `absent` statuses across `[operator_resume]` turns.
+  - Added `workbench/src/utils/criterionStatus.ts`, wired `VerificationPanel.tsx`, `EvidenceNoteViewer.tsx`, `App.tsx`, and `LiveModeWorkspace.tsx`, and removed the fail-open `"present"` fallback (unknown renders neutral `—` with `.crit-unknown`).
+  - Closed the `v0.4.7` backlog item strictly in `paracelsus_harness/guards/grounding.py` (`0` bytes diff in `prompts.py`, `GUARD_VERSION = "0.3.6"` unchanged): clarified the Gate 1 violation message for `bool` fields with `status='present', value=false` to direct `status='absent', value=false` with the same verbatim `raw_quote` (without mentioning `not_mentioned`), covered by a 2-turn `live_v046_heart_normal_ctrl_02` regression test (both Turn-1 repair → `ANSWERED 3.0` and fail-closed repeat → `ABSTAIN`).
+  - Added [docs/QUICKSTART_LOCAL_Q4.md](docs/QUICKSTART_LOCAL_Q4.md) for local 8–16 GB RAM consumer PCs (`UD-Q4_K_XL` / `Q4_K_M`, safe `--reasoning off --reasoning-budget 0` default, plus optional GPU `Deep Think` profile).
+- **Multi-Calculator Bundle Orchestrator, Canonical Scalars, SSE, Export & Plane 2 API (PR #32):**
+  - Hardened Plane 1 `OpenAICompatibleAdapter` (`paracelsus_harness/adapters/openai_compat.py`) to send `reasoning_budget_tokens: 0` and `thinking_budget_tokens: 0` alongside `chat_template_kwargs: {"enable_thinking": False}` strictly when `backend_profile == "llama_server"`, plus a defensive `reasoning_content` leak warning / fail-closed guard.
+  - Added `paracelsus_harness/bundles.py`: preset clinical bundles (`afib_anticoag`, `sepsis_icu`, `cardio_chest_pain`, `renal_electrolytes` — excluding `ckd_epi_2021_cr` from acute renal presets with an explicit steady-state clinical note), typed `CANONICAL_SCALAR_CONCEPTS` allowlist mapped by `(calculator_id, param_name)` (zero booleans, zero `clinical_judgment`, no serum/urine collision in `fena`), `0 ms` `cross_card_scalar_conflict` detector, `0 ms` follow-up checklist, synchronous `0 ms` `resume_bundle_with_operator_inputs()` enforcing explicit `{"value", "unit"}` for SI-safe Gate 2–3 conversion, and RAM-only `InMemoryBundleStore` (LRU `50`, TTL `2h`, zero PHI written to disk).
+  - Added `paracelsus_harness/export.py` (`render_clinical_summary`, `0 ms` / `0 LLM`, `markdown` / `plain_text`, `EN`/`UK`/`RU`, SHA-256 quote redaction, strict opt-in Plane 2 warning isolation).
+  - Added `paracelsus_harness/ui/commentary.py` and FastAPI routes `GET /api/bundles`, `POST /api/live/bundle/stream` (SSE with `request.is_disconnected()` cancellation and `X-Accel-Buffering: no`), `POST /api/bundle/resume`, `POST /api/export/summary`, and opt-in Plane 2 `POST /api/live/chat/commentary` (read-only frozen Plane 1 snapshot, capped 8-turn history, opt-in `deep_think` clamped `64..512`, SSRF-protected).
+- **Workbench `Chat & Bundles` Two-Plane UI & Print-to-PDF (PR #33):**
+  - Added topbar **`Chat & Bundles`** mode (`ChatBundleWorkspace.tsx`), **`ExportSummaryModal.tsx`** (native `<dialog closedby="any">` + Safari fallback, Copy / `.md` / Redact / `Print / PDF` via clean A4 `@media print` CSS), opt-in Plane 2 **`Deep Think (≤ 256 tok · GPU)`** toggle + collapsible native `<details>` thought accordion, and full `EN`/`UK`/`RU` translations.
+
+### Validation Summary (`0 CU`)
+
+- **Offline Unit, Static & Build Checks:** `pytest`, `ruff check .`, `mypy paracelsus_harness` (50 files), `workbench npm run build`, `paracelsus doctor` (`0.5.0` / `0.3.6` / `39`), `run_llama_eval_pipeline.py --dry-run` — **100% PASS**.
+- **Live Browser QA (`chrome-devtools`, `1440×900` Desktop & `390×844` Mobile):** `0` console errors/warnings, `16/16` HTTP `200`, `0` horizontal overflow, verified `Renal & Electrolytes` clinical note and `ExportSummaryModal` normal + redacted modes.
+- **`576`-Trace Deterministic Replay Gate (`0.3.6`):** `288/288` `v4` (`0` diffs, `139/264 ANSWERED`, `FAR = 0.00%`, `FDR = 0.00%`), `288/288` `v0.4.0` (`FAR = 0.00%`, `FDR = 0.00%`).
+
 ## [0.4.6] - 2026-12-28
 
 > **Versions:** `__version__ = "0.4.6"` · `GUARD_VERSION = "0.3.6"` · `CALCULATOR_VERSION = "0.1.0"` · `PROMPT_VERSION = "0.2.0"` (`prompts.py` SHA-256 unchanged) · `39` verified calculators.
