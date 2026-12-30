@@ -132,17 +132,20 @@ jobs:
           rm -rf /tmp/pkg_smoke_venv
           uv venv /tmp/pkg_smoke_venv
           WHEEL_PATH=$(ls "$PWD"/dist/*.whl)
+          EXPECTED_VERSION=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
+          export EXPECTED_VERSION
           uv pip install --python /tmp/pkg_smoke_venv/bin/python "${WHEEL_PATH}[ui]"
           (cd /tmp && /tmp/pkg_smoke_venv/bin/paracelsus doctor | /tmp/pkg_smoke_venv/bin/python -c "
-          import json, sys
+          import json, os, sys
           data = json.load(sys.stdin)
-          assert data['paracelsus_version'] == '0.5.2', data
+          assert data['paracelsus_version'] == os.environ['EXPECTED_VERSION'], data
           assert data['guard_version'] == '0.3.7', data
           assert data['calculators_registered'] == 39, data
           assert all(data['specs_present'].values()), data
           print('Isolated doctor OK:', data['paracelsus_version'], data['guard_version'])
           ")
           (cd /tmp && /tmp/pkg_smoke_venv/bin/python - <<'PY'
+          import os
           from fastapi.testclient import TestClient
           from paracelsus_harness.ui.server import create_app
 
@@ -152,7 +155,7 @@ jobs:
               assert '<div id="root">' in root.text
               doc = client.get("/api/doctor")
               assert doc.status_code == 200, doc.text
-              assert doc.json()["paracelsus_version"] == "0.5.2"
+              assert doc.json()["paracelsus_version"] == os.environ["EXPECTED_VERSION"]
               health = client.get("/api/health")
               assert health.status_code == 200, health.text
           print("Isolated wheel[ui] GET / + /api/doctor + /api/health OK")
