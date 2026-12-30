@@ -6,6 +6,7 @@ import type { LiveBackendName, LivePresetName, LocalModelInfo } from "../types/a
 export type BackendProfileChoice = "auto" | "llama_server" | "openai_strict";
 export type TemporalModeChoice = "admission_baseline" | "latest_current";
 export type LitertDeviceChoice = "cpu" | "gpu" | "npu";
+export type LitertKvPreset = null | 2048 | 4096 | 8192;
 
 export interface EngineSettingsState {
   backend: LiveBackendName;
@@ -14,6 +15,7 @@ export interface EngineSettingsState {
   backendProfile: BackendProfileChoice;
   litertModelPath: string;
   litertDevice: LitertDeviceChoice;
+  litertMaxNumTokens: LitertKvPreset;
   preset: LivePresetName;
   temporalMode: TemporalModeChoice;
 }
@@ -24,6 +26,7 @@ interface SettingsPopoverProps {
   serverReachable: boolean;
   serverStatusText: string;
   litertAvailable: boolean;
+  litertDefaultMaxNumTokens: number;
   localModels: LocalModelInfo[];
   checkingStatus: boolean;
   onRecheckStatus: () => void;
@@ -35,6 +38,7 @@ export function SettingsPopover({
   serverReachable,
   serverStatusText,
   litertAvailable,
+  litertDefaultMaxNumTokens,
   localModels,
   checkingStatus,
   onRecheckStatus,
@@ -160,7 +164,11 @@ export function SettingsPopover({
             <>
               <div className="settings-field">
                 <span className="settings-label mono">{t("liveDeviceLabel")}</span>
-                <div className="segmented-toggle" role="group" aria-label={t("liveDeviceLabel")}>
+                <div
+                  className="segmented-toggle segmented-toggle-3"
+                  role="group"
+                  aria-label={t("liveDeviceLabel")}
+                >
                   {(["cpu", "gpu", "npu"] as const).map((dev) => (
                     <button
                       key={dev}
@@ -174,6 +182,45 @@ export function SettingsPopover({
                   ))}
                 </div>
                 <small className="settings-hint muted">{t("liveDeviceHint")}</small>
+              </div>
+
+              <div className="settings-field" data-testid="litert-kv-selector">
+                <span className="settings-label mono">{t("settingsLitertKvLabel")}</span>
+                <div
+                  className="segmented-toggle segmented-toggle-4"
+                  role="group"
+                  aria-label={t("settingsLitertKvLabel")}
+                >
+                  {(
+                    [
+                      {
+                        val: null as LitertKvPreset,
+                        label: `${t("settingsLitertKvAuto")} (${litertDefaultMaxNumTokens})`,
+                        sub: null,
+                      },
+                      {
+                        val: 2048 as LitertKvPreset,
+                        label: "2048",
+                        sub: t("settingsLitertKvLowRam"),
+                      },
+                      { val: 4096 as LitertKvPreset, label: "4096", sub: null },
+                      { val: 8192 as LitertKvPreset, label: "8192", sub: null },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={String(opt.val)}
+                      type="button"
+                      data-testid={`litert-kv-${opt.val === null ? "auto" : opt.val}`}
+                      aria-pressed={settings.litertMaxNumTokens === opt.val}
+                      className={`seg-btn seg-btn-kv mono${settings.litertMaxNumTokens === opt.val ? " is-active" : ""}`}
+                      onClick={() => update("litertMaxNumTokens", opt.val)}
+                    >
+                      <span>{opt.label}</span>
+                      {opt.sub && <span className="seg-btn-sub">{opt.sub}</span>}
+                    </button>
+                  ))}
+                </div>
+                <small className="settings-hint muted">{t("settingsLitertKvHint")}</small>
               </div>
 
               <label className="settings-field">
@@ -221,7 +268,11 @@ export function SettingsPopover({
 
               <div className="settings-field">
                 <span className="settings-label mono">{t("settingsProfile")}</span>
-                <div className="segmented-toggle" role="group" aria-label={t("settingsProfile")}>
+                <div
+                  className="segmented-toggle segmented-toggle-3"
+                  role="group"
+                  aria-label={t("settingsProfile")}
+                >
                   {(
                     [
                       { id: "auto", label: t("settingsProfileAuto") },

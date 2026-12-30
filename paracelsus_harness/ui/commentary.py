@@ -23,6 +23,11 @@ from typing import Any, Literal
 import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
+from paracelsus_harness.adapters.litert_lm import (
+    MAX_LITERT_MAX_NUM_TOKENS,
+    MIN_LITERT_MAX_NUM_TOKENS,
+    resolve_litert_max_num_tokens,
+)
 from paracelsus_harness.adapters.openai_compat import (
     BackendProfile,
     resolve_backend_profile,
@@ -43,8 +48,14 @@ MAX_REASONING_BUDGET_TOKENS = 512
 MAX_COMMENTARY_HISTORY_TURNS = 8
 MAX_COMMENTARY_HISTORY_CHARS = 6000
 MAX_LITERT_COMMENTARY_HISTORY_CHARS = 3500
+LITERT_LOW_RAM_HISTORY_CHARS = 1200
+LITERT_MID_RAM_HISTORY_CHARS = 3500
+LITERT_HIGH_RAM_HISTORY_CHARS = 6000
 DEFAULT_COMMENTARY_MAX_TOKENS = 768
 MAX_LITERT_COMMENTARY_TOKENS = 512
+LITERT_LOW_RAM_MAX_TOKENS = 384
+LITERT_MID_RAM_MAX_TOKENS = 512
+LITERT_HIGH_RAM_MAX_TOKENS = 768
 MAX_COMMENTARY_TOKENS = 1536
 MIN_COMMENTARY_TOKENS = 64
 _DEFAULT_REASONING_BUDGET_MESSAGE = "\nEnough analysis. Provide the concise answer now.\n"
@@ -79,6 +90,11 @@ class CommentaryRequest(BaseModel):
     backend_profile: BackendProfile | None = None
     litert_model_path: str | None = None
     litert_device: Literal["cpu", "gpu", "npu"] | None = None
+    litert_max_num_tokens: int | None = Field(
+        default=None,
+        ge=MIN_LITERT_MAX_NUM_TOKENS,
+        le=MAX_LITERT_MAX_NUM_TOKENS,
+    )
 
 
 def clamp_reasoning_budget(deep_think: bool, requested_tokens: int) -> int:
@@ -296,18 +312,40 @@ async def stream_openai_commentary_events(
     )
 
 
+def resolve_litert_commentary_limits(max_num_tokens: int | None = None) -> tuple[int, int]:
+    """Scale LiteRT-LM Plane 2 ``(history_chars, max_output_tokens)`` to KV cache budget."""
+    effective_kv = resolve_litert_max_num_tokens(max_num_tokens)
+    if effective_kv <= 2048:
+        return LITERT_LOW_RAM_HISTORY_CHARS, LITERT_LOW_RAM_MAX_TOKENS
+    if effective_kv <= 4096:
+        return LITERT_MID_RAM_HISTORY_CHARS, LITERT_MID_RAM_MAX_TOKENS
+    return LITERT_HIGH_RAM_HISTORY_CHARS, LITERT_HIGH_RAM_MAX_TOKENS
+
+
 def build_litert_commentary_inputs(
     record: BundleRunRecord,
     req: CommentaryRequest,
+    *,
+    max_num_tokens: int | None = None,
 ) -> tuple[str, list[dict[str, Any]], str, int]:
-    """Build conservative LiteRT-LM Plane 2 inputs bounded for 4096-token KV caches.
+    """Build LiteRT-LM Plane 2 inputs dynamically scaled to ``effective_max_num_tokens``.
 
     Returns ``(system_prompt, history_messages, final_user_message, max_output_tokens)``.
     Thinking is always disabled (``enable_thinking=False``) on LiteRT-LM regardless of
     ``req.deep_think``.
     """
+    override_kv = (
+        max_num_tokens
+        if max_num_tokens is not None
+        else (
+            req.litert_max_num_tokens
+            if req.litert_max_num_tokens is not None
+            else record.litert_max_num_tokens
+        )
+    )
+    history_chars, max_tokens_cap = resolve_litert_commentary_limits(override_kv)
     messages = build_commentary_messages(
-        record, req, max_history_chars=MAX_LITERT_COMMENTARY_HISTORY_CHARS
+        record, req, max_history_chars=history_chars
     )
     system_prompt = messages[0]["content"]
     history_messages: list[dict[str, Any]] = [
@@ -315,7 +353,7 @@ def build_litert_commentary_inputs(
         for m in messages[1:-1]
     ]
     final_user_message = messages[-1]["content"]
-    max_output_tokens = min(clamp_max_tokens(req.max_tokens), MAX_LITERT_COMMENTARY_TOKENS)
+    max_output_tokens = min(clamp_max_tokens(req.max_tokens), max_tokens_cap)
     return system_prompt, history_messages, final_user_message, max_output_tokens
 
 

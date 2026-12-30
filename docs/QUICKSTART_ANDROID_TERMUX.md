@@ -101,6 +101,8 @@ trap 'termux-wake-unlock' EXIT
 unset LD_LIBRARY_PATH
 export HF_HUB_DISABLE_XET=1
 export PARACELSUS_HTTP_TIMEOUT_SEC=300
+# Optional KV-cache budget (default 8192, clamped to 2048–16384; use 4096 on 6–8 GB RAM devices):
+# export PARACELSUS_LITERT_MAX_TOKENS=4096
 
 mkdir -p ~/.cache/paracelsus/models
 ln -sf ~/models/*.litertlm ~/.cache/paracelsus/models/ 2>/dev/null || true
@@ -112,7 +114,8 @@ chmod +x ~/start-paracelsus.sh
 ```
 
 - **Security:** Always bind to **`--host 127.0.0.1`**. Never bind `--host 0.0.0.0` on public or shared Wi-Fi networks. Using `--port 8787` also avoids colliding with a local `llama-server` on `:8080`.
-- **Surviving Android LMKD (8 GB RAM + GPU):** Because Android uses Unified RAM (~`5.5–6 GB` combined for Chrome + Uvicorn + 4B weights + OpenCL buffers), minimizing Termux in the background while running GPU inference can trigger Android's Low Memory Killer (`LMKD`). Use **Android Split Screen** (browser on top, Termux visible on bottom) to keep Termux in `foreground` (`VISIBLE_APP_ADJ`), or switch the UI selector to **`Device: CPU`** (`XNNPACK`, `mmap`-backed) for stable background operation.
+- **KV-Cache Budget & Memory Control (`PARACELSUS_LITERT_MAX_TOKENS`):** LiteRT-LM defaults to an `8192`-token KV cache (`PARACELSUS_LITERT_MAX_TOKENS`, clamped to **`2048–16384`**). On `6–8 GB` devices, setting `PARACELSUS_LITERT_MAX_TOKENS=4096` (or choosing **`Auto | 2048 (Low RAM) | 4096 | 8192`** inside the Workbench `Settings` popover) cuts KV-cache RAM footprint and scales Plane 2 chat history automatically. The server also keeps at most one active LiteRT engine in memory (`max_entries=1`), safely closing and releasing the previous model before loading a new model or KV budget.
+- **Surviving Android LMKD & Tab Reloads (8 GB RAM + GPU):** Because Android uses Unified RAM (~`5.5–6 GB` combined for Chrome + Uvicorn + 4B weights + OpenCL buffers), minimizing Termux in the background while running GPU inference can trigger Android's Low Memory Killer (`LMKD`). Use **Android Split Screen** (browser on top, Termux visible on bottom) to keep Termux in `foreground` (`VISIBLE_APP_ADJ`), or switch the UI selector to **`Device: CPU`** (`XNNPACK`, `mmap`-backed) for stable background operation. Engine settings persist in `localStorage` and your active clinical note, completed cards, and Plane 2 chat persist in `sessionStorage` across accidental browser reloads or pull-to-refresh.
 
 ---
 

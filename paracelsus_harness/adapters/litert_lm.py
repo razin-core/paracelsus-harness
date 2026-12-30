@@ -7,6 +7,8 @@ import importlib
 import importlib.metadata
 import json
 import logging
+import math
+import os
 import time
 from pathlib import Path
 from types import ModuleType, TracebackType
@@ -20,6 +22,67 @@ logger = logging.getLogger(__name__)
 LiteRTBackendName = Literal["cpu", "gpu", "npu"]
 _INSTALL_HINT = "LiteRT-LM support requires optional extra: uv sync --extra litert"
 _SHA256_CACHE: dict[tuple[str, int, int], str] = {}
+
+DEFAULT_LITERT_MAX_NUM_TOKENS = 8192
+MIN_LITERT_MAX_NUM_TOKENS = 2048
+MAX_LITERT_MAX_NUM_TOKENS = 16384
+LITERT_MAX_TOKENS_ENV_VAR = "PARACELSUS_LITERT_MAX_TOKENS"
+
+
+def resolve_litert_max_num_tokens(override: int | None = None) -> int:
+    """Resolve LiteRT-LM ``max_num_tokens`` from an explicit override or env var.
+
+    When ``override`` is provided, it must be an integer within ``[2048, 16384]``
+    (otherwise ``ValueError`` is raised). When ``override`` is ``None``, reads
+    ``PARACELSUS_LITERT_MAX_TOKENS``, clamping valid numeric values into
+    ``[2048, 16384]`` and safely falling back to ``8192`` on empty, non-numeric,
+    fractional, or non-finite values.
+    """
+    if override is not None:
+        if isinstance(override, bool) or not isinstance(override, int):
+            raise ValueError(
+                f"litert_max_num_tokens override must be an integer, got {override!r}."
+            )
+        if override < MIN_LITERT_MAX_NUM_TOKENS or override > MAX_LITERT_MAX_NUM_TOKENS:
+            raise ValueError(
+                f"litert_max_num_tokens must be between {MIN_LITERT_MAX_NUM_TOKENS} "
+                f"and {MAX_LITERT_MAX_NUM_TOKENS}, got {override}."
+            )
+        return override
+
+    raw = os.environ.get(LITERT_MAX_TOKENS_ENV_VAR, "").strip()
+    if not raw:
+        return DEFAULT_LITERT_MAX_NUM_TOKENS
+    try:
+        parsed_int = int(raw)
+    except ValueError:
+        # Check whether it is a non-finite float or malformed text and fall back safely.
+        try:
+            parsed_float = float(raw)
+        except ValueError:
+            parsed_float = float("nan")
+        if math.isfinite(parsed_float) and parsed_float.is_integer():
+            parsed_int = int(parsed_float)
+        else:
+            logger.warning(
+                "Ignoring invalid %s=%r; falling back to %d.",
+                LITERT_MAX_TOKENS_ENV_VAR,
+                raw,
+                DEFAULT_LITERT_MAX_NUM_TOKENS,
+            )
+            return DEFAULT_LITERT_MAX_NUM_TOKENS
+
+    clamped = max(MIN_LITERT_MAX_NUM_TOKENS, min(MAX_LITERT_MAX_NUM_TOKENS, parsed_int))
+    if clamped != parsed_int:
+        logger.warning(
+            "Clamping %s=%d into [%d, %d] -> %d.",
+            LITERT_MAX_TOKENS_ENV_VAR,
+            parsed_int,
+            MIN_LITERT_MAX_NUM_TOKENS,
+            MAX_LITERT_MAX_NUM_TOKENS,
+            clamped,
+        )
+    return clamped
 
 
 def _import_litert_lm() -> ModuleType:

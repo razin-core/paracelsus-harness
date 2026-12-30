@@ -17,6 +17,12 @@ pytest.importorskip("fastapi")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from paracelsus_harness.adapters.litert_lm import (  # noqa: E402
+    DEFAULT_LITERT_MAX_NUM_TOKENS,
+    MAX_LITERT_MAX_NUM_TOKENS,
+    MIN_LITERT_MAX_NUM_TOKENS,
+    resolve_litert_max_num_tokens,
+)
 from paracelsus_harness.adapters.replay import ReplayAdapter  # noqa: E402
 from paracelsus_harness.bundles import BundleRunRecord, InMemoryBundleStore  # noqa: E402
 from paracelsus_harness.engine import ParacelsusEngine  # noqa: E402
@@ -27,9 +33,14 @@ from paracelsus_harness.ui.commentary import (  # noqa: E402
     CommentaryRequest,
     build_litert_commentary_inputs,
     extract_litert_chunk_text,
+    resolve_litert_commentary_limits,
     stream_litert_commentary_events,
 )
-from paracelsus_harness.ui.server import _LiteRTAdapterCache, create_app  # noqa: E402
+from paracelsus_harness.ui.server import (  # noqa: E402
+    LiteRTEngineBusyError,
+    _LiteRTAdapterCache,
+    create_app,
+)
 
 
 def _make_sample_record(model_path: str) -> BundleRunRecord:
@@ -515,7 +526,7 @@ def test_litert_commentary_history_cap_and_context_overflow_recovery(tmp_path: P
     model_file.write_bytes(b"fake")
     rec = _make_sample_record(str(model_file))
 
-    # 1. History cap strictly bounded by MAX_LITERT_COMMENTARY_HISTORY_CHARS (3500)
+    # 1. History cap strictly bounded by 4096-token budget (3500 chars / 512 tokens)
     long_history = [
         ChatHistoryTurn(role="user" if i % 2 == 0 else "assistant", content=("a" * 1000))
         for i in range(8)
@@ -528,6 +539,7 @@ def test_litert_commentary_history_cap_and_context_overflow_recovery(tmp_path: P
             user_question="Short Q",
             backend="litert",
             max_tokens=1024,
+            litert_max_num_tokens=4096,
         ),
     )
     # hist_msgs[0] is the Plane 1 frozen snapshot; hist_msgs[1:] are trimmed history turns
@@ -600,3 +612,334 @@ def test_litert_commentary_history_cap_and_context_overflow_recovery(tmp_path: P
         assert r2.status_code == 200
         assert '"delta": "Recovered."' in r2.text
         assert "event: commentary_completed" in r2.text
+
+
+def test_resolve_litert_max_num_tokens_env_clamp_and_api_422(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("PARACELSUS_LITERT_MAX_TOKENS", raising=False)
+    assert resolve_litert_max_num_tokens() == DEFAULT_LITERT_MAX_NUM_TOKENS == 8192
+
+    monkeypatch.setenv("PARACELSUS_LITERT_MAX_TOKENS", "4096")
+    assert resolve_litert_max_num_tokens() == 4096
+
+    monkeypatch.setenv("PARACELSUS_LITERT_MAX_TOKENS", "512")
+    assert resolve_litert_max_num_tokens() == MIN_LITERT_MAX_NUM_TOKENS == 2048
+
+    monkeypatch.setenv("PARACELSUS_LITERT_MAX_TOKENS", "99999")
+    assert resolve_litert_max_num_tokens() == MAX_LITERT_MAX_NUM_TOKENS == 16384
+
+    for bad_val in ("abc", "nan", "inf", "-inf", "4096.5", "   "):
+        monkeypatch.setenv("PARACELSUS_LITERT_MAX_TOKENS", bad_val)
+        assert resolve_litert_max_num_tokens() == 8192
+
+    # Explicit override beats env var and validates [2048, 16384]
+    monkeypatch.setenv("PARACELSUS_LITERT_MAX_TOKENS", "4096")
+    assert resolve_litert_max_num_tokens(2048) == 2048
+    with pytest.raises(ValueError):
+        resolve_litert_max_num_tokens(1024)
+    with pytest.raises(ValueError):
+        resolve_litert_max_num_tokens(32768)
+
+    # /api/doctor & /api/live/status expose server default; invalid override returns 422
+    app = create_app(
+        runs_dir=tmp_path / "runs",
+        data_dir=tmp_path / "data",
+        static_dir=tmp_path / "no_static",
+    )
+    with TestClient(app) as tc:
+        doc_resp = tc.get("/api/doctor")
+        assert doc_resp.status_code == 200
+        assert doc_resp.json()["litert_default_max_num_tokens"] == 4096
+
+        st_resp = tc.get("/api/live/status")
+        assert st_resp.status_code == 200
+        assert st_resp.json()["litert_default_max_num_tokens"] == 4096
+
+        bad_run = tc.post(
+            "/api/live/run",
+            json={
+                "patient_note": "BP 120/80 mmHg.",
+                "calculator_id": "map",
+                "backend": "litert",
+                "litert_max_num_tokens": 512,
+            },
+        )
+        assert bad_run.status_code == 422
+
+        bad_comm = tc.post(
+            "/api/live/chat/commentary",
+            json={
+                "bundle_run_id": "bundle_x",
+                "backend": "litert",
+                "litert_max_num_tokens": 99999,
+            },
+        )
+        assert bad_comm.status_code == 422
+
+
+def test_litert_cache_eviction_max_entries_one_and_busy_409(tmp_path: Path) -> None:
+    m1 = tmp_path / "m1.litertlm"
+    m2 = tmp_path / "m2.litertlm"
+    m1.write_bytes(b"fake1")
+    m2.write_bytes(b"fake2")
+
+    lifecycle: list[str] = []
+    adapters: dict[tuple[str, str, int], Any] = {}
+
+    class _TrackedAdapter:
+        def __init__(self, label: str) -> None:
+            self.label = label
+            self.closed = False
+
+        def close(self) -> None:
+            self.closed = True
+            lifecycle.append(f"close:{self.label}")
+
+    def builder(path: str, device: str, max_num_tokens: int) -> Any:
+        label = f"{Path(path).stem}:{device}:{max_num_tokens}"
+        lifecycle.append(f"create:{label}")
+        ad = _TrackedAdapter(label)
+        adapters[(path, device, max_num_tokens)] = ad
+        return ad
+
+    cache = _LiteRTAdapterCache(builder=builder, max_entries=1)
+
+    with cache.acquire(str(m1), "cpu", max_num_tokens=8192) as a1:
+        assert a1 is adapters[(str(m1), "cpu", 8192)]
+
+    # Switch model_path -> evicts & closes m1 STRICTLY BEFORE creating m2
+    with cache.acquire(str(m2), "cpu", max_num_tokens=8192) as a2:
+        assert a2 is adapters[(str(m2), "cpu", 8192)]
+
+    # Switch max_num_tokens -> evicts & closes m2:8192 STRICTLY BEFORE creating m2:4096
+    with cache.acquire(str(m2), "cpu", max_num_tokens=4096) as a3:
+        assert a3 is adapters[(str(m2), "cpu", 4096)]
+
+    assert lifecycle == [
+        "create:m1:cpu:8192",
+        "close:m1:cpu:8192",
+        "create:m2:cpu:8192",
+        "close:m2:cpu:8192",
+        "create:m2:cpu:4096",
+    ]
+
+    # While m2:4096 is locked/busy, switching to m1 raises LiteRTEngineBusyError WITHOUT closing
+    held_adapter, held_lock = cache.acquire_locked_for_stream(
+        str(m2), "cpu", max_num_tokens=4096, timeout_sec=0.1
+    )
+    try:
+        with pytest.raises(LiteRTEngineBusyError):
+            with cache.acquire(str(m1), "cpu", max_num_tokens=8192, timeout_sec=0.05):
+                pass
+        assert held_adapter.closed is False  # type: ignore[attr-defined]
+    finally:
+        held_lock.release()
+
+    # HTTP 409 Conflict via /api/live/chat/commentary when another model/KV holds the lock
+    store = InMemoryBundleStore()
+    rec = _make_sample_record(str(m1))
+    store.put(rec)
+    app = create_app(
+        runs_dir=tmp_path / "runs",
+        data_dir=tmp_path / "data",
+        static_dir=tmp_path / "no_static",
+        bundle_store=store,
+        litert_cache=cache,
+        litert_busy_timeout_sec=0.05,
+    )
+    with TestClient(app) as tc:
+        held_adapter2, held_lock2 = cache.acquire_locked_for_stream(
+            str(m2), "cpu", max_num_tokens=4096, timeout_sec=0.1
+        )
+        try:
+            resp = tc.post(
+                "/api/live/chat/commentary",
+                json={
+                    "bundle_run_id": rec.bundle_run_id,
+                    "user_question": "Switch model while busy",
+                    "backend": "litert",
+                    "litert_model_path": str(m1),
+                    "litert_device": "cpu",
+                    "litert_max_num_tokens": 8192,
+                },
+            )
+            assert resp.status_code == 409
+            assert resp.json()["code"] == "engine_busy"
+            assert held_adapter2.closed is False  # type: ignore[attr-defined]
+        finally:
+            held_lock2.release()
+    cache.close_all()
+
+
+def test_litert_plane1_plane2_zero_ping_pong_and_cli_parity(tmp_path: Path) -> None:
+    model_file = tmp_path / "medgemma.litertlm"
+    model_file.write_bytes(b"fake-litertlm")
+
+    valid_map_json = json.dumps(
+        {
+            "extraction_notes": "bp",
+            "parameters": {
+                "sbp": {
+                    "status": "present",
+                    "raw_quote": "BP 120/80 mmHg",
+                    "value": 120.0,
+                    "unit": "mmHg",
+                },
+                "dbp": {
+                    "status": "present",
+                    "raw_quote": "BP 120/80 mmHg",
+                    "value": 80.0,
+                    "unit": "mmHg",
+                },
+            },
+        }
+    )
+
+    events_log: list[tuple[str, int]] = []
+    engine = _FakeEngine(
+        conv_factory=lambda: _FakeConversation(
+            chunks=[{"role": "assistant", "content": [{"type": "text", "text": "No reload."}]}],
+            events_log=events_log,
+        ),
+        events_log=events_log,
+    )
+    created_keys: list[tuple[str, str, int]] = []
+    complete_calls: list[dict[str, Any]] = []
+
+    class _DualPlaneFakeLiteRTAdapter(_FakeLiteRTAdapter):
+        def __init__(self) -> None:
+            super().__init__(engine, events_log)
+            self._replay = ReplayAdapter(responses=[valid_map_json, valid_map_json])
+
+        def complete(
+            self,
+            messages: list[dict[str, str]],
+            *,
+            json_schema: dict[str, Any] | None = None,
+            schema_name: str | None = None,
+            temperature: float = 0.0,
+            max_tokens: int = 1024,
+        ) -> Any:
+            complete_calls.append({"json_schema": json_schema, "max_tokens": max_tokens})
+            return self._replay.complete(
+                messages,
+                json_schema=json_schema,
+                schema_name=schema_name,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+
+    def builder(path: str, device: str, max_num_tokens: int) -> Any:
+        created_keys.append((path, device, max_num_tokens))
+        return _DualPlaneFakeLiteRTAdapter()
+
+    cache = _LiteRTAdapterCache(builder=builder, max_entries=1)
+    app = create_app(
+        runs_dir=tmp_path / "runs",
+        data_dir=tmp_path / "data",
+        static_dir=tmp_path / "no_static",
+        litert_cache=cache,
+    )
+
+    with TestClient(app) as tc:
+        # 1. Plane 1 bundle stream with litert_max_num_tokens=4096
+        b_resp = tc.post(
+            "/api/live/bundle/stream",
+            json={
+                "patient_note": "BP 120/80 mmHg.",
+                "calculator_ids": ["map"],
+                "backend": "litert",
+                "preset": "safety",
+                "litert_model_path": str(model_file),
+                "litert_device": "cpu",
+                "litert_max_num_tokens": 4096,
+            },
+        )
+        assert b_resp.status_code == 200
+        bundle_run_id = ""
+        for line in b_resp.text.splitlines():
+            if line.startswith("data:") and '"bundle_run_id"' in line:
+                bundle_run_id = json.loads(line[5:].strip())["bundle_run_id"]
+                break
+        assert bundle_run_id
+
+        # CLI parity check: litert_lm profile sets include_max_length=False and max_tokens=1024
+        assert len(complete_calls) == 1
+        assert complete_calls[0]["max_tokens"] == 1024
+        notes_props = complete_calls[0]["json_schema"]["properties"]["extraction_notes"]
+        assert "maxLength" not in notes_props
+        assert "minLength" not in notes_props
+
+        # 2. Plane 2 commentary with same litert_max_num_tokens=4096 -> ZERO reload!
+        c_resp = tc.post(
+            "/api/live/chat/commentary",
+            json={
+                "bundle_run_id": bundle_run_id,
+                "user_question": "Discuss MAP",
+                "backend": "litert",
+                "litert_model_path": str(model_file),
+                "litert_device": "cpu",
+                "litert_max_num_tokens": 4096,
+            },
+        )
+        assert c_resp.status_code == 200
+        assert '"delta": "No reload."' in c_resp.text
+
+        # 3. Single-card /api/live/run also shares the exact cache entry & CLI parity
+        r_resp = tc.post(
+            "/api/live/run",
+            json={
+                "patient_note": "BP 120/80 mmHg.",
+                "calculator_id": "map",
+                "backend": "litert",
+                "preset": "safety",
+                "litert_model_path": str(model_file),
+                "litert_device": "cpu",
+                "litert_max_num_tokens": 4096,
+            },
+        )
+        assert r_resp.status_code == 200
+        assert len(complete_calls) == 2
+        assert complete_calls[1]["max_tokens"] == 1024
+        assert "maxLength" not in complete_calls[1]["json_schema"]["properties"]["extraction_notes"]
+
+        # Engine created exactly ONCE across Plane 1 bundle + Plane 2 commentary + /api/live/run
+        assert created_keys == [(str(model_file), "cpu", 4096)]
+
+
+def test_litert_commentary_dynamic_scaling_by_kv_budget(tmp_path: Path) -> None:
+    model_file = tmp_path / "scale.litertlm"
+    model_file.write_bytes(b"fake")
+    rec = _make_sample_record(str(model_file))
+
+    assert resolve_litert_commentary_limits(2048) == (1200, 384)
+    assert resolve_litert_commentary_limits(4096) == (3500, 512)
+    assert resolve_litert_commentary_limits(8192) == (6000, 768)
+    assert resolve_litert_commentary_limits(16384) == (6000, 768)
+
+    long_history = [
+        ChatHistoryTurn(role="user" if i % 2 == 0 else "assistant", content=("x" * 1000))
+        for i in range(8)
+    ]
+
+    for kv_budget, expected_chars, expected_max_out in (
+        (2048, 1200, 384),
+        (4096, 3500, 512),
+        (8192, 6000, 768),
+    ):
+        _sys, hist_msgs, _q, max_out = build_litert_commentary_inputs(
+            rec,
+            CommentaryRequest(
+                bundle_run_id=rec.bundle_run_id,
+                history=long_history,
+                user_question="Q",
+                backend="litert",
+                max_tokens=1024,
+                litert_max_num_tokens=kv_budget,
+            ),
+        )
+        trimmed = hist_msgs[1:]
+        total_chars = sum(len(m["content"][0]["text"]) for m in trimmed)
+        assert total_chars <= expected_chars
+        assert max_out == expected_max_out
