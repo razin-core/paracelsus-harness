@@ -3,6 +3,34 @@
 All notable changes to `paracelsus-harness` are documented in this file.
 Earlier release notes (`v0.4.0`–`v0.4.5`) are published on [GitHub Releases](https://github.com/razin-core/paracelsus-harness/releases).
 
+## [0.5.3] - 2026-12-30
+
+> **Versions:** `__version__ = "0.5.3"` · `workbench = "0.5.3"` · `GUARD_VERSION = "0.3.7"` (unchanged) · `CALCULATOR_VERSION = "0.1.0"` · `PROMPT_VERSION = "0.2.0"` (`prompts.py` SHA-256 unchanged) · `39` verified calculators.
+
+### Android Termux Field Guide (PR #43, `2311784`)
+
+- **Offline Android Quickstart (`docs/QUICKSTART_ANDROID_TERMUX.md`, `README.md`):** Added a reproducible native Bionic Termux (`arm64-v8a`, without `proot-distro`) guide covering honest hardware boundaries (`8 GB` Unified RAM minimum for `medgemma-2-e4b-it.litertlm`), Qualcomm Snapdragon / Adreno OpenCL (`$PREFIX/etc/OpenCL/vendors/adreno.icd` + mandatory `unset LD_LIBRARY_PATH`) vs. portable CPU XNNPACK on ARM Mali / MediaTek Dimensity / Samsung Exynos / Google Tensor, Python 3.14 / PyO3 build flags (`ANDROID_API_LEVEL=24`, `PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1`), `HF_HUB_DISABLE_XET=1` against the Android `rustls-platform-verifier` panic, loopback-only `start-paracelsus.sh` (`--host 127.0.0.1 --port 8787`, `PARACELSUS_HTTP_TIMEOUT_SEC=300`, `termux-wake-lock` + `trap`, Split Screen LMKD survival), and verified Adreno 710 field benchmarks (`33.28s` OpenCL GPU vs. `120.85s` CPU XNNPACK = `3.6×` speedup).
+
+### `LiteRT-LM` Memory, KV-Cache Control & CLI Parity (PR #44, `96370e50`)
+
+- **Configurable KV-Cache Budget (`PARACELSUS_LITERT_MAX_TOKENS`):** Added `resolve_litert_max_num_tokens(override)` in `paracelsus_harness/adapters/litert_lm.py` (default `8192`, clamped to `[2048, 16384]`, safe fallback to `8192` on invalid/non-finite env values; explicit per-request `litert_max_num_tokens` validated with `HTTP 422` outside `[2048, 16384]`) and exposed `litert_default_max_num_tokens` in `/api/doctor` (`/api/health`) and `/api/live/status`.
+- **Safe `max_entries=1` Eviction (`paracelsus_harness/ui/server.py`):** Keyed `_LiteRTAdapterCache` by `(model_path, device, effective_max_num_tokens)` in `OrderedDict` with `max_entries=1` (overrideable via `PARACELSUS_LITERT_CACHE_SIZE`). Eviction acquires `old_entry.engine_lock` with `timeout=2.0s` — returning `HTTP 409 Conflict` (`code: "engine_busy"`) / SSE `bundle_error` without closing an active `Engine` if busy, and executing `entry.closed = True`, `adapter.close()`, `del`, and `gc.collect()` strictly before allocating the next `Engine`.
+- **Zero Ping-Pong Plane 1/2 Sharing, Dynamic Plane 2 Budgets & CLI Parity (`bundles.py`, `commentary.py`, `server.py`):** Propagated `litert_max_num_tokens` through Plane 1 (`LiveRunRequest`, `BundleStreamRequest`, `BundleRunRecord`) and Plane 2 (`CommentaryRequest`) so both planes share one cached `Engine` without reloads; added `resolve_litert_commentary_limits()` (`<= 2048` → `1200 chars / 384 tok`, `<= 4096` → `3500 / 512`, `> 4096` → `6000 / 768`); aligned `ui/server.py` with the `litert_lm` compatibility profile (`include_max_length=False`, `max_tokens=1024`).
+
+### Mobile Workbench UI Fixes & State Persistence (PR #44, `96370e50`)
+
+- **Mobile Layout & Contrast Fixes (`FormulaGatesModal.tsx`, `workbench.css`):** Replaced the nonexistent `--bg-panel` token with `--bg-surface` + `color-scheme: light`, updated `.gate-status-pass/fail/runtime` and `.pill-runtime` to WCAG AA light-theme tokens, switched modal tabs to `.segmented-toggle-3` (single-row `Formula | Dispatch | Gates 1–3`), and hardened `ABSTAIN` card wrapping (`minmax(0, 1fr)`, `min-width: 0`, `overflow-wrap: anywhere` → `0px` horizontal overflow on `360px`, `390px`, `1440px`).
+- **Discrete KV-Cache Selector (`SettingsPopover.tsx`, `i18n.tsx`):** Added `Auto (<default>) | 2048 (Low RAM) | 4096 | 8192` segmented control for `LiteRT-LM` (default `Auto`, omitting `litert_max_num_tokens` when `Auto` is selected) with `EN`/`UK`/`RU` model-reload hints.
+- **Versioned UI State Persistence (`workbench/src/utils/storage.ts`, `App.tsx`, `ChatBundleWorkspace.tsx`):** Persisted non-secret settings allowlist in `localStorage` (`paracelsus.settings.v1`) with priority over auto-detection and active workspace session in `sessionStorage` (`paracelsus.workspace.v1`) with fail-closed `perCalcBoolDrafts` boolean sanitization, ephemeral stream-flag reset on reload, active-stream-only `beforeunload`, `overscroll-behavior-y: contain`, `New Case` session reset button, and non-destructive `404` session-expired recovery (with automatic `Copy MD` fallback to `case_outputs`).
+
+### Validation Summary
+
+- **Offline Unit, Static, Build & Packaging Checks:** `pytest` (`1028 passed, 1 deselected` `litert_live` marker), `ruff check .` (`0` errors), `mypy paracelsus_harness` (`0` issues across `50` files), `workbench npm run build` (`paracelsus-workbench@0.5.3`), `paracelsus doctor` (`0.5.3` / `0.3.7` / `39`), `run_llama_eval_pipeline.py --dry-run` PASS, `uvx twine check --strict` (`PASSED`, `0` warnings).
+- **Chrome DevTools Live QA (`360×800`, `390×844`, `1440×900`):** Verified `0px` horizontal overflow, light `FormulaGatesModal` contrast, 3-tab single row, `overscroll-behavior-y: contain`, `page.reload()` settings + workspace persistence, fail-closed `perCalcBoolDrafts` sanitization, `404` card preservation, and `New Case` clear.
+- **`576`-Trace Deterministic Replay Gate (`GUARD_VERSION = "0.3.7"`):**
+  - `288` `v4` (`Q8_0`) traces (`runs/v0.4.5_stage3/e4b_q8_0/`): **`0 / 288` diffs**, **`FAR = 0.00%`**, **`FDR = 0.00%`**, **`139 / 139 = 100.0%`** selective accuracy.
+  - `288` `v0.4.0` (`Q8_0`) traces (`runs/v0.4.0_stage3/e4b_raw/`): **`0` regressions**, **`FAR = 0.00%`**, **`139 / 140`** selective accuracy (`1` legacy answerable miss `holdout_545`, **`FDR = 1 / 140 = 0.71%`**).
+
 ## [0.5.2] - 2026-12-29
 
 > **Versions:** `__version__ = "0.5.2"` · `workbench = "0.5.2"` · `GUARD_VERSION = "0.3.7"` (unchanged) · `CALCULATOR_VERSION = "0.1.0"` · `PROMPT_VERSION = "0.2.0"` (`prompts.py` SHA-256 unchanged) · `39` verified calculators.
