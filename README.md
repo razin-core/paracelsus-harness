@@ -71,6 +71,7 @@ paracelsus ui --host 127.0.0.1 --port 8080
 *(From a git checkout without prebuilt wheel assets, run `cd workbench && npm install && npm run build && cd ..` before `uv run paracelsus ui`.)*
 
 > **Local 8–16 GB PC Quickstart:** See [docs/QUICKSTART_LOCAL_Q4.md](https://github.com/razin-core/paracelsus-harness/blob/main/docs/QUICKSTART_LOCAL_Q4.md) for 4-bit `UD-Q4_K_XL` / `Q4_K_M` setup, safe deterministic defaults (`--reasoning off --reasoning-budget 0`), and the optional GPU `Deep Think` profile.
+> **Android / Termux Quickstart (Offline Mobile):** See [docs/QUICKSTART_ANDROID_TERMUX.md](https://github.com/razin-core/paracelsus-harness/blob/main/docs/QUICKSTART_ANDROID_TERMUX.md) for native Bionic Termux installation (`pip install "paracelsus-harness[ui,litert]"`), Qualcomm Adreno OpenCL GPU vs. CPU XNNPACK setup, Android LMKD survival, and verified field benchmarks.
 > **Security & Privacy:** `paracelsus ui` binds to `127.0.0.1` by default, blocks non-loopback Live Mode endpoints unless `PARACELSUS_UI_ALLOW_REMOTE=1` is explicitly set, stores active bundle runs strictly in RAM (LRU 50 / TTL 2h, zero PHI written to disk), includes a synthetic demo cohort (`external_ood_cohort.json`) with zero PHI in git, and requires clinician-operator confirmation before entering the workbench.
 
 ## v0.4.0 — Stage 3 Evaluation (2×2 Scaling & Distillation)
