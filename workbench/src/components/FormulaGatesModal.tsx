@@ -314,7 +314,7 @@ export function FormulaGatesModal({
               {/* Right Column: Verified Python source */}
               <section className="formula-col-code">
                 <div className="formula-code-toolbar">
-                  <div className="segmented-toggle compact" role="tablist">
+                  <div className="segmented-toggle segmented-toggle-3 formula-tabs-3" role="tablist">
                     <button
                       type="button"
                       role="tab"

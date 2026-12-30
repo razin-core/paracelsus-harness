@@ -12,6 +12,7 @@ export interface HealthResponse {
   regulatory_disclaimer: string;
   calculators_count: number;
   available_runs: string[];
+  litert_default_max_num_tokens?: number;
 }
 
 export interface CalculatorFieldInfo {
@@ -245,6 +246,7 @@ export interface LiveStatusResponse {
   llama_server_reachable: boolean;
   llama_server_status: string;
   litert_lm_available: boolean;
+  litert_default_max_num_tokens?: number;
   local_models: LocalModelInfo[];
   allow_remote_endpoints: boolean;
   sample_presets: LiveSamplePreset[];
@@ -260,6 +262,7 @@ export interface LiveRunRequestPayload {
   model_id?: string;
   litert_model_path?: string;
   litert_device?: "cpu" | "gpu" | "npu";
+  litert_max_num_tokens?: number;
   temporal_mode?: "admission_baseline" | "latest_current";
 }
 
@@ -396,6 +399,7 @@ export interface BundleStreamRequestPayload {
   model_id?: string;
   litert_model_path?: string;
   litert_device?: "cpu" | "gpu" | "npu";
+  litert_max_num_tokens?: number;
   temporal_mode?: "admission_baseline" | "latest_current";
 }
 
@@ -454,4 +458,5 @@ export interface CommentaryRequestPayload {
   backend_profile?: "llama_server" | "openai_strict";
   litert_model_path?: string;
   litert_device?: "cpu" | "gpu" | "npu";
+  litert_max_num_tokens?: number;
 }

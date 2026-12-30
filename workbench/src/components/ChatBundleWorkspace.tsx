@@ -6,6 +6,7 @@ import {
   Layers,
   MessageSquare,
   Play,
+  RotateCcw,
   ShieldCheck,
   Square,
   Wand2,
@@ -37,6 +38,11 @@ import { VerificationPanel } from "./VerificationPanel";
 import { WorkspacePlane1Cards } from "./WorkspacePlane1Cards";
 import { WorkspacePlane2Chat, type Plane2Message } from "./WorkspacePlane2Chat";
 import { WorkspaceResumeDrawer } from "./WorkspaceResumeDrawer";
+import {
+  clearPersistedWorkspace,
+  loadPersistedWorkspace,
+  savePersistedWorkspace,
+} from "../utils/storage";
 
 export interface WorkspaceExportContext {
   bundleRunId: string | null;
@@ -48,6 +54,8 @@ export interface WorkspaceExportContext {
 interface ChatBundleWorkspaceProps {
   calculators: CalculatorInfo[];
   settings: EngineSettingsState;
+  deepThink: boolean;
+  onChangeDeepThink: (next: boolean) => void;
   samplePresets: LiveSamplePreset[];
   onExportContextChange: (ctx: WorkspaceExportContext) => void;
   onInspectInAudit: (card: CaseDetailResponse) => void;
@@ -56,51 +64,73 @@ interface ChatBundleWorkspaceProps {
 export function ChatBundleWorkspace({
   calculators,
   settings,
+  deepThink,
+  onChangeDeepThink,
   samplePresets,
   onExportContextChange,
   onInspectInAudit,
 }: ChatBundleWorkspaceProps) {
   const { locale, t, calcName } = useI18n();
+  const initialWs = useMemo(() => loadPersistedWorkspace(), []);
+  const hadPersistedWorkspaceRef = useRef<boolean>(initialWs !== null);
+
   const [catalog, setCatalog] = useState<BundlesCatalogResponse | null>(null);
-  const [selectedBundleId, setSelectedBundleId] = useState<string>("afib_anticoag");
-  const [selectedCalcs, setSelectedCalcs] = useState<string[]>([
-    "cha2ds2_vasc",
-    "has_bled",
-    "cockcroft_gault_crcl",
-  ]);
-  const [patientNote, setPatientNote] = useState<string>("");
-  const [noteViewMode, setNoteViewMode] = useState<"edit" | "spans">("edit");
+  const [selectedBundleId, setSelectedBundleId] = useState<string>(
+    initialWs?.selectedBundleId ?? "afib_anticoag"
+  );
+  const [selectedCalcs, setSelectedCalcs] = useState<string[]>(
+    initialWs && initialWs.selectedCalcs.length > 0
+      ? initialWs.selectedCalcs
+      : ["cha2ds2_vasc", "has_bled", "cockcroft_gault_crcl"]
+  );
+  const [patientNote, setPatientNote] = useState<string>(initialWs?.patientNote ?? "");
+  const [noteViewMode, setNoteViewMode] = useState<"edit" | "spans">(
+    initialWs?.noteViewMode ?? "edit"
+  );
   const [suggestLoading, setSuggestLoading] = useState(false);
 
-  // Plane 1 bundle execution state
-  const [bundleRunId, setBundleRunId] = useState<string | null>(null);
+  // Plane 1 bundle execution state (ephemeral flags ALWAYS reset to false on reload)
+  const [bundleRunId, setBundleRunId] = useState<string | null>(
+    initialWs?.bundleRunId ?? null
+  );
   const [runningBundle, setRunningBundle] = useState(false);
   const [runningCalcId, setRunningCalcId] = useState<string | null>(null);
   const [bundleError, setBundleError] = useState<string | null>(null);
-  const [cards, setCards] = useState<CaseDetailResponse[]>([]);
-  const [conflicts, setConflicts] = useState<CrossCardScalarConflict[]>([]);
-  const [sharedMissing, setSharedMissing] = useState<SharedMissingScalarItem[]>([]);
-  const [followUp, setFollowUp] = useState<FollowUpChecklistItem[]>([]);
-  const [selectedCardId, setSelectedCardId] = useState<string | null>(null);
-  const [expandedCardId, setExpandedCardId] = useState<string | null>(null);
+  const [cards, setCards] = useState<CaseDetailResponse[]>(initialWs?.cards ?? []);
+  const [conflicts, setConflicts] = useState<CrossCardScalarConflict[]>(
+    initialWs?.conflicts ?? []
+  );
+  const [sharedMissing, setSharedMissing] = useState<SharedMissingScalarItem[]>(
+    initialWs?.sharedMissing ?? []
+  );
+  const [followUp, setFollowUp] = useState<FollowUpChecklistItem[]>(
+    initialWs?.followUp ?? []
+  );
+  const [selectedCardId, setSelectedCardId] = useState<string | null>(
+    initialWs?.selectedCardId ?? null
+  );
+  const [expandedCardId, setExpandedCardId] = useState<string | null>(
+    initialWs?.expandedCardId ?? null
+  );
   const [activeFields, setActiveFields] = useState<string[]>([]);
   const [lockedFields, setLockedFields] = useState<string[]>([]);
   const [copiedMd, setCopiedMd] = useState(false);
 
-  // Resume drawer drafts (strictly empty by default -> 3-state '— | No | Yes')
+  // Resume drawer drafts (strictly empty by default -> 3-state '— | No | Yes', zero fail-open)
   const [sharedDrafts, setSharedDrafts] = useState<
     Record<string, { value: string; unit: string }>
-  >({});
+  >(initialWs?.sharedDrafts ?? {});
   const [perCalcBoolDrafts, setPerCalcBoolDrafts] = useState<
     Record<string, Record<string, boolean>>
-  >({});
+  >(initialWs?.perCalcBoolDrafts ?? {});
   const [resumingBundle, setResumingBundle] = useState(false);
   const [resumeError, setResumeError] = useState<string | null>(null);
 
   // Plane 2 opt-in commentary state (strictly isolated from Plane 1)
-  const [commentaryOpen, setCommentaryOpen] = useState(false);
-  const [deepThink, setDeepThink] = useState(false);
-  const [commentaryMessages, setCommentaryMessages] = useState<Plane2Message[]>([]);
+  const [commentaryOpen, setCommentaryOpen] = useState(initialWs?.commentaryOpen ?? false);
+  const [commentaryMessages, setCommentaryMessages] = useState<Plane2Message[]>(
+    initialWs?.commentaryMessages ?? []
+  );
   const [commentaryInput, setCommentaryInput] = useState("");
   const [streamingCommentary, setStreamingCommentary] = useState(false);
   const [streamingMsgId, setStreamingMsgId] = useState<string | null>(null);
@@ -108,6 +138,7 @@ export function ChatBundleWorkspace({
 
   const bundleAbortRef = useRef<AbortController | null>(null);
   const commentaryAbortRef = useRef<AbortController | null>(null);
+  const notePersistTimerRef = useRef<number | null>(null);
 
   const calculatorBySlug = useMemo(() => {
     const m = new Map<string, CalculatorInfo>();
@@ -121,7 +152,7 @@ export function ChatBundleWorkspace({
       .then((cat) => {
         if (cancelled) return;
         setCatalog(cat);
-        if (cat.bundles.length > 0) {
+        if (cat.bundles.length > 0 && !hadPersistedWorkspaceRef.current) {
           setSelectedBundleId(cat.bundles[0].bundle_id);
           setSelectedCalcs([...cat.bundles[0].calculator_ids]);
         }
@@ -135,14 +166,131 @@ export function ChatBundleWorkspace({
       cancelled = true;
       bundleAbortRef.current?.abort();
       commentaryAbortRef.current?.abort();
+      if (notePersistTimerRef.current !== null) {
+        window.clearTimeout(notePersistTimerRef.current);
+      }
     };
   }, []);
 
   useEffect(() => {
-    if (samplePresets.length > 0) {
+    if (samplePresets.length > 0 && !hadPersistedWorkspaceRef.current) {
       setPatientNote((prev) => prev || samplePresets[0].patient_note);
     }
   }, [samplePresets]);
+
+  // Immediate sessionStorage persistence for structural state (cards, chat, drafts, bundleRunId)
+  const latestNoteRef = useRef(patientNote);
+  latestNoteRef.current = patientNote;
+  const latestSharedDraftsRef = useRef(sharedDrafts);
+  latestSharedDraftsRef.current = sharedDrafts;
+
+  const persistWorkspaceNow = useCallback(
+    (noteOverride?: string, sharedDraftsOverride?: Record<string, { value: string; unit: string }>) => {
+      savePersistedWorkspace({
+        selectedBundleId,
+        selectedCalcs,
+        patientNote: noteOverride ?? latestNoteRef.current,
+        noteViewMode,
+        bundleRunId,
+        cards,
+        conflicts,
+        sharedMissing,
+        followUp,
+        selectedCardId,
+        expandedCardId,
+        sharedDrafts: sharedDraftsOverride ?? latestSharedDraftsRef.current,
+        perCalcBoolDrafts,
+        commentaryOpen,
+        commentaryMessages,
+      });
+    },
+    [
+      selectedBundleId,
+      selectedCalcs,
+      noteViewMode,
+      bundleRunId,
+      cards,
+      conflicts,
+      sharedMissing,
+      followUp,
+      selectedCardId,
+      expandedCardId,
+      perCalcBoolDrafts,
+      commentaryOpen,
+      commentaryMessages,
+    ]
+  );
+
+  useEffect(() => {
+    persistWorkspaceNow();
+  }, [persistWorkspaceNow]);
+
+  // Debounced (~250ms) sessionStorage persistence for typing in note / scalar drafts
+  useEffect(() => {
+    if (notePersistTimerRef.current !== null) {
+      window.clearTimeout(notePersistTimerRef.current);
+    }
+    notePersistTimerRef.current = window.setTimeout(() => {
+      notePersistTimerRef.current = null;
+      persistWorkspaceNow(patientNote, sharedDrafts);
+    }, 250);
+    return () => {
+      if (notePersistTimerRef.current !== null) {
+        window.clearTimeout(notePersistTimerRef.current);
+        notePersistTimerRef.current = null;
+      }
+    };
+  }, [patientNote, sharedDrafts, persistWorkspaceNow]);
+
+  // Guard accidental reload / tab close STRICTLY while an SSE stream is active
+  useEffect(() => {
+    if (!runningBundle && !streamingCommentary) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", onBeforeUnload);
+    };
+  }, [runningBundle, streamingCommentary]);
+
+  const handleClearSession = () => {
+    bundleAbortRef.current?.abort();
+    commentaryAbortRef.current?.abort();
+    bundleAbortRef.current = null;
+    commentaryAbortRef.current = null;
+    if (notePersistTimerRef.current !== null) {
+      window.clearTimeout(notePersistTimerRef.current);
+      notePersistTimerRef.current = null;
+    }
+    clearPersistedWorkspace();
+    hadPersistedWorkspaceRef.current = true;
+    setRunningBundle(false);
+    setRunningCalcId(null);
+    setStreamingCommentary(false);
+    setStreamingMsgId(null);
+    setResumingBundle(false);
+    setPatientNote("");
+    setNoteViewMode("edit");
+    setBundleRunId(null);
+    setBundleError(null);
+    setResumeError(null);
+    setCommentaryError(null);
+    setCards([]);
+    setConflicts([]);
+    setSharedMissing([]);
+    setFollowUp([]);
+    setSelectedCardId(null);
+    setExpandedCardId(null);
+    setActiveFields([]);
+    setLockedFields([]);
+    setSharedDrafts({});
+    setPerCalcBoolDrafts({});
+    setCommentaryOpen(false);
+    setCommentaryMessages([]);
+    setCommentaryInput("");
+  };
 
   const unverifiedNotesText = useMemo(() => {
     const parts = commentaryMessages
@@ -262,6 +410,10 @@ export function ChatBundleWorkspace({
           litert_model_path:
             settings.backend === "litert" ? settings.litertModelPath || undefined : undefined,
           litert_device: settings.backend === "litert" ? settings.litertDevice : undefined,
+          litert_max_num_tokens:
+            settings.backend === "litert" && settings.litertMaxNumTokens !== null
+              ? settings.litertMaxNumTokens
+              : undefined,
         },
         (ev) => {
           if (ev.event === "bundle_started") {
@@ -297,7 +449,11 @@ export function ChatBundleWorkspace({
               return init;
             });
           } else if (ev.event === "bundle_error") {
-            setBundleError(String(ev.data.message ?? "Bundle execution failed."));
+            if (ev.data.code === "engine_busy") {
+              setBundleError(t("cbPlane2EngineBusy"));
+            } else {
+              setBundleError(String(ev.data.message ?? "Bundle execution failed."));
+            }
           }
         },
         controller.signal
@@ -414,7 +570,16 @@ export function ChatBundleWorkspace({
       setFollowUp(res.follow_up_checklist);
       return true;
     } catch (err) {
-      setResumeError(err instanceof Error ? err.message : "Card resume failed.");
+      const msg = err instanceof Error ? err.message : "Card resume failed.";
+      if (
+        msg.toLowerCase().includes("not found") ||
+        msg.toLowerCase().includes("expired") ||
+        msg.includes("404")
+      ) {
+        setResumeError(t("cbResumeExpiredHint"));
+      } else {
+        setResumeError(msg);
+      }
       return false;
     } finally {
       setResumingBundle(false);
@@ -423,25 +588,31 @@ export function ChatBundleWorkspace({
 
   const handleQuickCopyMd = async () => {
     if (cards.length === 0) return;
+    const fallbackPayload = {
+      case_outputs: cards.map((c) => c.output),
+      patient_note: patientNote,
+      format: "markdown" as const,
+      language: locale,
+      redact: true,
+      include_unverified_notes: false,
+    };
     try {
-      const resp = await postExportSummary(
-        bundleRunId
-          ? {
-              bundle_run_id: bundleRunId,
-              format: "markdown",
-              language: locale,
-              redact: true,
-              include_unverified_notes: false,
-            }
-          : {
-              case_outputs: cards.map((c) => c.output),
-              patient_note: patientNote,
-              format: "markdown",
-              language: locale,
-              redact: true,
-              include_unverified_notes: false,
-            }
-      );
+      let resp;
+      if (bundleRunId) {
+        try {
+          resp = await postExportSummary({
+            bundle_run_id: bundleRunId,
+            format: "markdown",
+            language: locale,
+            redact: true,
+            include_unverified_notes: false,
+          });
+        } catch {
+          resp = await postExportSummary(fallbackPayload);
+        }
+      } else {
+        resp = await postExportSummary(fallbackPayload);
+      }
       await navigator.clipboard.writeText(resp.content);
       setCopiedMd(true);
       window.setTimeout(() => setCopiedMd(false), 1800);
@@ -511,6 +682,10 @@ export function ChatBundleWorkspace({
               : settings.backendProfile,
           litert_model_path: isLitert ? settings.litertModelPath || undefined : undefined,
           litert_device: isLitert ? settings.litertDevice : undefined,
+          litert_max_num_tokens:
+            isLitert && settings.litertMaxNumTokens !== null
+              ? settings.litertMaxNumTokens
+              : undefined,
         },
         (ev) => {
           if (ev.event === "reasoning_delta") {
@@ -540,12 +715,17 @@ export function ChatBundleWorkspace({
         if (typedErr.status === 409 || typedErr.code === "engine_busy") {
           setCommentaryMessages((prev) => prev.filter((m) => m.id !== assistantId));
           setCommentaryError(t("cbPlane2EngineBusy"));
+        } else if (
+          typedErr.status === 404 ||
+          msg.toLowerCase().includes("not found") ||
+          msg.toLowerCase().includes("expired")
+        ) {
+          // Preserve all previously restored cards & chat messages on server restart (404)
+          setCommentaryMessages((prev) => prev.filter((m) => m.id !== assistantId));
+          setCommentaryError(t("cbResumeExpiredHint"));
         } else {
-          setCommentaryError(
-            msg.toLowerCase().includes("not found") || msg.toLowerCase().includes("expired")
-              ? t("cbResumeExpiredHint")
-              : msg
-          );
+          setCommentaryMessages((prev) => prev.filter((m) => m.id !== assistantId));
+          setCommentaryError(msg);
         }
       }
     } finally {
@@ -708,6 +888,18 @@ export function ChatBundleWorkspace({
               {selectedCalcs.length}/{catalog?.max_calculators ?? 6} · {t("cbMaxCalcsHint")}
             </span>
             <div className="cb-composer-actions">
+              {(patientNote.trim() || cards.length > 0 || commentaryMessages.length > 0) && (
+                <button
+                  type="button"
+                  className="btn-secondary btn-compact"
+                  data-testid="workspace-clear-btn"
+                  title={t("wsClearSessionTitle")}
+                  onClick={handleClearSession}
+                >
+                  <RotateCcw size={12} aria-hidden="true" />
+                  <span>{t("wsClearSessionBtn")}</span>
+                </button>
+              )}
               {runningBundle ? (
                 <button
                   type="button"
@@ -892,7 +1084,7 @@ export function ChatBundleWorkspace({
               settings.backend === "litert" ? t("cbDeepThinkLitertHint") : null
             }
             onChangeInput={setCommentaryInput}
-            onToggleDeepThink={setDeepThink}
+            onToggleDeepThink={onChangeDeepThink}
             onSend={() => void handleSendCommentary()}
             onStop={handleStopCommentary}
           />

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ChevronLeft,
   ChevronRight,
@@ -35,6 +35,12 @@ import {
 } from "./components/SettingsPopover";
 import { VerificationPanel } from "./components/VerificationPanel";
 import { LOCALES, useI18n } from "./i18n";
+import {
+  loadPersistedSettings,
+  loadPersistedWorkspace,
+  savePersistedActiveTab,
+  savePersistedSettings,
+} from "./utils/storage";
 import type {
   CalculatorInfo,
   CaseDetailResponse,
@@ -48,30 +54,62 @@ import type {
 
 export default function App() {
   const { locale, setLocale, t } = useI18n();
+  const initialPersistedSettings = useMemo(() => loadPersistedSettings(), []);
+  const initialPersistedWorkspace = useMemo(() => loadPersistedWorkspace(), []);
+  const hasPersistedSettingsRef = useRef<boolean>(initialPersistedSettings !== null);
+
   const [health, setHealth] = useState<HealthResponse | null>(null);
-  const [appMode, setAppMode] = useState<"workspace" | "audit">("workspace");
+  const [appMode, setAppMode] = useState<"workspace" | "audit">(
+    initialPersistedWorkspace?.activeTab ?? "workspace"
+  );
   const [exportOpen, setExportOpen] = useState(false);
   const [calculators, setCalculators] = useState<CalculatorInfo[]>([]);
   const [runs, setRuns] = useState<RunSummary[]>([]);
   const [activeRunId, setActiveRunId] = useState<string>("");
 
-  // Shared Model/Engine Settings (top-bar popover)
-  const [engineSettings, setEngineSettings] = useState<EngineSettingsState>({
-    backend: "openai_compat",
-    endpointUrl: "http://127.0.0.1:8080",
-    modelId: "",
-    backendProfile: "auto",
-    litertModelPath: "",
-    litertDevice: "cpu",
-    preset: "coverage",
-    temporalMode: "admission_baseline",
-  });
+  // Shared Model/Engine Settings (top-bar popover, persisted to localStorage)
+  const [engineSettings, setEngineSettings] = useState<EngineSettingsState>(() => ({
+    backend: initialPersistedSettings?.backend ?? "openai_compat",
+    endpointUrl: initialPersistedSettings?.endpointUrl ?? "http://127.0.0.1:8080",
+    modelId: initialPersistedSettings?.modelId ?? "",
+    backendProfile: initialPersistedSettings?.backendProfile ?? "auto",
+    litertModelPath: initialPersistedSettings?.litertModelPath ?? "",
+    litertDevice: initialPersistedSettings?.litertDevice ?? "cpu",
+    litertMaxNumTokens: initialPersistedSettings?.litertMaxNumTokens ?? null,
+    preset: initialPersistedSettings?.preset ?? "coverage",
+    temporalMode: initialPersistedSettings?.temporalMode ?? "admission_baseline",
+  }));
+  const [deepThinkPref, setDeepThinkPref] = useState<boolean>(
+    initialPersistedSettings?.deepThink ?? false
+  );
   const [serverReachable, setServerReachable] = useState(false);
   const [serverStatusText, setServerStatusText] = useState("checking…");
   const [litertAvailable, setLitertAvailable] = useState(false);
+  const [litertDefaultMaxNumTokens, setLitertDefaultMaxNumTokens] = useState(8192);
   const [localModels, setLocalModels] = useState<LocalModelInfo[]>([]);
   const [checkingStatus, setCheckingStatus] = useState(false);
   const [samplePresets, setSamplePresets] = useState<LiveSamplePreset[]>([]);
+
+  const handleEngineSettingsChange = useCallback((next: EngineSettingsState) => {
+    hasPersistedSettingsRef.current = true;
+    setEngineSettings(next);
+  }, []);
+
+  const handleDeepThinkPrefChange = useCallback((next: boolean) => {
+    hasPersistedSettingsRef.current = true;
+    setDeepThinkPref(next);
+  }, []);
+
+  useEffect(() => {
+    savePersistedSettings(engineSettings, {
+      deepThink: deepThinkPref,
+      language: locale,
+    });
+  }, [engineSettings, deepThinkPref, locale]);
+
+  useEffect(() => {
+    savePersistedActiveTab(appMode);
+  }, [appMode]);
 
   // Workspace export context + Audit handoff
   const [wsExportCtx, setWsExportCtx] = useState<WorkspaceExportContext>({
@@ -128,20 +166,33 @@ export default function App() {
       setServerReachable(st.llama_server_reachable);
       setServerStatusText(st.llama_server_status);
       setLitertAvailable(st.litert_lm_available);
+      if (typeof st.litert_default_max_num_tokens === "number") {
+        setLitertDefaultMaxNumTokens(st.litert_default_max_num_tokens);
+      }
       setLocalModels(st.local_models);
       setSamplePresets(st.sample_presets);
       const firstLitert = st.local_models.find((m) => m.format === "litertlm");
       if (!urlOverride) {
-        setEngineSettings((prev) => ({
-          ...prev,
-          endpointUrl: st.default_endpoint_url || prev.endpointUrl,
-          litertModelPath: prev.litertModelPath || firstLitert?.path || "",
-          // Auto-select local LiteRT-LM when llama-server is offline and a .litertlm model is ready
-          backend:
-            !st.llama_server_reachable && st.litert_lm_available && firstLitert
-              ? "litert"
-              : prev.backend,
-        }));
+        setEngineSettings((prev) => {
+          // Priority: persisted user settings MUST NOT be overwritten by auto-detection.
+          if (hasPersistedSettingsRef.current) {
+            return {
+              ...prev,
+              endpointUrl: prev.endpointUrl || st.default_endpoint_url,
+              litertModelPath: prev.litertModelPath || firstLitert?.path || "",
+            };
+          }
+          return {
+            ...prev,
+            endpointUrl: st.default_endpoint_url || prev.endpointUrl,
+            litertModelPath: prev.litertModelPath || firstLitert?.path || "",
+            // Auto-select local LiteRT-LM only on fresh first load when llama-server is offline
+            backend:
+              !st.llama_server_reachable && st.litert_lm_available && firstLitert
+                ? "litert"
+                : prev.backend,
+          };
+        });
       }
     } catch {
       setServerReachable(false);
@@ -163,6 +214,9 @@ export default function App() {
         ]);
         if (cancelled) return;
         setHealth(h);
+        if (typeof h.litert_default_max_num_tokens === "number") {
+          setLitertDefaultMaxNumTokens(h.litert_default_max_num_tokens);
+        }
         setCalculators(calcs.calculators);
         setRuns(runResp.runs);
         if (runResp.runs.length > 0) {
@@ -506,10 +560,11 @@ export default function App() {
 
           <SettingsPopover
             settings={engineSettings}
-            onChange={setEngineSettings}
+            onChange={handleEngineSettingsChange}
             serverReachable={serverReachable}
             serverStatusText={serverStatusText}
             litertAvailable={litertAvailable}
+            litertDefaultMaxNumTokens={litertDefaultMaxNumTokens}
             localModels={localModels}
             checkingStatus={checkingStatus}
             onRecheckStatus={() => void checkLiveEndpoint(engineSettings.endpointUrl)}
@@ -563,6 +618,8 @@ export default function App() {
         <ChatBundleWorkspace
           calculators={calculators}
           settings={engineSettings}
+          deepThink={deepThinkPref}
+          onChangeDeepThink={handleDeepThinkPrefChange}
           samplePresets={samplePresets}
           onExportContextChange={setWsExportCtx}
           onInspectInAudit={handleInspectWorkspaceCardInAudit}

@@ -770,6 +770,7 @@ class BundleRunRecord:
     model_id: str
     litert_model_path: str | None = None
     litert_device: Literal["cpu", "gpu", "npu"] = "cpu"
+    litert_max_num_tokens: int | None = None
     cards: dict[str, EngineOutput] = field(default_factory=dict)
     created_at_monotonic: float = field(default_factory=time.monotonic)
     created_at_utc: str = field(

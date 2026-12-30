@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import gc
 import importlib.util
+import inspect
 import ipaddress
 import json
 import math
@@ -11,6 +13,7 @@ import os
 import threading
 import time
 import uuid
+from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable, Iterator
 from contextlib import AbstractContextManager, asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass
@@ -34,7 +37,13 @@ from paracelsus_harness import (
     __version__,
 )
 from paracelsus_harness.adapters.base import ModelAdapter
-from paracelsus_harness.adapters.litert_lm import LiteRTAdapter
+from paracelsus_harness.adapters.litert_lm import (
+    DEFAULT_LITERT_MAX_NUM_TOKENS,
+    MAX_LITERT_MAX_NUM_TOKENS,
+    MIN_LITERT_MAX_NUM_TOKENS,
+    LiteRTAdapter,
+    resolve_litert_max_num_tokens,
+)
 from paracelsus_harness.adapters.openai_compat import (
     OpenAICompatibleAdapter,
     resolve_backend_profile,
@@ -58,6 +67,7 @@ from paracelsus_harness.bundles import (
     resume_bundle_with_operator_inputs,
 )
 from paracelsus_harness.calculators.registry import CALCULATOR_SPECS, get_calculator_spec
+from paracelsus_harness.compatibility import get_compatibility_profile
 from paracelsus_harness.engine import ParacelsusEngine
 from paracelsus_harness.eval.external_ood import load_external_ood_cohort
 from paracelsus_harness.eval.grader import grade_prediction
@@ -164,6 +174,7 @@ class HealthResponse(BaseModel):
     regulatory_disclaimer: str
     calculators_count: int
     available_runs: list[str]
+    litert_default_max_num_tokens: int = DEFAULT_LITERT_MAX_NUM_TOKENS
 
 
 class CalculatorFieldInfo(BaseModel):
@@ -456,6 +467,7 @@ class LiveStatusResponse(BaseModel):
     llama_server_reachable: bool
     llama_server_status: str
     litert_lm_available: bool
+    litert_default_max_num_tokens: int = DEFAULT_LITERT_MAX_NUM_TOKENS
     local_models: list[LocalModelInfo] = Field(default_factory=list)
     allow_remote_endpoints: bool = False
     sample_presets: list[LiveSamplePreset] = Field(default_factory=list)
@@ -473,6 +485,11 @@ class LiveRunRequest(BaseModel):
     model_id: str | None = None
     litert_model_path: str | None = None
     litert_device: Literal["cpu", "gpu", "npu"] = "cpu"
+    litert_max_num_tokens: int | None = Field(
+        default=None,
+        ge=MIN_LITERT_MAX_NUM_TOKENS,
+        le=MAX_LITERT_MAX_NUM_TOKENS,
+    )
     temporal_mode: TemporalMode = "admission_baseline"
 
 
@@ -538,6 +555,11 @@ class BundleStreamRequest(BaseModel):
     model_id: str | None = None
     litert_model_path: str | None = None
     litert_device: Literal["cpu", "gpu", "npu"] = "cpu"
+    litert_max_num_tokens: int | None = Field(
+        default=None,
+        ge=MIN_LITERT_MAX_NUM_TOKENS,
+        le=MAX_LITERT_MAX_NUM_TOKENS,
+    )
     temporal_mode: TemporalMode = "admission_baseline"
 
 
@@ -591,6 +613,24 @@ class ExportSummaryResponse(BaseModel):
     content: str
 
 
+DEFAULT_LITERT_CACHE_SIZE = 1
+LITERT_CACHE_SIZE_ENV_VAR = "PARACELSUS_LITERT_CACHE_SIZE"
+
+
+def resolve_litert_cache_size(explicit: int | None = None) -> int:
+    """Resolve LiteRT engine cache capacity (default 1, clamped to [1, 8])."""
+    if explicit is not None:
+        return max(1, min(8, int(explicit)))
+    raw = os.environ.get(LITERT_CACHE_SIZE_ENV_VAR, "").strip()
+    if not raw:
+        return DEFAULT_LITERT_CACHE_SIZE
+    try:
+        parsed = int(raw)
+    except ValueError:
+        return DEFAULT_LITERT_CACHE_SIZE
+    return max(1, min(8, parsed))
+
+
 class LiteRTEngineBusyError(RuntimeError):
     """Raised when a cached LiteRT-LM Engine lock cannot be acquired within timeout."""
 
@@ -599,39 +639,103 @@ class LiteRTEngineBusyError(RuntimeError):
 class _CachedLiteRTEntry:
     adapter: ModelAdapter
     engine_lock: threading.Lock
+    closed: bool = False
 
 
 class _LiteRTAdapterCache:
-    """Thread-safe cache for in-process LiteRTAdapter instances keyed by (model_path, device).
+    """Thread-safe LRU cache for in-process LiteRTAdapter instances.
 
-    Each cached adapter owns a dedicated ``engine_lock`` shared across Plane 1 and Plane 2
-    so at most one active Conversation runs per C++ Engine at any instant, and ``close_all()``
-    acquires each ``engine_lock`` before closing the underlying Engine.
+    Keyed by ``(model_path, device, effective_max_num_tokens)`` with default
+    ``max_entries=1`` so switching models or KV-cache budgets evicts and closes
+    the previous ``Engine`` (strictly under ``old_entry.engine_lock`` + ``gc.collect()``)
+    BEFORE allocating the new ``Engine`` (preventing OpenCL OOM and C++ crashes).
     """
 
     def __init__(
         self,
-        builder: Callable[[str, Literal["cpu", "gpu", "npu"]], ModelAdapter] | None = None,
+        builder: Callable[..., ModelAdapter] | None = None,
+        *,
+        max_entries: int | None = None,
     ) -> None:
         self._map_lock = threading.Lock()
-        self._cache: dict[tuple[str, str], _CachedLiteRTEntry] = {}
+        self._cache: OrderedDict[tuple[str, str, int], _CachedLiteRTEntry] = OrderedDict()
         self._builder = builder
+        self._max_entries = resolve_litert_cache_size(max_entries)
+
+    def _invoke_builder(
+        self,
+        model_path: str,
+        device: Literal["cpu", "gpu", "npu"],
+        effective_max_num_tokens: int,
+    ) -> ModelAdapter:
+        if self._builder is None:
+            return LiteRTAdapter(
+                model_path=model_path,
+                backend=device,
+                max_num_tokens=effective_max_num_tokens,
+            )
+        try:
+            sig = inspect.signature(self._builder)
+            positional_params = [
+                p
+                for p in sig.parameters.values()
+                if p.kind
+                in {
+                    inspect.Parameter.POSITIONAL_ONLY,
+                    inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                }
+            ]
+            has_varargs = any(
+                p.kind == inspect.Parameter.VAR_POSITIONAL for p in sig.parameters.values()
+            )
+            if has_varargs or len(positional_params) >= 3:
+                return self._builder(model_path, device, effective_max_num_tokens)
+        except (TypeError, ValueError):
+            pass
+        return self._builder(model_path, device)
 
     def _get_or_create_entry(
         self,
         model_path: str,
         device: Literal["cpu", "gpu", "npu"],
+        *,
+        max_num_tokens: int | None = None,
+        busy_timeout_sec: float = 2.0,
     ) -> _CachedLiteRTEntry:
-        key = (model_path, device)
+        effective_max = resolve_litert_max_num_tokens(max_num_tokens)
+        key = (model_path, device, effective_max)
         with self._map_lock:
             entry = self._cache.get(key)
-            if entry is None:
-                if self._builder is not None:
-                    adapter = self._builder(model_path, device)
-                else:
-                    adapter = LiteRTAdapter(model_path=model_path, backend=device)
-                entry = _CachedLiteRTEntry(adapter=adapter, engine_lock=threading.Lock())
-                self._cache[key] = entry
+            if entry is not None and not entry.closed:
+                self._cache.move_to_end(key)
+                return entry
+
+            # Safe eviction strictly BEFORE allocating a new Engine (OpenCL/RAM protection)
+            while len(self._cache) >= self._max_entries:
+                old_key, old_entry = next(iter(self._cache.items()))
+                acquired = old_entry.engine_lock.acquire(
+                    timeout=max(0.0, float(busy_timeout_sec))
+                )
+                if not acquired:
+                    raise LiteRTEngineBusyError(
+                        "Local LiteRT-LM engine is currently busy with another request; "
+                        "cannot switch model or KV-cache budget until it finishes."
+                    )
+                try:
+                    old_entry.closed = True
+                    close_fn = getattr(old_entry.adapter, "close", None)
+                    if callable(close_fn):
+                        with suppress(Exception):
+                            close_fn()
+                    self._cache.pop(old_key, None)
+                finally:
+                    old_entry.engine_lock.release()
+                del old_entry
+                gc.collect()
+
+            adapter = self._invoke_builder(model_path, device, effective_max)
+            entry = _CachedLiteRTEntry(adapter=adapter, engine_lock=threading.Lock())
+            self._cache[key] = entry
             return entry
 
     @contextmanager
@@ -639,19 +743,37 @@ class _LiteRTAdapterCache:
         self,
         model_path: str,
         device: Literal["cpu", "gpu", "npu"],
+        *,
+        max_num_tokens: int | None = None,
+        timeout_sec: float = 2.0,
     ) -> Iterator[ModelAdapter]:
-        entry = self._get_or_create_entry(model_path, device)
-        entry.engine_lock.acquire()
-        try:
-            yield entry.adapter
-        finally:
-            entry.engine_lock.release()
+        while True:
+            entry = self._get_or_create_entry(
+                model_path,
+                device,
+                max_num_tokens=max_num_tokens,
+                busy_timeout_sec=timeout_sec,
+            )
+            acquired = entry.engine_lock.acquire(timeout=max(0.0, float(timeout_sec)))
+            if not acquired:
+                raise LiteRTEngineBusyError(
+                    "Local LiteRT-LM engine is currently busy with another request."
+                )
+            if entry.closed:
+                entry.engine_lock.release()
+                continue
+            try:
+                yield entry.adapter
+            finally:
+                entry.engine_lock.release()
+            return
 
     def acquire_locked_for_stream(
         self,
         model_path: str,
         device: Literal["cpu", "gpu", "npu"],
         *,
+        max_num_tokens: int | None = None,
         timeout_sec: float = 2.0,
     ) -> tuple[ModelAdapter, threading.Lock]:
         """Acquire a cached adapter's ``engine_lock`` with bounded timeout for Plane 2 SSE.
@@ -659,13 +781,22 @@ class _LiteRTAdapterCache:
         Caller owns the acquired ``engine_lock`` upon return and MUST release it strictly
         after closing the active Conversation.
         """
-        entry = self._get_or_create_entry(model_path, device)
-        acquired = entry.engine_lock.acquire(timeout=max(0.0, float(timeout_sec)))
-        if not acquired:
-            raise LiteRTEngineBusyError(
-                "Local LiteRT-LM engine is currently busy with another request."
+        while True:
+            entry = self._get_or_create_entry(
+                model_path,
+                device,
+                max_num_tokens=max_num_tokens,
+                busy_timeout_sec=timeout_sec,
             )
-        return entry.adapter, entry.engine_lock
+            acquired = entry.engine_lock.acquire(timeout=max(0.0, float(timeout_sec)))
+            if not acquired:
+                raise LiteRTEngineBusyError(
+                    "Local LiteRT-LM engine is currently busy with another request."
+                )
+            if entry.closed:
+                entry.engine_lock.release()
+                continue
+            return entry.adapter, entry.engine_lock
 
     def close_all(self) -> None:
         """Close all cached LiteRT adapters after acquiring each per-engine lock."""
@@ -675,12 +806,15 @@ class _LiteRTAdapterCache:
         for entry in entries:
             entry.engine_lock.acquire()
             try:
+                entry.closed = True
                 close_fn = getattr(entry.adapter, "close", None)
                 if callable(close_fn):
                     with suppress(Exception):
                         close_fn()
             finally:
                 entry.engine_lock.release()
+        entries.clear()
+        gc.collect()
 
 
 def _resolve_and_validate_litert_model_path(raw_path: str | None) -> Path:
@@ -917,6 +1051,8 @@ def _resolve_ui_static_dir(
 
 def _make_default_live_adapter_factory(
     litert_cache: _LiteRTAdapterCache,
+    *,
+    busy_timeout_sec: float = 2.0,
 ) -> LiveAdapterFactory:
     def _factory(
         req: LiveRunRequest,
@@ -930,7 +1066,7 @@ def _make_default_live_adapter_factory(
                 timeout_sec=resolve_http_timeout_sec(),
                 backend_profile=resolve_backend_profile(resolved_endpoint),
             )
-        if importlib.util.find_spec("litert_lm") is None:
+        if litert_cache._builder is None and importlib.util.find_spec("litert_lm") is None:
             raise HTTPException(
                 status_code=503,
                 detail=(
@@ -940,9 +1076,22 @@ def _make_default_live_adapter_factory(
                 ),
             )
         model_file = _resolve_and_validate_litert_model_path(req.litert_model_path)
-        return litert_cache.acquire(str(model_file), req.litert_device)
+        return litert_cache.acquire(
+            str(model_file),
+            req.litert_device,
+            max_num_tokens=req.litert_max_num_tokens,
+            timeout_sec=busy_timeout_sec,
+        )
 
     return _factory
+
+
+def _resolve_live_engine_params(backend: LiveBackendName) -> tuple[bool, int]:
+    """Return ``(include_max_length, max_tokens)`` matching CLI compatibility profiles."""
+    if backend == "litert":
+        profile = get_compatibility_profile("litert_lm")
+        return profile.default_include_max_length, profile.default_max_tokens
+    return True, 2048
 
 
 def _summarize_run(run: StoredRun) -> RunSummary:
@@ -1067,10 +1216,14 @@ def create_app(
         h.strip("[]").lower() for h in resolved_allowed_hosts
     )
     active_litert_cache = litert_cache if litert_cache is not None else _LiteRTAdapterCache()
+    resolved_litert_busy_timeout_sec = max(0.0, float(litert_busy_timeout_sec))
     resolved_adapter_factory = (
         adapter_factory
         if adapter_factory is not None
-        else _make_default_live_adapter_factory(active_litert_cache)
+        else _make_default_live_adapter_factory(
+            active_litert_cache,
+            busy_timeout_sec=resolved_litert_busy_timeout_sec,
+        )
     )
     active_bundle_store = bundle_store if bundle_store is not None else InMemoryBundleStore()
     resolved_commentary_stream = (
@@ -1079,7 +1232,6 @@ def create_app(
         else stream_openai_commentary_events
     )
     resolved_keepalive_sec = max(0.01, float(sse_keepalive_sec))
-    resolved_litert_busy_timeout_sec = max(0.0, float(litert_busy_timeout_sec))
     sample_presets = _build_live_sample_presets()
 
     @asynccontextmanager
@@ -1121,6 +1273,7 @@ def create_app(
             regulatory_disclaimer=REGULATORY_DISCLAIMER,
             calculators_count=len(CALCULATOR_SPECS),
             available_runs=[r.run_id for r in runs],
+            litert_default_max_num_tokens=resolve_litert_max_num_tokens(),
         )
 
     @app.get("/api/calculators", response_model=CalculatorsResponse)
@@ -1398,6 +1551,7 @@ def create_app(
             llama_server_reachable=reachable,
             llama_server_status=server_status,
             litert_lm_available=importlib.util.find_spec("litert_lm") is not None,
+            litert_default_max_num_tokens=resolve_litert_max_num_tokens(),
             local_models=_discover_local_models(resolved_models_dir),
             allow_remote_endpoints=resolved_allow_remote,
             sample_presets=sample_presets,
@@ -1425,8 +1579,8 @@ def create_app(
             auto_select_id=auto_select_id,
         )
 
-    @app.post("/api/live/run", response_model=CaseDetailResponse)
-    def post_live_run(payload: LiveRunRequest, request: Request) -> CaseDetailResponse:
+    @app.post("/api/live/run", response_model=None)
+    def post_live_run(payload: LiveRunRequest, request: Request) -> CaseDetailResponse | Response:
         _verify_post_origin(request, allowed_origin_hostnames)
         try:
             spec = get_calculator_spec(payload.calculator_id)
@@ -1451,6 +1605,7 @@ def create_app(
         )
         max_repair_turns = 0 if payload.preset == "safety" else 2
         case_id = f"live_{uuid.uuid4().hex[:8]}"
+        include_max_length, run_max_tokens = _resolve_live_engine_params(payload.backend)
 
         try:
             adapter_cm = resolved_adapter_factory(payload, validated_ep, resolved_model)
@@ -1459,6 +1614,7 @@ def create_app(
                     adapter=adapter,
                     model_id=resolved_model,
                     max_repair_turns=max_repair_turns,
+                    include_max_length=include_max_length,
                     abstain_on_incomplete=payload.abstain_on_incomplete,
                 )
                 out = engine.run_case(
@@ -1468,7 +1624,13 @@ def create_app(
                     temporal_mode=payload.temporal_mode,
                     missing_criterion_policy="strict_clinical",
                     mode="run",
+                    max_tokens=run_max_tokens,
                 )
+        except LiteRTEngineBusyError as exc:
+            return JSONResponse(
+                status_code=status.HTTP_409_CONFLICT,
+                content={"code": "engine_busy", "detail": str(exc)},
+            )
         except HTTPException:
             raise
         except httpx.HTTPError as exc:
@@ -1538,8 +1700,10 @@ def create_app(
             model_id=resolved_model,
             litert_model_path=payload.litert_model_path,
             litert_device=payload.litert_device,
+            litert_max_num_tokens=payload.litert_max_num_tokens,
         )
         active_bundle_store.put(record)
+        include_max_length, run_max_tokens = _resolve_live_engine_params(payload.backend)
 
         def _run_single_calc(calc_id: str) -> EngineOutput:
             live_req = LiveRunRequest(
@@ -1552,6 +1716,7 @@ def create_app(
                 model_id=payload.model_id,
                 litert_model_path=payload.litert_model_path,
                 litert_device=payload.litert_device,
+                litert_max_num_tokens=payload.litert_max_num_tokens,
                 temporal_mode=payload.temporal_mode,
             )
             adapter_cm = resolved_adapter_factory(live_req, validated_ep, resolved_model)
@@ -1560,6 +1725,7 @@ def create_app(
                     adapter=adapter,
                     model_id=resolved_model,
                     max_repair_turns=max_repair_turns,
+                    include_max_length=include_max_length,
                     abstain_on_incomplete=payload.abstain_on_incomplete,
                 )
                 return engine.run_case(
@@ -1569,6 +1735,7 @@ def create_app(
                     temporal_mode=payload.temporal_mode,
                     missing_criterion_policy="strict_clinical",
                     mode="run",
+                    max_tokens=run_max_tokens,
                 )
 
         async def _event_generator() -> AsyncIterator[str]:
@@ -1608,6 +1775,16 @@ def create_app(
                             yield _SSE_KEEPALIVE
                             last_keepalive = now
                     out = await calc_task
+                except LiteRTEngineBusyError as exc:
+                    yield _format_sse(
+                        "bundle_error",
+                        {
+                            "calculator_id": calc_id,
+                            "code": "engine_busy",
+                            "message": str(exc),
+                        },
+                    )
+                    return
                 except httpx.HTTPError as exc:
                     yield _format_sse(
                         "bundle_error",
@@ -1830,11 +2007,17 @@ def create_app(
                 if payload.litert_device is not None
                 else record.litert_device
             )
+            resolved_kv_override = (
+                payload.litert_max_num_tokens
+                if payload.litert_max_num_tokens is not None
+                else record.litert_max_num_tokens
+            )
             try:
                 litert_adapter, engine_lock = await asyncio.to_thread(
                     active_litert_cache.acquire_locked_for_stream,
                     str(model_file),
                     resolved_device,
+                    max_num_tokens=resolved_kv_override,
                     timeout_sec=resolved_litert_busy_timeout_sec,
                 )
             except LiteRTEngineBusyError as exc:
@@ -1847,7 +2030,9 @@ def create_app(
                 )
             try:
                 sys_prompt, hist_msgs, user_msg, max_out = build_litert_commentary_inputs(
-                    record, payload
+                    record,
+                    payload,
+                    max_num_tokens=resolved_kv_override,
                 )
             except Exception:
                 engine_lock.release()

@@ -469,6 +469,12 @@ const TRANSLATIONS = {
     sourceUnavailableWarn: "Python source unavailable in packaged/compiled runtime.",
     liveDeviceHint:
       "CPU is default; GPU/NPU fail fast with a fallback hint to CPU on unsupported hosts.",
+    settingsLitertKvLabel: "KV-Cache Context (tokens)",
+    settingsLitertKvAuto: "Auto",
+    settingsLitertKvLowRam: "Low RAM",
+    settingsLitertKvHint: "Changing KV-cache size reloads the model in memory.",
+    wsClearSessionBtn: "New Case",
+    wsClearSessionTitle: "Clear active clinical note, cards, and chat (keeps Settings)",
     additionalViolationsLabel: "Additional violations",
     targetFieldLabel: "Target field",
 
@@ -494,7 +500,8 @@ const TRANSLATIONS = {
     cbFollowUpEmpty: "All criteria across selected calculators are captured.",
     cbResumeDrawerTitle: "Shared Scalar & Missing Criteria Resume (0 ms · 0 LLM)",
     cbResumeApplyBtn: "Apply (0 ms)",
-    cbResumeExpiredHint: "Bundle session expired in RAM (server restarted or >2h). Re-run bundle to resume.",
+    cbResumeExpiredHint:
+      "Server session expired (restarted or >2h). Restored results stay readable to copy or print — click Run Bundle to resume or continue chat.",
     cbExportBtn: "Export / Print PDF",
     cbDiscussTitle: "Plane 2 · Clinical Discussion (Opt-in · Unverified)",
     cbDiscussStartBtn: "Discuss Case",
@@ -760,6 +767,12 @@ const TRANSLATIONS = {
     sourceUnavailableWarn: "Вихідний код Python недоступний у запакованому рантаймі.",
     liveDeviceHint:
       "CPU обрано за замовчуванням; GPU/NPU завершуються fail-fast із підказкою перейти на CPU.",
+    settingsLitertKvLabel: "Контекст KV-кешу (токени)",
+    settingsLitertKvAuto: "Авто",
+    settingsLitertKvLowRam: "Low RAM",
+    settingsLitertKvHint: "Зміна розміру KV-кешу перезавантажує модель у памʼяті.",
+    wsClearSessionBtn: "Новий кейс",
+    wsClearSessionTitle: "Очистити поточну виписку, картки й чат (Налаштування зберігаються)",
     additionalViolationsLabel: "Додаткові порушення",
     targetFieldLabel: "Цільове поле",
 
@@ -785,7 +798,8 @@ const TRANSLATIONS = {
     cbFollowUpEmpty: "Усі критерії для обраних шкал уже зібрано.",
     cbResumeDrawerTitle: "Дозаповнення спільних скалярів і пропусків (0 мс · 0 LLM)",
     cbResumeApplyBtn: "Перерахувати (0 мс)",
-    cbResumeExpiredHint: "Сесія бандла в RAM застаріла (перезапуск або >2 год). Перезапустіть бандл.",
+    cbResumeExpiredHint:
+      "Серверна сесія застаріла (перезапуск або >2 год). Відновлені картки залишаються на екрані для читання/копіювання — натисніть «Запустити» для продовження чату чи дозаповнення.",
     cbExportBtn: "Експорт / Друк PDF",
     cbDiscussTitle: "Plane 2 · Клінічне обговорення (Опційно · Не верифіковано)",
     cbDiscussStartBtn: "Обговорити кейс",
@@ -1051,6 +1065,12 @@ const TRANSLATIONS = {
     sourceUnavailableWarn: "Исходный код Python недоступен в запакованном рантайме.",
     liveDeviceHint:
       "CPU выбран по умолчанию; GPU/NPU завершаются fail-fast с подсказкой переключиться на CPU.",
+    settingsLitertKvLabel: "Контекст KV-кэша (токены)",
+    settingsLitertKvAuto: "Авто",
+    settingsLitertKvLowRam: "Low RAM",
+    settingsLitertKvHint: "Смена размера KV-кэша перезагружает модель в памяти.",
+    wsClearSessionBtn: "Новый кейс",
+    wsClearSessionTitle: "Очистить текущую выписку, карточки и чат (Настройки сохраняются)",
     additionalViolationsLabel: "Дополнительные нарушения",
     targetFieldLabel: "Целевое поле",
 
@@ -1076,7 +1096,8 @@ const TRANSLATIONS = {
     cbFollowUpEmpty: "Все критерии для выбранных шкал уже собраны.",
     cbResumeDrawerTitle: "Дозаполнение общих скаляров и пропусков (0 мс · 0 LLM)",
     cbResumeApplyBtn: "Пересчитать (0 мс)",
-    cbResumeExpiredHint: "Сессия бандла в RAM истекла (рестарт сервера или >2 ч). Перезапустите бандл.",
+    cbResumeExpiredHint:
+      "Серверная сессия истекла (перезапуск или >2 ч). Восстановленные карточки остаются на экране для чтения/копирования — нажмите «Запустить» для продолжения чата или дозаполнения.",
     cbExportBtn: "Экспорт / Печать PDF",
     cbDiscussTitle: "Plane 2 · Клиническое обсуждение (Опционально · Не верифицировано)",
     cbDiscussStartBtn: "Обсудить кейс",
@@ -1115,6 +1136,16 @@ const I18nContext = createContext<I18nContextValue | null>(null);
 
 function readInitialLocale(): Locale {
   try {
+    const rawSettings = window.localStorage.getItem("paracelsus.settings.v1");
+    if (rawSettings) {
+      const parsed = JSON.parse(rawSettings) as { v?: unknown; language?: unknown };
+      if (
+        parsed?.v === 1 &&
+        (parsed.language === "en" || parsed.language === "uk" || parsed.language === "ru")
+      ) {
+        return parsed.language;
+      }
+    }
     const saved = window.localStorage.getItem(LOCALE_STORAGE_KEY);
     if (saved === "en" || saved === "uk" || saved === "ru") {
       return saved;
