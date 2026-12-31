@@ -27,6 +27,7 @@ def test_build_docs_site_emits_pages_jsonld_sitemap_and_bounds(tmp_path: Path) -
         "assets/banner.svg",
         "sitemap.xml",
         "robots.txt",
+        "google22de59805ac3265c.html",
         "llms.txt",
         ".nojekyll",
     ):
