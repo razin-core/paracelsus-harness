@@ -916,11 +916,17 @@ class ParacelsusEngine:
             if abstain_on_incomplete is None
             else abstain_on_incomplete
         )
+        unfillable_fields = _has_unfillable_partial_fields(
+            spec,
+            final_guard.normalized_params,
+            final_guard.unmentioned_fields,
+        )
         outcome, completeness = _resolve_outcome_and_completeness(
             guard_passed=final_guard.passed,
             unmentioned_fields=final_guard.unmentioned_fields,
             missing_criterion_policy=previous_output.missing_criterion_policy,
             abstain_on_incomplete=effective_abstain,
+            has_unfillable_fields=unfillable_fields,
         )
 
         all_flags = list(final_guard.clinical_flags)

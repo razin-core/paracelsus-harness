@@ -428,6 +428,7 @@ DOMAIN_ANALYTE_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
     "chloride": (
         re.compile(r"\bchloride\b"),
         re.compile(r"\bcl-?(?=\s*(?:[:=\d/(-]|$))"),
+        re.compile(r"\bci-(?=\s*(?:[:=\d/(-]|$))"),
     ),
     "bicarbonate": (
         re.compile(r"\bbicarbonate\b"),

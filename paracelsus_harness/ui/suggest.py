@@ -22,24 +22,29 @@ _SEX_RE = re.compile(
     r"чоловік|жінка|мужчина|женщина|пацієнт|пацієнтка|пациент|пациентка|хворий|хвора|больной|больная)\b"
 )
 _AGE_SELF_RE = re.compile(
-    r"(?:\b|\d)(?:yo|y/o|y\.o\.|year-?old|years?\s+old|yrs?\s+old|"
-    r"лет|года?|років|роки|рік|р\.)(?![^\W\d_])"
+    r"(?P<num>\d{1,4})\s*(?:-|\s)?\s*"
+    r"(?P<unit>yo|y/o|y\.o\.|year-?old|years?\s+old|yrs?\s+old|"
+    r"лет|года?|г\.|років|роки|рік|р\.)(?![^\W\d_])"
 )
+_AGE_CALENDAR_PREFIX_RE = re.compile(r"\b(?:у|в|з|до|від|після)\s+$", re.IGNORECASE)
 _WEIGHT_SELF_RE = re.compile(r"\b\d+(?:[.,]\d+)?\s*(?:kg|kgs|kilograms?|lbs?|pounds?|кг)\b")
 _HEIGHT_SELF_RE = re.compile(
     r"(?:\b\d+(?:[.,]\d+)?\s*(?:cm|centimeters?|centimetres?|meters?|metres?|см)\b"
     r"|\b\d+\s*(?:ft|')\s*\d+(?:\s*(?:in|\"))?)"
 )
 _HR_SELF_RE = re.compile(
-    r"\b\d+(?:[.,]\d+)?\s*(?:bpm|beats\s*(?:/|per)\s*min(?:ute)?|уд/мин|уд/хв)\b"
+    r"\b\d+(?:[.,]\d+)?\s*(?:bpm|beats\s*(?:/|per)\s*min(?:ute)?|уд\.?/мин\.?|уд\.?/хв\.?)\b"
 )
 _RR_SELF_RE = re.compile(
     r"(?:\b\d+(?:[.,]\d+)?\s*(?:breaths\s*(?:/|per)\s*min(?:ute)?)\b"
-    r"|\b(?:чд|чдд)\s*[:=]?\s*\d+)"
+    r"|\b(?:чд|чдр|чдд)\s*[:=\-]?\s*\d+)"
 )
-_BP_SLASH_RE = re.compile(
-    r"\b(?:bp|blood\s+pressure|ад|ат)?\s*\d{2,3}\s*/\s*\d{2,3}\s*(?:mm\s*hg|mmhg|мм\.?\s*рт\.?\s*ст\.?)?\b"
+_BP_SLASH_CANDIDATE_RE = re.compile(
+    r"(?P<prefix>\b(?:bp|blood\s+pressure|ад|ат|тиск|давление)\s*[:=\-]?\s*)?"
+    r"(?<!\d/)(?P<sbp>\d{2,3})\s*/\s*(?P<dbp>\d{2,3})(?!/\d)"
+    r"(?P<suffix>\s*(?:mm\s*hg|mmhg|мм\.?\s*рт\.?\s*ст\.?|мм\s+рт\s+ст))?"
 )
+_GCS_PREFIX_BEFORE_SLASH_RE = re.compile(r"\b(?:gcs|шкг)\s*[:=\-]?\s*$", re.IGNORECASE)
 _TEMP_SELF_RE = re.compile(r"\b\d{2}(?:[.,]\d)?\s*°\s*[cfс]\b")
 
 _CYRILLIC_ANALYTE_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
@@ -55,13 +60,18 @@ _CYRILLIC_ANALYTE_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
     "calcium": (re.compile(r"\bкальц[іи][йюя]\b"),),
     "ast": (re.compile(r"\bаст\b"),),
     "alt": (re.compile(r"\bалт\b"),),
-    "platelets": (re.compile(r"\bтромбоцит\w*\b"),),
+    "platelets": (
+        re.compile(r"\bтромбоцит\w*\b"),
+        re.compile(r"\bтр\.?(?=\s*[:=\-\d])"),
+    ),
     "hemoglobin": (re.compile(r"\bгемоглоб[іи]н\w*\b"),),
     "wbc": (re.compile(r"\bлейкоцит\w*\b"),),
     "mcv": (re.compile(r"\bmcv\b"),),
     "rbc": (re.compile(r"\bеритроцит\w*\b|\bэритроцит\w*\b"),),
     "fibrinogen": (re.compile(r"\bф[іи]бриноген\w*\b"),),
-    "temperature": (re.compile(r"\bтемператур\w*\b|\bt\s*[:=]?\s*\d{2}[.,]\d"),),
+    "temperature": (
+        re.compile(r"\bтемператур\w*\b|(?<![а-яёіїєґa-z])[tт]°?\s*[:=\-]?\s*\d{2}(?:[.,]\d)?"),
+    ),
     "heart_rate": (re.compile(r"\b(?:чсс|пульс)\b"),),
     "tbsa": (re.compile(r"\b(?:опік\w*|ожог\w*|tbsa)\b"),),
     "potassium": (re.compile(r"\bкал[іи][йюя]\b"),),
@@ -82,14 +92,14 @@ _CYRILLIC_ANALYTE_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r"\bтг(?=\s*(?:[:=\d]|$))"),
     ),
     "urine_sodium": (
-        re.compile(r"\bнатр[іи][йюя]\s+(?:у\s+|в\s+)?(?:сечі|моче)\b"),
+        re.compile(r"\bнатр[іи][йюя]\s+(?:у\s+|в\s+)?(?:сечі|моч[еи])\b"),
     ),
     "urine_creatinine": (
-        re.compile(r"\bкреатин[іи]н\w*\s+(?:у\s+|в\s+)?(?:сечі|моче)\b"),
+        re.compile(r"\bкреатин[іи]н\w*\s+(?:у\s+|в\s+)?(?:сечі|моч[еи])\b"),
     ),
     "pt_prolongation": (
         re.compile(r"\bпротромб[іи]нов\w*\s+(?:час\w*|врем\w*)\b"),
-        re.compile(r"\bп[чв](?=\s*(?:[:=\d]|$))"),
+        re.compile(r"\bп[чв]\b"),
     ),
     "qt_interval": (
         re.compile(r"(?:(?:інтервал\w*|интервал\w*)\s+)?\bqt\b"),
@@ -184,6 +194,51 @@ def _compiled_bool_anchor_patterns() -> dict[str, tuple[re.Pattern[str], ...]]:
     return compiled
 
 
+def _has_self_age(norm_note: str) -> bool:
+    """Detect patient age shorthand; reject hours ('24 год.') & calendar years ('2025 р.')."""
+    for m in _AGE_SELF_RE.finditer(norm_note):
+        age_val = int(m.group("num"))
+        if age_val > 125:
+            continue
+        unit = m.group("unit")
+        if unit == "год":
+            after_char = norm_note[m.end() : m.end() + 1]
+            if after_char == "." or age_val % 10 != 1 or age_val % 100 == 11:
+                continue
+            clause_start = (
+                max((norm_note.rfind(sep, 0, m.start()) for sep in ".;!?\n,"), default=-1) + 1
+            )
+            clause_end_cands = [
+                idx for sep in ".;!?\n," if (idx := norm_note.find(sep, m.end())) != -1
+            ]
+            clause_end = min(clause_end_cands, default=len(norm_note))
+            if re.search(r"[іїєґ]", norm_note[clause_start:clause_end]) is not None:
+                continue
+        elif unit in {"р.", "г."}:
+            left = norm_note[max(0, m.start() - 14) : m.start()]
+            if _AGE_CALENDAR_PREFIX_RE.search(left) is not None:
+                continue
+        return True
+    return False
+
+
+def _has_bp_slash(norm_note: str) -> bool:
+    """Detect slash-formatted blood pressure while rejecting dates (12/04/2025) and GCS (15/15)."""
+    for m in _BP_SLASH_CANDIDATE_RE.finditer(norm_note):
+        left = norm_note[max(0, m.start() - 14) : m.start()]
+        if _GCS_PREFIX_BEFORE_SLASH_RE.search(left) is not None:
+            continue
+        sbp = int(m.group("sbp"))
+        dbp = int(m.group("dbp"))
+        has_marker = bool(m.group("prefix") or m.group("suffix"))
+        if has_marker:
+            if 30 <= sbp <= 320 and 10 <= dbp <= 220 and sbp > dbp:
+                return True
+        elif 60 <= sbp <= 300 and 30 <= dbp <= 200 and sbp > dbp:
+            return True
+    return False
+
+
 def _detect_numeric_analytes(norm_note: str) -> set[str]:
     """Detect analytes mentioned with a nearby number, respecting longest-match & specific pairs."""
     detected: set[str] = set()
@@ -220,7 +275,7 @@ def _detect_numeric_analytes(norm_note: str) -> set[str]:
             detected.update(winners)
 
     # Self-identifying unit/format patterns for vitals & anthropometry
-    if _AGE_SELF_RE.search(norm_note):
+    if _has_self_age(norm_note):
         detected.add("age")
     if _WEIGHT_SELF_RE.search(norm_note):
         detected.add("weight")
@@ -230,7 +285,7 @@ def _detect_numeric_analytes(norm_note: str) -> set[str]:
         detected.add("heart_rate")
     if _RR_SELF_RE.search(norm_note):
         detected.add("respiratory_rate")
-    if _BP_SLASH_RE.search(norm_note):
+    if _has_bp_slash(norm_note):
         detected.add("sbp")
         detected.add("dbp")
     if _TEMP_SELF_RE.search(norm_note):
