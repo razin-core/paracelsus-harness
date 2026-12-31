@@ -2,9 +2,11 @@
   <img src="https://raw.githubusercontent.com/razin-core/paracelsus-harness/main/assets/banner.svg" alt="Paracelsus Harness — Deterministic clinical verification for local medical LLMs" width="100%" />
 </p>
 
-# Paracelsus (`paracelsus-harness`)
+# Paracelsus Harness (`paracelsus-harness`)
 
 [![CI](https://github.com/razin-core/paracelsus-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/razin-core/paracelsus-harness/actions/workflows/ci.yml)
+[![Docs](https://img.shields.io/badge/Docs-GitHub%20Pages-0f766e.svg)](https://razin-core.github.io/paracelsus-harness/)
+[![PyPI](https://img.shields.io/pypi/v/paracelsus-harness.svg)](https://pypi.org/project/paracelsus-harness/)
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](https://github.com/razin-core/paracelsus-harness/blob/main/LICENSE)
 [![DOI](https://img.shields.io/badge/DOI-10.5281%2Fzenodo.25334292-blue.svg)](https://doi.org/10.5281/zenodo.25334292)
 
