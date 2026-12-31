@@ -1190,9 +1190,13 @@ def build_site(out_dir: Path, *, today_iso: str | None = None) -> list[str]:
         encoding="utf-8",
     )
 
-    # robots.txt & .nojekyll
+    # robots.txt, Google Search Console verification file & .nojekyll
     (out_dir / "robots.txt").write_text(
         f"User-agent: *\nAllow: /\n\nSitemap: {BASE_URL}/sitemap.xml\n",
+        encoding="utf-8",
+    )
+    (out_dir / "google22de59805ac3265c.html").write_text(
+        "google-site-verification: google22de59805ac3265c.html",
         encoding="utf-8",
     )
     (out_dir / ".nojekyll").write_text("", encoding="utf-8")
