@@ -526,7 +526,8 @@ export default function App() {
         <div className="topbar-left-v051">
           <BrandLogo size={24} />
           <span className="brand-badge desktop-only-pill mono">
-            v{health?.paracelsus_version ?? "0.5.3"} · G{health?.guard_version ?? "0.3.7"}
+            v{health?.paracelsus_version ?? __PARACELSUS_UI_VERSION__} · G
+            {health?.guard_version ?? __PARACELSUS_GUARD_VERSION__}
           </span>
         </div>
 

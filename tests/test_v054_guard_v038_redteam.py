@@ -80,7 +80,7 @@ def _field_v_codes(calc_id: str, note: str, overrides: dict[str, Any], field: st
 
 
 def test_guard_version_is_038() -> None:
-    assert GUARD_VERSION == "0.3.8"
+    assert tuple(int(p) for p in GUARD_VERSION.split(".")) >= (0, 3, 8)
 
 
 # ---------------------------------------------------------------------------

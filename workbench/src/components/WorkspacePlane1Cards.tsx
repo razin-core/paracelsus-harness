@@ -7,7 +7,7 @@ import {
   ShieldOff,
 } from "lucide-react";
 import { useI18n } from "../i18n";
-import type { CaseDetailResponse } from "../types/api";
+import type { CaseDetailResponse, TurnProgressEvent } from "../types/api";
 
 interface WorkspacePlane1CardsProps {
   cards: CaseDetailResponse[];
@@ -15,6 +15,7 @@ interface WorkspacePlane1CardsProps {
   expandedCardId: string | null;
   runningBundle: boolean;
   runningCalcId: string | null;
+  turnProgress?: TurnProgressEvent | null;
   onSelectCard: (calcId: string) => void;
   onToggleExpandCard: (calcId: string) => void;
   onInspectInAudit: (card: CaseDetailResponse) => void;
@@ -32,11 +33,41 @@ export function WorkspacePlane1Cards({
   expandedCardId,
   runningBundle,
   runningCalcId,
+  turnProgress,
   onSelectCard,
   onToggleExpandCard,
   onInspectInAudit,
 }: WorkspacePlane1CardsProps) {
   const { t, calcName } = useI18n();
+
+  const formatTurnProgress = (tp: TurnProgressEvent): string => {
+    if (tp.phase === "extracting" || (tp.phase === "repairing" && tp.turn_index === 0)) {
+      return t("cbTurnExtracting").replace("{turn}", String(tp.turn_index));
+    }
+    const totalRepairs = Math.max(1, tp.max_turns - 1);
+    const step =
+      tp.phase === "repair_queued"
+        ? Math.min(tp.turn_index + 1, totalRepairs)
+        : Math.max(1, Math.min(tp.turn_index, totalRepairs));
+    const count = Math.max(0, tp.violations_count);
+    const mod100 = count % 100;
+    const mod10 = count % 10;
+    let template = t("cbTurnRepair");
+    if (count === 1 || (mod10 === 1 && mod100 !== 11)) {
+      template = t("cbTurnRepairOne");
+    } else if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+      template = t("cbTurnRepairFew");
+    }
+    return template
+      .replace("{step}", String(step))
+      .replace("{total}", String(totalRepairs))
+      .replace("{count}", String(count));
+  };
+
+  const activeProgress =
+    turnProgress && runningCalcId && turnProgress.calculator_id === runningCalcId
+      ? turnProgress
+      : null;
 
   return (
     <div className="cb-cards-grid">
@@ -137,6 +168,14 @@ export function WorkspacePlane1Cards({
         <article className="cb-card cb-card-loading" aria-live="polite">
           <div className="cb-card-top">
             <span className="pill pill-muted mono">{runningCalcId}</span>
+            {activeProgress && (
+              <span
+                className="cb-turn-progress-badge mono"
+                data-testid="turn-progress-badge"
+              >
+                {formatTurnProgress(activeProgress)}
+              </span>
+            )}
           </div>
           <p className="muted mono">{t("cbRunningCard")}</p>
         </article>

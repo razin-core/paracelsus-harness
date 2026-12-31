@@ -80,6 +80,7 @@ jobs:
           print('Publish doctor smoke OK:', data['paracelsus_version'], data['guard_version'])
           ")
           (cd /tmp && /tmp/publish_smoke_venv/bin/python - <<'PY'
+          import re
           from fastapi.testclient import TestClient
           from paracelsus_harness.ui.server import create_app
 
@@ -87,9 +88,16 @@ jobs:
               root = client.get("/")
               assert root.status_code == 200, root.text
               assert '<div id="root">' in root.text
+              assets = sorted(set(re.findall(r'(?:src|href)="(/assets/[^"]+)"', root.text)))
+              assert any(a.endswith(".js") for a in assets), f"Missing JS asset in /: {assets}"
+              assert any(a.endswith(".css") for a in assets), f"Missing CSS asset in /: {assets}"
+              for asset_url in assets:
+                  aresp = client.get(asset_url)
+                  assert aresp.status_code == 200, (asset_url, aresp.status_code)
+                  assert len(aresp.content) > 0, f"Empty static asset: {asset_url}"
               doc = client.get("/api/doctor")
               assert doc.status_code == 200, doc.text
-          print("Publish isolated wheel[ui] smoke OK")
+          print(f"Publish isolated wheel[ui] smoke OK ({len(assets)} /assets/* verified)")
           PY
           )
 

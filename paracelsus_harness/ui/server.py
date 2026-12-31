@@ -8,6 +8,7 @@ import importlib.util
 import inspect
 import ipaddress
 import json
+import logging
 import math
 import os
 import threading
@@ -631,6 +632,21 @@ def resolve_litert_cache_size(explicit: int | None = None) -> int:
     return max(1, min(8, parsed))
 
 
+_TRUTHY_ENV_VALUES: frozenset[str] = frozenset({"1", "true", "yes", "on"})
+logger = logging.getLogger(__name__)
+
+
+def _resolve_ui_compute_model_sha256() -> bool:
+    """Whether interactive Live UI LiteRT cache computes full model SHA-256.
+
+    Defaults to ``False`` to avoid a ~39 s blocking hash over ~4.4 GB ``.litertlm``
+    archives on cold start; set ``PARACELSUS_UI_COMPUTE_MODEL_SHA256=1`` (or
+    ``true``/``yes``/``on``) to opt back into full SHA-256 hashing.
+    """
+    raw = os.environ.get("PARACELSUS_UI_COMPUTE_MODEL_SHA256", "").strip().lower()
+    return raw in _TRUTHY_ENV_VALUES
+
+
 class LiteRTEngineBusyError(RuntimeError):
     """Raised when a cached LiteRT-LM Engine lock cannot be acquired within timeout."""
 
@@ -669,10 +685,33 @@ class _LiteRTAdapterCache:
         effective_max_num_tokens: int,
     ) -> ModelAdapter:
         if self._builder is None:
+            compute_sha256 = _resolve_ui_compute_model_sha256()
+            try:
+                st = os.stat(model_path)
+                logger.info(
+                    "Initializing LiteRTAdapter cache entry: model=%s device=%s "
+                    "max_num_tokens=%d compute_sha256=%s size_bytes=%d mtime_ns=%d",
+                    Path(model_path).name,
+                    device,
+                    effective_max_num_tokens,
+                    compute_sha256,
+                    st.st_size,
+                    st.st_mtime_ns,
+                )
+            except OSError:
+                logger.info(
+                    "Initializing LiteRTAdapter cache entry: model=%s device=%s "
+                    "max_num_tokens=%d compute_sha256=%s",
+                    Path(model_path).name,
+                    device,
+                    effective_max_num_tokens,
+                    compute_sha256,
+                )
             return LiteRTAdapter(
                 model_path=model_path,
                 backend=device,
                 max_num_tokens=effective_max_num_tokens,
+                compute_sha256=compute_sha256,
             )
         try:
             sig = inspect.signature(self._builder)
@@ -1705,7 +1744,10 @@ def create_app(
         active_bundle_store.put(record)
         include_max_length, run_max_tokens = _resolve_live_engine_params(payload.backend)
 
-        def _run_single_calc(calc_id: str) -> EngineOutput:
+        def _run_single_calc(
+            calc_id: str,
+            on_turn_progress: Callable[[dict[str, Any]], None] | None = None,
+        ) -> EngineOutput:
             live_req = LiveRunRequest(
                 patient_note=payload.patient_note,
                 calculator_id=calc_id,
@@ -1736,6 +1778,7 @@ def create_app(
                     missing_criterion_policy="strict_clinical",
                     mode="run",
                     max_tokens=run_max_tokens,
+                    on_turn_progress=on_turn_progress,
                 )
 
         async def _event_generator() -> AsyncIterator[str]:
@@ -1749,6 +1792,7 @@ def create_app(
                     "total": len(calc_ids),
                 },
             )
+            loop = asyncio.get_running_loop()
             for idx, calc_id in enumerate(calc_ids):
                 if await request.is_disconnected():
                     return
@@ -1756,24 +1800,70 @@ def create_app(
                     "card_started",
                     {"calculator_id": calc_id, "index": idx, "total": len(calc_ids)},
                 )
+                progress_queue: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue(
+                    maxsize=64
+                )
+
+                def _enqueue_progress(
+                    ev_payload: dict[str, Any],
+                    _q: asyncio.Queue[tuple[str, dict[str, Any]]] = progress_queue,
+                ) -> None:
+                    def _put() -> None:
+                        try:
+                            _q.put_nowait(("turn_progress", ev_payload))
+                        except asyncio.QueueFull:
+                            pass
+
+                    with suppress(RuntimeError):
+                        loop.call_soon_threadsafe(_put)
+
                 try:
-                    calc_task = asyncio.create_task(asyncio.to_thread(_run_single_calc, calc_id))
+                    calc_task = asyncio.create_task(
+                        asyncio.to_thread(_run_single_calc, calc_id, _enqueue_progress)
+                    )
                     last_keepalive = time.monotonic()
                     poll_step = min(1.0, resolved_keepalive_sec)
-                    while not calc_task.done():
-                        done, _ = await asyncio.wait({calc_task}, timeout=poll_step)
-                        if done:
-                            break
-                        if await request.is_disconnected():
-                            calc_task.cancel()
-                            calc_task.add_done_callback(
-                                lambda t: t.exception() if not t.cancelled() else None
+                    get_task: asyncio.Task[tuple[str, dict[str, Any]]] | None = None
+                    try:
+                        while not calc_task.done():
+                            if get_task is None:
+                                get_task = asyncio.create_task(progress_queue.get())
+                            done, _ = await asyncio.wait(
+                                {calc_task, get_task},
+                                timeout=poll_step,
+                                return_when=asyncio.FIRST_COMPLETED,
                             )
-                            return
-                        now = time.monotonic()
-                        if (now - last_keepalive) >= resolved_keepalive_sec:
-                            yield _SSE_KEEPALIVE
-                            last_keepalive = now
+                            if get_task in done:
+                                ev_name, ev_payload = get_task.result()
+                                get_task = None
+                                yield _format_sse(ev_name, ev_payload)
+                                while not progress_queue.empty():
+                                    ev_name, ev_payload = progress_queue.get_nowait()
+                                    yield _format_sse(ev_name, ev_payload)
+                                continue
+                            if calc_task in done:
+                                break
+                            if await request.is_disconnected():
+                                calc_task.cancel()
+                                calc_task.add_done_callback(
+                                    lambda t: t.exception() if not t.cancelled() else None
+                                )
+                                return
+                            now = time.monotonic()
+                            if (now - last_keepalive) >= resolved_keepalive_sec:
+                                yield _SSE_KEEPALIVE
+                                last_keepalive = now
+                    finally:
+                        if get_task is not None and not get_task.done():
+                            get_task.cancel()
+                            with suppress(asyncio.CancelledError):
+                                await get_task
+                    if get_task is not None and get_task.done() and not get_task.cancelled():
+                        ev_name, ev_payload = get_task.result()
+                        yield _format_sse(ev_name, ev_payload)
+                    while not progress_queue.empty():
+                        ev_name, ev_payload = progress_queue.get_nowait()
+                        yield _format_sse(ev_name, ev_payload)
                     out = await calc_task
                 except LiteRTEngineBusyError as exc:
                     yield _format_sse(

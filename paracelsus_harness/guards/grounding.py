@@ -657,7 +657,7 @@ def _alias_in_quote(
     if require_post_numeric:
         pat = re.compile(rf"(?<=\d){escaped}(?![^\W\d_])")
         return pat.search(norm_quote) is not None
-    prefix = r"(?<![^\W\d_])" if alias[0].isalpha() else ""
+    prefix = r"(?<![^\W\d_])" if (alias[0].isalpha() or alias[0] == "/") else ""
     suffix = r"(?![^\W\d_])" if alias[-1].isalpha() else ""
     pat = re.compile(f"{prefix}{escaped}{suffix}")
     for match in pat.finditer(norm_quote):
@@ -722,9 +722,42 @@ _SINGLE_UNIT_VITAL_ANCHOR_RE: dict[str, re.Pattern[str]] = {
 _CONFLICTING_UNIT_AFTER_VITAL_RE = re.compile(
     r"^\s*(?:hrs?|hours?|h|ч\.?|час\w*|год\.?|годин\w*|ms|мс|secs?|сек\.?|s|с\.?|"
     r"kg|кг|mg|мг|mmol|ммоль|umol|мкмоль|%|°|cm|см|"
+    r"kpa|кпа|meq|мэкв|мекв|ml|мл|"
     r"mm(?!\s*hg)|мм(?!\.?\s*рт))(?![а-яёіїєґa-z])",
     re.IGNORECASE,
 )
+_SLASH_UNIT_AFTER_VITAL_RE = re.compile(
+    r"^\s*((?:[a-zA-Zµμа-яёіїєґА-ЯЁІЇЄҐ]+\.?\s*)?/\s*"
+    r"[a-zA-Zµμа-яёіїєґА-ЯЁІЇЄҐ][a-zA-Zµμа-яёіїєґА-ЯЁІЇЄҐ0-9.^²³]*(?:\s*/\s*[a-zA-Z0-9.^²³]+)?)",
+)
+_CROSS_ANALYTE_UNIT_AFTER_VITAL_RE = re.compile(
+    r"^\s*(mm\s*hg|torr|мм\.?\s*рт\.?\s*ст\.?|kpa|кпа|bpm|beats\s+per\s+minute|"
+    r"breaths\s+per\s+minute|rpm)(?![а-яёіїєґa-z])",
+    re.IGNORECASE,
+)
+_SBP_DIASTOLIC_PART_RE = re.compile(r"^\s*/\s*\d+(?:[.,]\d+)?")
+
+
+def _has_conflicting_unit_after_vital(analyte_id: str, after_check: str) -> bool:
+    """Return True if a conflicting or cross-analyte unit immediately follows a vital value."""
+    check = after_check
+    if analyte_id == "sbp":
+        check = _SBP_DIASTOLIC_PART_RE.sub("", check, count=1)
+    if not check.strip():
+        return False
+    if _CONFLICTING_UNIT_AFTER_VITAL_RE.match(check) is not None:
+        return True
+    slash_match = _SLASH_UNIT_AFTER_VITAL_RE.match(check)
+    if slash_match is not None:
+        slash_token = re.sub(r"\s+", "", slash_match.group(1))
+        if resolve_unit_conversion(analyte_id, slash_token) is None:
+            return True
+    cross_match = _CROSS_ANALYTE_UNIT_AFTER_VITAL_RE.match(check)
+    if cross_match is not None:
+        cross_token = re.sub(r"\s+", " ", cross_match.group(1).strip())
+        if resolve_unit_conversion(analyte_id, cross_token) is None:
+            return True
+    return False
 
 
 def _has_calendar_year_preposition(
@@ -894,14 +927,18 @@ def _check_numeric_unit_in_quote(
                 after_in_quote = norm_quote[val_end:]
                 trailing_note = ""
                 if (
-                    not after_in_quote.strip()
-                    and norm_note is not None
+                    norm_note is not None
                     and norm_end is not None
                     and (orig_trailing is None or re.match(r"^[ \t]*[\r\n]", orig_trailing) is None)
                 ):
-                    trailing_note = norm_note[norm_end : norm_end + 16]
-                after_check = after_in_quote if after_in_quote.strip() else trailing_note
-                if _CONFLICTING_UNIT_AFTER_VITAL_RE.match(after_check) is None:
+                    trailing_note = norm_note[norm_end : norm_end + 24]
+                after_stripped = (
+                    _SBP_DIASTOLIC_PART_RE.sub("", after_in_quote, count=1)
+                    if policy.analyte_id == "sbp"
+                    else after_in_quote
+                )
+                after_check = after_in_quote if after_stripped.strip() else trailing_note
+                if not _has_conflicting_unit_after_vital(policy.analyte_id, after_check):
                     return True
 
     # Allow bare-number age quotes (e.g. raw_quote="45" in "Пацієнт 45 років")

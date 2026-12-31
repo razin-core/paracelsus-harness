@@ -18,6 +18,7 @@ import type {
   ResumeRequestPayload,
   ResumeResponse,
   RunsResponse,
+  TurnProgressEvent,
 } from "../types/api";
 
 async function parseJson<T>(resp: Response): Promise<T> {
@@ -279,12 +280,42 @@ async function consumeSsePost(
   }
 }
 
+export interface StreamLiveBundleOptions {
+  onTurnProgress?: (ev: TurnProgressEvent) => void;
+}
+
 export async function streamLiveBundle(
   payload: BundleStreamRequestPayload,
   onEvent: (ev: SseEvent) => void,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: StreamLiveBundleOptions
 ): Promise<void> {
-  await consumeSsePost("/api/live/bundle/stream", payload, onEvent, signal);
+  await consumeSsePost(
+    "/api/live/bundle/stream",
+    payload,
+    (ev) => {
+      if (ev.event === "turn_progress" && options?.onTurnProgress) {
+        const d = ev.data;
+        const phase = d.phase;
+        if (
+          typeof d.calculator_id === "string" &&
+          typeof d.turn_index === "number" &&
+          typeof d.max_turns === "number" &&
+          (phase === "extracting" || phase === "repairing" || phase === "repair_queued")
+        ) {
+          options.onTurnProgress({
+            calculator_id: d.calculator_id,
+            turn_index: d.turn_index,
+            max_turns: d.max_turns,
+            phase,
+            violations_count: typeof d.violations_count === "number" ? d.violations_count : 0,
+          });
+        }
+      }
+      onEvent(ev);
+    },
+    signal
+  );
 }
 
 export async function streamLiveCommentary(
