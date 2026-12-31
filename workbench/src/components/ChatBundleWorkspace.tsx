@@ -30,6 +30,7 @@ import type {
   FollowUpChecklistItem,
   LiveSamplePreset,
   SharedMissingScalarItem,
+  TurnProgressEvent,
 } from "../types/api";
 import { CalculatorPicker } from "./CalculatorPicker";
 import { EvidenceNoteViewer } from "./EvidenceNoteViewer";
@@ -95,6 +96,7 @@ export function ChatBundleWorkspace({
   );
   const [runningBundle, setRunningBundle] = useState(false);
   const [runningCalcId, setRunningCalcId] = useState<string | null>(null);
+  const [turnProgress, setTurnProgress] = useState<TurnProgressEvent | null>(null);
   const [bundleError, setBundleError] = useState<string | null>(null);
   const [cards, setCards] = useState<CaseDetailResponse[]>(initialWs?.cards ?? []);
   const [conflicts, setConflicts] = useState<CrossCardScalarConflict[]>(
@@ -268,6 +270,7 @@ export function ChatBundleWorkspace({
     hadPersistedWorkspaceRef.current = true;
     setRunningBundle(false);
     setRunningCalcId(null);
+    setTurnProgress(null);
     setStreamingCommentary(false);
     setStreamingMsgId(null);
     setResumingBundle(false);
@@ -368,6 +371,7 @@ export function ChatBundleWorkspace({
     bundleAbortRef.current = null;
     setRunningBundle(false);
     setRunningCalcId(null);
+    setTurnProgress(null);
   };
 
   const handleRunBundle = useCallback(async () => {
@@ -380,6 +384,7 @@ export function ChatBundleWorkspace({
 
     setRunningBundle(true);
     setRunningCalcId(null);
+    setTurnProgress(null);
     setBundleError(null);
     setResumeError(null);
     setCards([]);
@@ -420,7 +425,9 @@ export function ChatBundleWorkspace({
             setBundleRunId(String(ev.data.bundle_run_id ?? ""));
           } else if (ev.event === "card_started") {
             setRunningCalcId(String(ev.data.calculator_id ?? ""));
+            setTurnProgress(null);
           } else if (ev.event === "card_completed") {
+            setTurnProgress(null);
             const detail = ev.data.detail as CaseDetailResponse | undefined;
             if (detail) {
               setCards((prev) => [
@@ -431,6 +438,7 @@ export function ChatBundleWorkspace({
             }
           } else if (ev.event === "bundle_completed") {
             setRunningCalcId(null);
+            setTurnProgress(null);
             setNoteViewMode("spans");
             setConflicts((ev.data.conflicts as CrossCardScalarConflict[]) ?? []);
             const nextShared = (ev.data.shared_missing_scalars as SharedMissingScalarItem[]) ?? [];
@@ -456,7 +464,12 @@ export function ChatBundleWorkspace({
             }
           }
         },
-        controller.signal
+        controller.signal,
+        {
+          onTurnProgress: (tp) => {
+            setTurnProgress(tp);
+          },
+        }
       );
     } catch (err) {
       if ((err as Error).name !== "AbortError") {
@@ -465,6 +478,7 @@ export function ChatBundleWorkspace({
     } finally {
       setRunningBundle(false);
       setRunningCalcId(null);
+      setTurnProgress(null);
     }
   }, [patientNote, selectedCalcs, runningBundle, selectedBundleId, settings]);
 
@@ -1003,6 +1017,7 @@ export function ChatBundleWorkspace({
               expandedCardId={expandedCardId}
               runningBundle={runningBundle}
               runningCalcId={runningCalcId}
+              turnProgress={turnProgress}
               onSelectCard={(calcId) => {
                 setSelectedCardId(calcId);
                 setActiveFields([]);

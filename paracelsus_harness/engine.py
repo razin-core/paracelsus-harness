@@ -7,6 +7,7 @@ import itertools
 import json
 import math
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -444,6 +445,7 @@ class ParacelsusEngine:
         mode: SchemaMode = "run",
         max_tokens: int = 2048,
         abstain_on_incomplete: bool | None = None,
+        on_turn_progress: Callable[[dict[str, Any]], None] | None = None,
     ) -> EngineOutput:
         """Execute Turn 0 -> Verify -> Targeted Repair (K=2) -> ANSWERED / ABSTAIN."""
         spec = get_calculator_spec(calculator_id)
@@ -473,10 +475,40 @@ class ParacelsusEngine:
         prev_violation_pairs: set[tuple[str, str]] | None = None
 
         set_context_fn = getattr(self.adapter, "set_context", None)
+        max_turns = self.max_repair_turns + 1
+        last_violations_count = 0
 
-        for turn_index in range(self.max_repair_turns + 1):
+        def _emit_turn_progress(
+            *,
+            turn_index: int,
+            phase: str,
+            violations_count: int,
+        ) -> None:
+            if on_turn_progress is None:
+                return
+            try:
+                on_turn_progress(
+                    {
+                        "calculator_id": spec.slug,
+                        "turn_index": turn_index,
+                        "max_turns": max_turns,
+                        "phase": phase,
+                        "violations_count": violations_count,
+                    }
+                )
+            except Exception:
+                # Observer errors must never abort verification or mutate EngineOutput.
+                pass
+
+        for turn_index in range(max_turns):
             if callable(set_context_fn):
                 set_context_fn(case_id, turn_index)
+
+            _emit_turn_progress(
+                turn_index=turn_index,
+                phase="extracting" if turn_index == 0 else "repairing",
+                violations_count=last_violations_count,
+            )
 
             response = self.adapter.complete(
                 messages,
@@ -612,6 +644,14 @@ class ParacelsusEngine:
                 feedback = build_repair_feedback(
                     guard_result.violations,
                     frozen_fields=sorted(frozen_raw_fields.keys()),
+                )
+
+            last_violations_count = len(guard_result.violations)
+            if feedback is not None:
+                _emit_turn_progress(
+                    turn_index=turn_index,
+                    phase="repair_queued",
+                    violations_count=last_violations_count,
                 )
 
             turns.append(

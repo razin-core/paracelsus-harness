@@ -403,6 +403,16 @@ export interface BundleStreamRequestPayload {
   temporal_mode?: "admission_baseline" | "latest_current";
 }
 
+export type TurnProgressPhase = "extracting" | "repairing" | "repair_queued";
+
+export interface TurnProgressEvent {
+  calculator_id: string;
+  turn_index: number;
+  max_turns: number;
+  phase: TurnProgressPhase;
+  violations_count: number;
+}
+
 export interface BundleResumeRequestPayload {
   bundle_run_id: string;
   shared_scalar_inputs?: Record<string, unknown>;

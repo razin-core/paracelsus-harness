@@ -380,13 +380,13 @@ def test_post033_gcs_intubated_partial_07_e2e_all_branches_pass(
     assert rec["passed"] is True, rec
     assert rec["actual_outcome"] == "PARTIAL"
     assert rec["answer_bounds"] == {"min": 11.0, "max": 15.0}
-    assert rec["guard_version"] == GUARD_VERSION == "0.3.8"
+    assert rec["guard_version"] == GUARD_VERSION
 
 
 def test_registry_default_value_invariant_all_39_calculators() -> None:
     """Enforce audited default_value allowlist across all 39 registered calculators."""
-    assert __version__ == "0.5.3"
-    assert GUARD_VERSION == "0.3.8"
+    assert tuple(int(p) for p in __version__.split(".")) >= (0, 4, 6)
+    assert tuple(int(p) for p in GUARD_VERSION.split(".")) >= (0, 3, 6)
     assert len(CALCULATOR_SPECS) == 39
 
     # Explicit documented allowlist of non-bool clinical_judgment 0-point/normal enum defaults

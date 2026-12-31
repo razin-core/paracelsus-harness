@@ -403,6 +403,8 @@
         "bpm": {
           "aliases": [
             "beats per minute",
+            "per minute",
+            "per min",
             "bpm",
             "/min",
             "beats/min",
@@ -440,6 +442,8 @@
         "breaths/min": {
           "aliases": [
             "breaths per minute",
+            "per minute",
+            "per min",
             "breaths/min",
             "/min",
             "rpm",

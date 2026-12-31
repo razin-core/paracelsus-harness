@@ -191,7 +191,7 @@ def render_clinical_summary(
 
     first_prov = case_outputs[0].provenance
     model_id = first_prov.model_id
-    gguf_sha = first_prov.gguf_sha256 or "n/a"
+    gguf_sha = first_prov.gguf_sha256 or "skipped (interactive)"
     input_hash = (
         hashlib.sha256(patient_note.encode("utf-8")).hexdigest()
         if patient_note is not None
