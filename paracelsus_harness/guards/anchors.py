@@ -12,6 +12,13 @@ from paracelsus_harness.guards.negation import left_sentence_window
 NUMBER_RE = re.compile(
     r"(?<!\d)[+-]?(?:0,\d+|\d+(?:(?:,\d{3})+(?:\.\d+)?|,\d{1,2}(?!\d)|(?:\.\d+)?))(?!\d)"
 )
+SPACE_THOUSANDS_RE = re.compile(r"(?<!\d)[+-]?\d{1,3}(?:[ \u00a0]\d{3})+(?!\d)")
+_SINGLE_DIGIT_3DEC_COMMA_RE = re.compile(r"^[+-]?\d,\d{3}$")
+_CELL_COUNT_MICRO_UNIT_RE = re.compile(
+    r"(?:/\s*(?:u?l|mm\^?3|мкл)(?![a-zа-яёіїєґ])|cells/u?l)",
+    re.IGNORECASE,
+)
+_CELL_COUNT_ANALYTES: frozenset[str] = frozenset({"platelets", "wbc", "rbc"})
 
 
 def parse_grounded_number(token: str, *, cyrillic_context: bool = False) -> float:
@@ -25,6 +32,42 @@ def parse_grounded_number(token: str, *, cyrillic_context: bool = False) -> floa
             return float(token.replace(",", "."))
         return float(token.replace(",", ""))
     return float(token.replace(",", ""))
+
+
+def candidate_grounded_numbers(
+    token: str,
+    *,
+    norm_quote: str = "",
+    analyte_id: str | None = None,
+    raw_unit: str | None = None,
+) -> list[float]:
+    """Return valid numeric interpretations of token (guards against 1000x comma traps, P1-14)."""
+    has_cyrillic = re.search(r"[а-яіїєґё]", norm_quote) is not None
+    is_micro_cell = (
+        _CELL_COUNT_MICRO_UNIT_RE.search(norm_quote) is not None
+        or _CELL_COUNT_MICRO_UNIT_RE.search(raw_unit or "") is not None
+    )
+    vals: list[float] = []
+    try:
+        vals.append(parse_grounded_number(token, cyrillic_context=False))
+    except ValueError:
+        pass
+    if "," in token and "." not in token:
+        if _SINGLE_DIGIT_3DEC_COMMA_RE.fullmatch(token):
+            is_round_thousand = token.endswith(",000")
+            disallow_decimal = is_micro_cell or (
+                is_round_thousand and analyte_id in _CELL_COUNT_ANALYTES
+            )
+            if not disallow_decimal:
+                dec_val = float(token.replace(",", "."))
+                if dec_val not in vals:
+                    vals.append(dec_val)
+        elif has_cyrillic and not is_micro_cell and re.fullmatch(r"[+-]?[1-9]\d{0,2},\d{3}", token):
+            is_round_thousand = token.endswith(",000")
+            if not (is_round_thousand and analyte_id in _CELL_COUNT_ANALYTES):
+                # Only 1-digit decimals are allowed for 3-decimal commas per P1-14
+                pass
+    return vals
 
 # Non-target common lab neighbors used strictly to detect cross-analyte mismatch
 # on dense lab panels like "BMP: Na 140 / K 4.2 / Cr 1.2 / Bilirubin 0.8".
@@ -103,6 +146,7 @@ _CYRILLIC_ANALYTE_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
     "bun": (
         re.compile(r"\bсечовин\w*\b"),
         re.compile(r"\bмочевин\w*\b"),
+        re.compile(r"\bуреа\b"),
         re.compile(r"\bазот\s+(?:сечовини|мочевины)\b"),
     ),
     "glucose": (
@@ -138,7 +182,7 @@ _CYRILLIC_ANALYTE_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r"\bпульс\w*\b"),
     ),
     "respiratory_rate": (
-        re.compile(r"\bчд(?:р)?(?=\s*(?:[:=\d/(-]|$))"),
+        re.compile(r"\bчд(?:р|д)?(?=\s*(?:[:=\d/(-]|$))"),
         re.compile(r"\bчастота\s+(?:дихання|дыхания)\b"),
     ),
     "sbp": (
@@ -153,6 +197,7 @@ _CYRILLIC_ANALYTE_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
     ),
     "temperature": (
         re.compile(r"\bтемператур\w*\b"),
+        re.compile(r"(?<![а-яёіїєґa-z])[tт]°?(?=\s*(?:[:=\-\d]|$))"),
     ),
     "weight": (
         re.compile(r"\bваг[аиуо]\w*\b"),
@@ -171,10 +216,10 @@ _CYRILLIC_ANALYTE_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r"\bвозраст\w*\b"),
     ),
     "urine_sodium": (
-        re.compile(r"\bнатр[іи][йюя]\s+(?:у\s+|в\s+)?(?:сечі|моче)\b"),
+        re.compile(r"\bнатр[іи][йюя]\s+(?:у\s+|в\s+)?(?:сечі|моч[еи])\b"),
     ),
     "urine_creatinine": (
-        re.compile(r"\bкреатин[іи]н\w*\s+(?:у\s+|в\s+)?(?:сечі|моче)\b"),
+        re.compile(r"\bкреатин[іи]н\w*\s+(?:у\s+|в\s+)?(?:сечі|моч[еи])\b"),
     ),
     "rbc": (
         re.compile(r"\b[еэ]ритроцит\w*\b"),
@@ -317,10 +362,10 @@ _SELF_ANCHORING_UNIT_RE: dict[str, re.Pattern[str]] = {
         r"лет|года?|років|роки|рік|р\.|мес|міс)(?![^\W\d_])"
     ),
     "heart_rate": re.compile(
-        r"(?:\b|(?<=\d))(?:bpm|beats\s*(?:/|per)\s*min(?:ute)?|уд/мин|уд/хв)(?![^\W\d_])"
+        r"(?:\b|(?<=\d))(?:bpm|beats\s*(?:/|per)\s*min(?:ute)?|уд\.?/мин\.?|уд\.?/хв\.?)(?![^\W\d_])"
     ),
     "respiratory_rate": re.compile(
-        r"(?:\b(?:breaths\s*(?:/|per)\s*min(?:ute)?)\b|(?:\s|/)(?:мин|хв)\b)"
+        r"(?:\b(?:breaths\s*(?:/|per)\s*min(?:ute)?)\b|(?:\s|/)(?:мин|хв)\.?)"
     ),
     "sbp": re.compile(r"(?:\b|(?<=\d))(?:mm\s*hg|mmhg|мм\.?\s*рт\.?\s*ст\.?)(?![^\W\d_])"),
     "dbp": re.compile(r"(?:\b|(?<=\d))(?:mm\s*hg|mmhg|мм\.?\s*рт\.?\s*ст\.?)(?![^\W\d_])"),
@@ -330,19 +375,30 @@ _SELF_ANCHORING_UNIT_RE: dict[str, re.Pattern[str]] = {
 }
 
 
-def _find_value_span_in_quote(norm_quote: str, value: float | None) -> tuple[int, int]:
+def _find_value_span_in_quote(
+    norm_quote: str,
+    value: float | None,
+    *,
+    analyte_id: str | None = None,
+    raw_unit: str | None = None,
+) -> tuple[int, int]:
     if value is None:
         return (0, 0)
-    has_cyrillic = re.search(r"[а-яіїєґё]", norm_quote) is not None
     for match in NUMBER_RE.finditer(norm_quote):
         token = match.group(0)
-        for cyr in (False, True) if has_cyrillic else (False,):
-            try:
-                num = parse_grounded_number(token, cyrillic_context=cyr)
-            except ValueError:
-                continue
+        for num in candidate_grounded_numbers(
+            token, norm_quote=norm_quote, analyte_id=analyte_id, raw_unit=raw_unit
+        ):
             if abs(num - value) <= 1e-6 * max(1.0, abs(value)):
                 return (match.start(), match.end())
+    for match in SPACE_THOUSANDS_RE.finditer(norm_quote):
+        token = match.group(0).replace(" ", "").replace("\u00a0", "")
+        try:
+            num = float(token)
+        except ValueError:
+            continue
+        if abs(num - value) <= 1e-6 * max(1.0, abs(value)):
+            return (match.start(), match.end())
     return (0, 0)
 
 
@@ -489,8 +545,16 @@ def has_analyte_numeric_mention(text_slice: str, analyte_id: str | None) -> bool
 
 @functools.lru_cache(maxsize=1024)
 def _compile_boolean_anchor_pattern(term: str) -> re.Pattern[str]:
-    """Compile a Unicode-boundary-safe regex for a boolean anchor ('*' stem suffix)."""
-    norm = term.strip().casefold()
+    """Compile a Unicode-boundary-safe regex for a boolean anchor ('*' per-token stem + ё->е)."""
+    norm = term.strip().casefold().replace("ё", "е")
+    tokens = norm.split()
+    if len(tokens) > 1:
+        parts = [
+            f"{re.escape(tok[:-1])}\\w*" if tok.endswith("*") else re.escape(tok)
+            for tok in tokens
+        ]
+        body = r"\s+".join(parts)
+        return re.compile(rf"(?<![^\W_]){body}(?![^\W_])")
     if norm.endswith("*"):
         stem = norm[:-1]
         return re.compile(rf"(?<![^\W_]){re.escape(stem)}\w*(?![^\W_])")
@@ -498,10 +562,10 @@ def _compile_boolean_anchor_pattern(term: str) -> re.Pattern[str]:
 
 
 def match_boolean_anchor(ctx: str, anchor_terms: Sequence[str]) -> bool:
-    """Return True if any anchor term matches ctx with strict word boundaries."""
+    """Return True if any anchor term matches ctx with strict word boundaries (ё->е normalized)."""
     if not ctx or not anchor_terms:
         return False
-    lowered = ctx.casefold()
+    lowered = ctx.casefold().replace("ё", "е")
     return any(
         _compile_boolean_anchor_pattern(term).search(lowered) is not None
         for term in anchor_terms

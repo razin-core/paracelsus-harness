@@ -353,6 +353,20 @@ CANONICAL_SCALAR_CONCEPTS: tuple[CanonicalScalarConcept, ...] = (
         analyte_id="ast",
         mappings=(("apri", "ast"), ("fib_4", "ast")),
     ),
+    CanonicalScalarConcept(
+        concept_id="qt_interval",
+        value_type="float",
+        canonical_unit="ms",
+        analyte_id="qt_interval",
+        mappings=(("qtc_bazett", "qt_interval"), ("qtc_fridericia", "qt_interval")),
+    ),
+    CanonicalScalarConcept(
+        concept_id="rr_interval",
+        value_type="float",
+        canonical_unit="s",
+        analyte_id="rr_interval",
+        mappings=(("qtc_bazett", "rr_interval"), ("qtc_fridericia", "rr_interval")),
+    ),
 )
 
 CONCEPTS_BY_ID: dict[str, CanonicalScalarConcept] = {
@@ -413,7 +427,13 @@ def _accepted_units_map() -> dict[str, list[str]]:
                 continue
             conversions = entry.get("conversions", {})
             if isinstance(conversions, dict):
-                out[str(analyte_id)] = [str(k) for k in conversions.keys()]
+                out[str(analyte_id)] = [
+                    str(k)
+                    for k, cfg in conversions.items()
+                    if isinstance(cfg, dict)
+                    and cfg.get("scale") is not None
+                    and not cfg.get("parser")
+                ]
     return out
 
 
@@ -488,7 +508,10 @@ def detect_cross_card_scalar_conflicts(
         spec = get_calculator_spec(calc_id)
         last_guard = output.turns[-1].guard_result
         unmentioned = set(output.unmentioned_fields)
-        violated = {v.field_name for v in last_guard.violations}
+        violated: set[str] = set()
+        for v in last_guard.violations:
+            violated.add(v.field_name)
+            violated.update(v.related_fields)
         for field_name, value in last_guard.normalized_params.items():
             if field_name in unmentioned or field_name in violated:
                 continue
@@ -550,6 +573,25 @@ def detect_cross_card_scalar_conflicts(
     return conflicts
 
 
+def _is_qtc_alternate_rate_satisfied(
+    spec_fields: Mapping[str, Any],
+    field_name: str,
+    norm_params: Mapping[str, Any],
+) -> bool:
+    """Return True if a QTc calculator's heart_rate/rr_interval pair is already satisfied."""
+    if (
+        "qt_interval" not in spec_fields
+        or "heart_rate" not in spec_fields
+        or "rr_interval" not in spec_fields
+    ):
+        return False
+    if field_name == "heart_rate" and "rr_interval" in norm_params:
+        return True
+    if field_name == "rr_interval" and "heart_rate" in norm_params:
+        return True
+    return False
+
+
 def build_bundle_follow_up(
     cards: Mapping[str, EngineOutput],
 ) -> tuple[list[SharedMissingScalarItem], list[FollowUpChecklistItem]]:
@@ -563,7 +605,11 @@ def build_bundle_follow_up(
         spec = get_calculator_spec(calc_id)
         last_guard = output.turns[-1].guard_result if output.turns else None
         norm_params = dict(last_guard.normalized_params) if last_guard else {}
-        violated_fields = {v.field_name for v in last_guard.violations} if last_guard else set()
+        violated_fields: set[str] = set()
+        if last_guard is not None:
+            for v in last_guard.violations:
+                violated_fields.add(v.field_name)
+                violated_fields.update(v.related_fields)
 
         missing_fields: list[str] = []
         seen_f: set[str] = set()
@@ -572,11 +618,19 @@ def build_bundle_follow_up(
                 seen_f.add(fname)
                 missing_fields.append(fname)
         for policy in spec.fields:
-            if policy.name not in seen_f and (
-                policy.name not in norm_params or policy.name in violated_fields
-            ):
-                seen_f.add(policy.name)
-                missing_fields.append(policy.name)
+            if policy.name in seen_f:
+                continue
+            is_violated = policy.name in violated_fields
+            is_missing = policy.name not in norm_params
+            if not is_missing and not is_violated:
+                continue
+            if not is_violated:
+                if _is_qtc_alternate_rate_satisfied(spec.field_map, policy.name, norm_params):
+                    continue
+                if output.outcome == "ANSWERED" and policy.allow_not_mentioned:
+                    continue
+            seen_f.add(policy.name)
+            missing_fields.append(policy.name)
 
         for fname in missing_fields:
             policy = spec.field_map[fname]
@@ -717,7 +771,13 @@ def resume_bundle_with_operator_inputs(
                 violated_fields.update(v.related_fields)
         missing_or_unmentioned = (
             set(prev_output.unmentioned_fields)
-            | {f.name for f in spec.fields if f.name not in norm_params}
+            | {
+                f.name
+                for f in spec.fields
+                if f.name not in norm_params
+                and not _is_qtc_alternate_rate_satisfied(spec.field_map, f.name, norm_params)
+                and not (prev_output.outcome == "ANSWERED" and f.allow_not_mentioned)
+            }
             | violated_fields
         )
 

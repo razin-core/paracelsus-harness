@@ -538,7 +538,16 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
                 make_crit(
                     "smoking",
                     "Current or recent smoking history.",
-                    normal_antonym_patterns=("never smoker", "nonsmoker", "non-smoker"),
+                    normal_antonym_patterns=(
+                        "never smoker",
+                        "nonsmoker",
+                        "non-smoker",
+                        "некурящий",
+                        "некурящая",
+                        "некурячий",
+                        "некуряча",
+                        "не палить",
+                    ),
                 ),
                 make_crit(
                     "family_history_premature_cvd",

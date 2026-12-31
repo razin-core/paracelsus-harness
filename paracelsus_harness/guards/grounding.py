@@ -10,14 +10,17 @@ from typing import Any
 from paracelsus_harness.calculators.registry import CalculatorSpec, FieldPolicy
 from paracelsus_harness.guards.anchors import (
     NUMBER_RE,
+    SPACE_THOUSANDS_RE,
+    _find_value_span_in_quote,
+    candidate_grounded_numbers,
     check_analyte_anchor_detail,
     has_analyte_numeric_mention,
     match_boolean_anchor,
-    parse_grounded_number,
 )
 from paracelsus_harness.guards.negation import (
     has_explicit_negation_evidence,
     has_family_history_marker,
+    has_negated_normal_antonym,
     has_negation_without_override,
     has_post_negation,
     left_sentence_window,
@@ -57,6 +60,7 @@ _QUOTE_APOSTROPHE_MAP: dict[str, str] = {
     "\u2011": "-",
     "\u2012": "-",
     "\u2013": "-",
+    "\u2014": "-",
     "\u2212": "-",
 }
 
@@ -72,7 +76,7 @@ _NON_YEAR_AGE_UNIT_PREFIX_RE = re.compile(
 _AGE_CONSTRUCT_RE = re.compile(
     r"(?:\b\d+(?:[.,]\d+)?\s*(?:-|\s)?\s*"
     r"(?:yo|y/o|y\.o\.|year-old|years-old|year old|years old|yr|yrs|"
-    r"лет|года?|років|роки|рік|р\.)(?![^\W\d_])"
+    r"лет|года?|г\.|років|роки|рік|р\.)(?![^\W\d_])"
     r"|\baged?\s+\d+(?:[.,]\d+)?\b"
     r"(?![ \t]*(?:-[ \t]*)?"
     r"(?:hours?|hrs?|hr|days?|weeks?|wks?|months?|mos?|"
@@ -82,7 +86,16 @@ _AGE_CONSTRUCT_RE = re.compile(
 _GOD_WORD_RE = re.compile(r"(?<![^\W\d_])год(?![^\W\d_])", re.IGNORECASE)
 _GOD_DOT_RE = re.compile(r"(?<![^\W\d_])год\.", re.IGNORECASE)
 _OTHER_YEAR_UNIT_RE = re.compile(
-    r"(?<![^\W\d_])(?:years?|yrs?|yo|y/o|y\.o\.|лет|года|років|роки|рік|р\.)(?![^\W\d_])",
+    r"(?<![^\W\d_])(?:years?|yrs?|yo|y/o|y\.o\.|лет|года|г\.|років|роки|рік|р\.)(?![^\W\d_])",
+    re.IGNORECASE,
+)
+_SHORT_YEAR_DOT_RE = re.compile(r"(?<![^\W\d_])[рг]\.", re.IGNORECASE)
+_EXPLICIT_NON_DOT_YEAR_RE = re.compile(
+    r"(?<![^\W\d_])(?:years?|yrs?|yo|y/o|y\.o\.|лет|года|років|роки|рік)(?![^\W\d_])",
+    re.IGNORECASE,
+)
+_CALENDAR_YEAR_PREFIX_RE = re.compile(
+    r"\b(?:у|в|з|до|від|після)\s+$",
     re.IGNORECASE,
 )
 _UK_OR_NEONATAL_CONTEXT_RE = re.compile(
@@ -99,7 +112,7 @@ _AGE_RELATIVE_RIGHT_RE = re.compile(
     rf"^\s*(?:is\s+|was\s+|of\s+)?{_AGE_RELATIVE_WORDS}\b",
     re.IGNORECASE,
 )
-_UREA_WORD_RE = re.compile(r"\b(?:urea|сечовин\w*|мочевин\w*)\b", re.IGNORECASE)
+_UREA_WORD_RE = re.compile(r"\b(?:urea|уреа|сечовин\w*|мочевин\w*)\b", re.IGNORECASE)
 _UREA_NITROGEN_OR_BUN_RE = re.compile(r"\b(?:nitrogen|азот\w*|bun)\b", re.IGNORECASE)
 _FIO2_PCT_RE = re.compile(r"(?:%|\b(?:pct|percent|відсот\w*|процент\w*)\b)", re.IGNORECASE)
 _ULN_MARKER_RE = re.compile(
@@ -110,17 +123,20 @@ _ULN_MARKER_RE = re.compile(
 _LOWERCASE_G_PER_L_RE = re.compile(r"^[гg]\s*/\s*[лlЛL]$")
 _LOWERCASE_G_PER_L_IN_QUOTE_RE = re.compile(r"(?<![^\W\d_])[гg]\s*/\s*[лlЛL](?![^\W\d_])")
 _VALID_CELL_COUNT_UNIT_RE = re.compile(
-    r"(?:(?<![^\W\d_])[ГG]\s*/\s*[лlЛL](?![^\W\d_])|10\s*\^|k\s*/\s*u?l|/u?l|/mm|тис|тыс)",
+    r"(?:(?<![^\W\d_])[ГG]\s*/\s*[лlЛL](?![^\W\d_])|10\s*\^|k\s*/\s*u?l|/u?l|/mm|тис|тыс|(?<=\d)[kK](?![a-zA-Z]))",
 )
 _WEIGHT_DOSE_RATIO_RE = re.compile(
-    r"(?:/|\bper\s+|\bна\s+)(?:kg|kgs|kilograms?|кг|g|grams?|г|lbs?|pounds?)(?![^\W\d_])",
+    r"(?:/|\bper\s+|\bна\s+(?:1\s+)?)(?:kg|kgs|kilograms?|кг|g|grams?|г|lbs?|pounds?)(?![^\W\d_])",
     re.IGNORECASE,
 )
+_WEIGHT_DOSE_LEFT_RE = re.compile(r"(?:/|\bper|\bна)\s*$", re.IGNORECASE)
+_WEIGHT_KG_IN_QUOTE_RE = re.compile(r"(?:kg|kgs|kilograms?|кг)(?![^\W\d_])", re.IGNORECASE)
 
-# v0.4.6 (GUARD_VERSION 0.3.6): Deterministic intubation / unassessable verbal-response
-# guard specifically for gcs.verbal_response (EN + UK/RU), excluding extubation/negation.
+# v0.4.6 / v0.5.4 (GUARD_VERSION 0.3.8): Deterministic intubation / unassessable verbal-response
+# guard specifically for gcs.verbal_response (EN + UK/RU), excluding NIV / extubation / negation.
 _GCS_AIRWAY_TERM_RE = re.compile(
     r"(?:\bre-?intubat\w*|\bintubat\w*|\bendotracheal\b|\bETT\b|\btracheostom\w*"
+    r"|(?<![а-яёіїєґ])(?:швл|ивл|етт|этт)(?![а-яёіїєґ])"
     r"|(?<![^\W\d_])(?:інтубован\w*|інтубац\w*|интубирован\w*|интубац\w*"
     r"|ендотрахеальн\w*|эндотрахеальн\w*|трахеостом\w*)(?![^\W\d_]))",
     re.IGNORECASE,
@@ -129,7 +145,9 @@ _GCS_AIRWAY_NEG_LEFT_RE = re.compile(
     r"(?:\b(?:not|no|never|without|denies|denied|non-?|prior|previous|past|post-?|"
     r"history\s+of|h/o)\s+"
     r"(?:(?:an?|any|the|currently|actively|endotracheal|on|with)\s+){0,2}"
-    r"|(?:^|[\s,(;])(?:не|без|раніше|ранее|попередн\w*|предыдущ\w*|"
+    r"|(?:^|[\s,(;])(?:не|без|неинвазивн\w*|неінвазивн\w*|"
+    r"отключен\w*\s+от|відлучен\w*\s+від|снят\w*\s+с|"
+    r"раніше|ранее|попередн\w*|предыдущ\w*|"
     r"в\s+анамнез[іе])\s+(?:наразі\s+|сейчас\s+)?)$",
     re.IGNORECASE,
 )
@@ -140,7 +158,8 @@ _GCS_AIRWAY_NEG_RIGHT_RE = re.compile(
 )
 _GCS_EXTUBATION_RE = re.compile(
     r"(?:\b(?:extubat\w*|decannulat\w*)\b"
-    r"|(?<![^\W\d_])(?:екстубован\w*|экстубирован\w*|екстубац\w*|экстубац\w*"
+    r"|(?<![^\W\d_])(?:екстуб\w*|экстуб\w*"
+    r"|отключен\w*\s+от\s+ивл|відлучен\w*\s+від\s+швл|снят\w*\s+с\s+ивл"
     r"|деканюл\w*)(?![^\W\d_]))",
     re.IGNORECASE,
 )
@@ -236,7 +255,8 @@ _PENDING_OR_UNPERFORMED_RE = re.compile(
     r"|(?<![^\W\d_])(?:очікує\w*|ожидает\w*|ще\s+не\s+готов\w*|ещ[её]\s+не\s+готов\w*"
     r"|в\s+робот[іи]|в\s+работе"
     r"|не\s+(?:було\s+|было\s+|была\s+)?(?:викон(?:ан|ув)\w*|выполн(?:ен|я)\w*)"
-    r"|не\s+(?:проводил\w*|робил\w*|делал\w*|получен\w*|отриман\w*))(?![^\W\d_]))",
+    r"|не\s+(?:проводил\w*|робил\w*|делал\w*|получен\w*|отриман\w*"
+    r"|сдава\w*|здава\w*|знімал\w*|снимал\w*|брал\w*))(?![^\W\d_]))",
     re.IGNORECASE,
 )
 _ORDERED_TEST_RE = re.compile(r"\bordered\b", re.IGNORECASE)
@@ -305,10 +325,12 @@ _TARGET_MARKERS: tuple[str, ...] = (
 )
 
 _WEIGHT_DELTA_RIGHT_RE = re.compile(
-    r"^\s*(?:of\s+)?"
+    r"(?:^\s*(?:of\s+)?"
     r"(?:(?:unintentional|intentional|recent|progressive|significant|marked|gradual|"
     r"further|additional|documented|reported)\s+)*"
-    r"(?:weight[\s-]+)?(?:loss|gain|reduction|decrease|change)\b",
+    r"(?:weight[\s-]+)?(?:loss|gain|reduction|decrease|change)\b"
+    r"|^\s*(?:ваги|веса|схуд\w*|похуд\w*|втрат\w*|потер\w*|меньше|менше|больше|більше|"
+    r"сброс\w*|набра\w*)(?![^\W\d_]))",
     re.IGNORECASE,
 )
 _WEIGHT_DELTA_LEFT_RE = re.compile(
@@ -320,10 +342,12 @@ _WEIGHT_DELTA_LEFT_RE = re.compile(
     r"loss|gain|decrease|reduction|increase)\s+of\s*"
     r"(?:about|approx\.?|approximately|nearly|almost|over|around|~)?\s*[-+]?\s*$"
     r"|\b(?:delta[\s-]+weight|weight[\s-]+(?:loss|gain|reduction|decrease|change))\s*[:=]?\s*[-+]?\s*$"
-    r"|\b(?:потеря\s+веса|снижение\s+веса|прибавка\s+веса|втрата\s+ваги|зниження\s+ваги|набір\s+ваги)"
+    r"|\b(?:потеря\s+веса|снижение\s+веса|прибавка\s+веса|втрата\s+ваги|зниження\s+ваги|набір\s+ваги|"
+    r"схудненн\w*|похудени\w*)"
     r"(?:\s+на)?\s*[:=]?\s*(?:около|близько|~)?\s*[-+]?\s*$"
-    r"|\b(?:похудел[а]?|набрал[а]?|схуд(?:ла|нув|нула)?|набрав)\s+на\s*(?:около|близько|~)?\s*[-+]?\s*$"
-    r"|\b(?:втратив|втратила|потерял|потеряла)(?:\s+на)?\s*(?:около|близько|~)?\s*[-+]?\s*$"
+    r"|\b(?:похудел[а]?|набрал[а]?|прибавил[а]?|сбросил[а]?|скинув|скинула|"
+    r"схуд(?:ла|нув|нула)?|набрав)\s+(?:на\s*)?(?:около|близько|~)?\s*[-+]?\s*$"
+    r"|\b(?:втрат\w*|потер\w*)(?:\s+на)?\s*(?:около|близько|~)?\s*[-+]?\s*$"
     r")",
     re.IGNORECASE,
 )
@@ -331,8 +355,11 @@ _WEIGHT_DELTA_IN_QUOTE_RE = re.compile(
     r"(?:\b(?:weight[\s-]+(?:loss|gain|reduction|decrease|change)|delta[\s-]+weight|"
     r"lost\s+\d|gained\s+\d|down\s+\d|dropped\s+\d)\b"
     r"|\b(?:потеря\s+веса|снижение\s+веса|прибавка\s+веса|втрата\s+ваги|зниження\s+ваги|набір\s+ваги|"
-    r"похудел[а]?\s+на\s+\d|набрал[а]?\s+на\s+\d|схуд(?:ла|нув|нула)?\s+на\s+\d|набрав\s+на\s+\d|"
-    r"(?:втратив|втратила|потерял|потеряла)(?:\s+на)?\s+\d))",
+    r"схудненн\w*|похудени\w*|"
+    r"(?:похудел[а]?|набрал[а]?|прибавил[а]?|сбросил[а]?|скинув|скинула|схуд(?:ла|нув|нула)?|набрав)"
+    r"\s+(?:на\s+)?\d|"
+    r"(?:втрат\w*|потер\w*)(?:\s+на)?\s+\d|"
+    r"на\s+\d+(?:[.,]\d+)?\s*кг\s*(?:похуд\w*|схуд\w*|меньше|менше|больше|більше|сброс\w*|набра\w*)))",
     re.IGNORECASE,
 )
 _BIRTH_WEIGHT_DIRECT_LEFT_RE = re.compile(
@@ -344,8 +371,8 @@ _BIRTH_WEIGHT_DIRECT_LEFT_RE = re.compile(
 )
 _BIRTH_WEIGHT_LABEL_LEFT_RE = re.compile(
     r"\b(?:birth\s*weight|birthweight|weight\s+at\s+birth|"
-    r"вес\s+при\s+рождении|масса\s+при\s+рождении|"
-    r"вага\s+при\s+народженні|маса\s+при\s+народженні)\b[^.;,]*$",
+    r"(?:вес|масса)(?:\s+тела)?\s+при\s+рождении|"
+    r"(?:вага|маса)(?:\s+тіла)?\s+при\s+народженні)\b[^.;,]*$",
     re.IGNORECASE,
 )
 _BIRTH_WEIGHT_CLAUSE_BREAK_RE = re.compile(
@@ -353,13 +380,13 @@ _BIRTH_WEIGHT_CLAUSE_BREAK_RE = re.compile(
     re.IGNORECASE,
 )
 _BIRTH_WEIGHT_RIGHT_RE = re.compile(
-    r"^\s*(?:at\s+birth|при\s+рождении|при\s+народженні)\b",
+    r"^\s*\(?\s*(?:at\s+birth|при\s+рождении|при\s+народженні)\b",
     re.IGNORECASE,
 )
 _BIRTH_WEIGHT_IN_QUOTE_RE = re.compile(
     r"\b(?:birth\s*weight|birthweight|weight\s+at\s+birth|at\s+birth|born\s+at|"
-    r"вес\s+при\s+рождении|масса\s+при\s+рождении|родился\s+с\s+весом|родилась\s+с\s+весом|"
-    r"вага\s+при\s+народженні|маса\s+при\s+народженні|народився\s+з\s+вагою|народилася\s+з\s+вагою)\b",
+    r"(?:вес|масса)(?:\s+тела)?\s+при\s+рождении|родился\s+с\s+весом|родилась\s+с\s+весом|"
+    r"(?:вага|маса)(?:\s+тіла)?\s+при\s+народженні|народився\s+з\s+вагою|народилася\s+з\s+вагою)\b",
     re.IGNORECASE,
 )
 
@@ -393,6 +420,41 @@ def normalize_with_mapping(text: str) -> tuple[str, list[int]]:
         if ch in _INVISIBLE_CHARS:
             idx += 1
             continue
+        # P1-2: Normalize base-10 superscript and star exponents strictly BEFORE NFKC
+        # so "10⁹" becomes "10^9" (not "109") while preserving exact orig_idx mapping
+        # and leaving non-base-10 superscripts like "m²" untouched.
+        if text[idx : idx + 2] == "10":
+            rem = text[idx + 2 :]
+            if rem.startswith("\u00b9\u00b2"):
+                stage1_chars.extend(("1", "0", "^", "1", "2"))
+                stage1_orig.extend((idx, idx + 1, idx + 2, idx + 2, idx + 3))
+                idx += 4
+                continue
+            if rem.startswith("\u2079"):
+                stage1_chars.extend(("1", "0", "^", "9"))
+                stage1_orig.extend((idx, idx + 1, idx + 2, idx + 2))
+                idx += 3
+                continue
+            if rem.startswith("\u00b3"):
+                stage1_chars.extend(("1", "0", "^", "3"))
+                stage1_orig.extend((idx, idx + 1, idx + 2, idx + 2))
+                idx += 3
+                continue
+            if rem.startswith("*12") and (len(rem) == 3 or not rem[3].isdigit()):
+                stage1_chars.extend(("1", "0", "^", "1", "2"))
+                stage1_orig.extend((idx, idx + 1, idx + 2, idx + 3, idx + 4))
+                idx += 5
+                continue
+            if rem.startswith("*9") and (len(rem) == 2 or not rem[2].isdigit()):
+                stage1_chars.extend(("1", "0", "^", "9"))
+                stage1_orig.extend((idx, idx + 1, idx + 2, idx + 3))
+                idx += 4
+                continue
+            if rem.startswith("*3") and (len(rem) == 2 or not rem[2].isdigit()):
+                stage1_chars.extend(("1", "0", "^", "3"))
+                stage1_orig.extend((idx, idx + 1, idx + 2, idx + 3))
+                idx += 4
+                continue
         # Group combining marks with their base character so NFD->NFC composition
         # (e.g. Cyrillic и + U+0306 -> й) matches NFC quotes while keeping exact orig_idx.
         cluster_end = idx + 1
@@ -493,7 +555,14 @@ def _is_disallowed_weight_context(
     left_ctx = left_sentence_window(norm_note, norm_start, max_chars=55)
     right_ctx = right_sentence_window(norm_note, norm_end, max_chars=55)
 
-    if _WEIGHT_DOSE_RATIO_RE.search(norm_quote) or _WEIGHT_DOSE_RATIO_RIGHT_RE.match(right_ctx):
+    if (
+        _WEIGHT_DOSE_RATIO_RE.search(norm_quote)
+        or _WEIGHT_DOSE_RATIO_RIGHT_RE.match(right_ctx)
+        or (
+            _WEIGHT_DOSE_LEFT_RE.search(left_ctx) is not None
+            and _WEIGHT_KG_IN_QUOTE_RE.search(norm_quote) is not None
+        )
+    ):
         return True, "weight-based drug/fluid dosage (/kg) rather than current patient weight"
 
     bw_label_match = _BIRTH_WEIGHT_LABEL_LEFT_RE.search(left_ctx)
@@ -540,7 +609,7 @@ def _is_valid_russian_singular_god(
     norm_start: int | None,
     norm_end: int | None,
 ) -> bool:
-    """Validate Russian singular 'год' (only 1, 21, 31, ..., no dot, non-UK/non-neonatal)."""
+    """Validate Russian singular 'год' (only 1, 21, 31, ..., no dot, local non-UK clause)."""
     if numeric_val is None or not numeric_val.is_integer():
         return False
     iv = int(numeric_val)
@@ -551,7 +620,15 @@ def _is_valid_russian_singular_god(
             near = norm_note[norm_start : min(len(norm_note), norm_end + 4)]
             if _GOD_DOT_RE.search(near):
                 return False
-        if _UK_OR_NEONATAL_CONTEXT_RE.search(norm_note):
+            # P2-5: Scope UK/neonatal homograph check to the local clause rather than whole note.
+            lwin = left_sentence_window(norm_note, norm_start, max_chars=80)
+            rwin = right_sentence_window(norm_note, norm_end, max_chars=40)
+            clause_left = re.split(r"[,;]", lwin)[-1]
+            clause_right = re.split(r"[,;]", rwin)[0]
+            local_clause = f"{clause_left}{norm_note[norm_start:norm_end]}{clause_right}"
+            if _UK_OR_NEONATAL_CONTEXT_RE.search(local_clause):
+                return False
+        elif _UK_OR_NEONATAL_CONTEXT_RE.search(norm_note):
             return False
     return True
 
@@ -571,11 +648,15 @@ def _alias_in_quote(
     alias: str,
     *,
     disallow_dose_prefix: bool = False,
+    require_post_numeric: bool = False,
 ) -> bool:
     """Check if normalized unit alias appears in norm_quote without false letter substrings."""
     if not alias:
         return False
     escaped = re.escape(alias)
+    if require_post_numeric:
+        pat = re.compile(rf"(?<=\d){escaped}(?![^\W\d_])")
+        return pat.search(norm_quote) is not None
     prefix = r"(?<![^\W\d_])" if alias[0].isalpha() else ""
     suffix = r"(?![^\W\d_])" if alias[-1].isalpha() else ""
     pat = re.compile(f"{prefix}{escaped}{suffix}")
@@ -586,17 +667,81 @@ def _alias_in_quote(
     return False
 
 
-def _value_present_in_quote(norm_quote: str, value: float) -> bool:
-    has_cyrillic = re.search(r"[а-яіїєґё]", norm_quote) is not None
+def _value_present_in_quote(
+    norm_quote: str,
+    value: float,
+    *,
+    analyte_id: str | None = None,
+    raw_unit: str | None = None,
+) -> bool:
     for match in NUMBER_RE.finditer(norm_quote):
         token = match.group(0)
-        for cyr in (False, True) if has_cyrillic else (False,):
-            try:
-                num = parse_grounded_number(token, cyrillic_context=cyr)
-            except ValueError:
-                continue
+        for num in candidate_grounded_numbers(
+            token, norm_quote=norm_quote, analyte_id=analyte_id, raw_unit=raw_unit
+        ):
             if abs(num - value) <= 1e-6 * max(1.0, abs(value)):
                 return True
+    for match in SPACE_THOUSANDS_RE.finditer(norm_quote):
+        token = match.group(0).replace(" ", "").replace("\u00a0", "")
+        try:
+            num = float(token)
+        except ValueError:
+            continue
+        if abs(num - value) <= 1e-6 * max(1.0, abs(value)):
+            return True
+    return False
+
+
+_TEMP_ANCHOR_FOR_DEGREE_RE = re.compile(
+    r"(?:\b(?:temp\w*|темп\w*|fever|febr\w*)\b|(?<![а-яёіїєґa-z])[tт]°?(?=\s*(?:[:=\-\d]|$)))",
+    re.IGNORECASE,
+)
+_SINGLE_UNIT_VITAL_ANCHOR_RE: dict[str, re.Pattern[str]] = {
+    "sbp": re.compile(
+        r"(?<![а-яёіїєґa-z])(?:bp|sbp|blood\s+pressure|а[тд]|"
+        r"систол[іи]чн\w*\s+(?:ат|ад|тиск\w*|давлен\w*)|"
+        r"артер[іи]альн\w*\s+(?:тиск\w*|давлен\w*))(?![а-яёіїєґa-z])",
+        re.IGNORECASE,
+    ),
+    "dbp": re.compile(
+        r"(?<![а-яёіїєґa-z])(?:bp|dbp|blood\s+pressure|а[тд]|"
+        r"д[іи]астол[іи]чн\w*\s+(?:ат|ад|тиск\w*|давлен\w*)|"
+        r"артер[іи]альн\w*\s+(?:тиск\w*|давлен\w*))(?![а-яёіїєґa-z])",
+        re.IGNORECASE,
+    ),
+    "heart_rate": re.compile(
+        r"(?<![а-яёіїєґa-z])(?:hr|heart\s+rate|pulse|чсс|пульс\w*)(?![а-яёіїєґa-z])",
+        re.IGNORECASE,
+    ),
+    "respiratory_rate": re.compile(
+        r"(?<![а-яёіїєґa-z])(?:rr|resp(?:iratory)?\s+rate|чд(?:р|д)?|"
+        r"частота\s+(?:дихання|дыхания))(?![а-яёіїєґa-z])",
+        re.IGNORECASE,
+    ),
+}
+_CONFLICTING_UNIT_AFTER_VITAL_RE = re.compile(
+    r"^\s*(?:hrs?|hours?|h|ч\.?|час\w*|год\.?|годин\w*|ms|мс|secs?|сек\.?|s|с\.?|"
+    r"kg|кг|mg|мг|mmol|ммоль|umol|мкмоль|%|°|cm|см|"
+    r"mm(?!\s*hg)|мм(?!\.?\s*рт))(?![а-яёіїєґa-z])",
+    re.IGNORECASE,
+)
+
+
+def _has_calendar_year_preposition(
+    norm_quote: str,
+    numeric_val: float | None,
+    norm_note: str | None,
+    norm_start: int | None,
+) -> bool:
+    """Return True if a short 'р.'/'г.' age token is preceded by a calendar preposition."""
+    val_rel, _ = _find_value_span_in_quote(norm_quote, numeric_val)
+    if val_rel > 0 and _CALENDAR_YEAR_PREFIX_RE.search(norm_quote[:val_rel]) is not None:
+        return True
+    if norm_note is not None and norm_start is not None:
+        abs_val_start = norm_start + val_rel
+        left = norm_note[max(0, abs_val_start - 14) : abs_val_start]
+        if _CALENDAR_YEAR_PREFIX_RE.search(left) is not None:
+            return True
     return False
 
 
@@ -681,6 +826,15 @@ def _check_numeric_unit_in_quote(
                 numeric_val, norm_note, norm_start, norm_end
             ):
                 return False
+            # Calendar-year guard for short 'р.' / 'г.' (e.g. "Операція у 19 р.", "в 22 г.").
+            uses_short_dot = norm_unit in {"р.", "г."} or (
+                _SHORT_YEAR_DOT_RE.search(quote_for_unit) is not None
+                and _EXPLICIT_NON_DOT_YEAR_RE.search(quote_for_unit) is None
+            )
+            if uses_short_dot and _has_calendar_year_preposition(
+                norm_quote, numeric_val, norm_note, norm_start
+            ):
+                return False
             if _AGE_CONSTRUCT_RE.search(norm_quote) is not None:
                 if norm_note is not None and norm_end is not None:
                     trailing_aged = norm_note[norm_end : norm_end + 16]
@@ -696,11 +850,59 @@ def _check_numeric_unit_in_quote(
         # Unrecognized unit is caught deterministically by Gate 2.
         return True
     disallow_dose_prefix = policy.analyte_id == "weight"
-    if any(
-        _alias_in_quote(quote_for_unit, alias, disallow_dose_prefix=disallow_dose_prefix)
-        for alias in aliases
+    for alias in aliases:
+        req_post_num = policy.analyte_id in {"platelets", "wbc"} and alias == "k"
+        if _alias_in_quote(
+            quote_for_unit,
+            alias,
+            disallow_dose_prefix=disallow_dose_prefix,
+            require_post_numeric=req_post_num,
+        ):
+            if policy.analyte_id == "age" and alias in {"р.", "г."}:
+                if _has_calendar_year_preposition(norm_quote, numeric_val, norm_note, norm_start):
+                    continue
+            return True
+
+    # P1-9: Bare degree symbol '°' allowed for temperature ONLY with an explicit temperature anchor.
+    if (
+        policy.analyte_id == "temperature"
+        and "°" in quote_for_unit
+        and resolve_unit_conversion("temperature", raw_unit) is not None
     ):
-        return True
+        has_temp_anchor = _TEMP_ANCHOR_FOR_DEGREE_RE.search(quote_for_unit) is not None
+        if not has_temp_anchor and norm_note is not None and norm_start is not None:
+            left_clause = re.split(
+                r"[,;]", left_sentence_window(norm_note, norm_start, max_chars=30)
+            )[-1]
+            has_temp_anchor = _TEMP_ANCHOR_FOR_DEGREE_RE.search(left_clause) is not None
+        if has_temp_anchor:
+            return True
+
+    # P1-10: Narrow 3-condition exemption for single-unit vitals
+    # (sbp, dbp, heart_rate, respiratory_rate).
+    if (
+        policy.analyte_id in _SINGLE_UNIT_VITAL_ANCHOR_RE
+        and numeric_val is not None
+        and resolve_unit_conversion(policy.analyte_id, raw_unit) is not None
+    ):
+        val_rel, val_end = _find_value_span_in_quote(
+            norm_quote, numeric_val, analyte_id=policy.analyte_id, raw_unit=raw_unit
+        )
+        if val_end > val_rel:
+            prefix_re = _SINGLE_UNIT_VITAL_ANCHOR_RE[policy.analyte_id]
+            if prefix_re.search(norm_quote[:val_rel]) is not None:
+                after_in_quote = norm_quote[val_end:]
+                trailing_note = ""
+                if (
+                    not after_in_quote.strip()
+                    and norm_note is not None
+                    and norm_end is not None
+                    and (orig_trailing is None or re.match(r"^[ \t]*[\r\n]", orig_trailing) is None)
+                ):
+                    trailing_note = norm_note[norm_end : norm_end + 16]
+                after_check = after_in_quote if after_in_quote.strip() else trailing_note
+                if _CONFLICTING_UNIT_AFTER_VITAL_RE.match(after_check) is None:
+                    return True
 
     # Allow bare-number age quotes (e.g. raw_quote="45" in "Пацієнт 45 років")
     # ONLY when norm_quote ends with a digit and an alias of the exact same
@@ -956,7 +1158,12 @@ def _validate_numeric_field(
             )
             return
         numeric_val = float(raw_value)
-        if not _value_present_in_quote(norm_quote, numeric_val):
+        if not _value_present_in_quote(
+            norm_quote,
+            numeric_val,
+            analyte_id=policy.analyte_id,
+            raw_unit=raw_unit if isinstance(raw_unit, str) else None,
+        ):
             violations.append(
                 GuardViolation(
                     gate="grounding_guard",
@@ -1217,6 +1424,7 @@ def _criterion_right_window(
     *,
     orig_note: str | None = None,
     orig_end: int | None = None,
+    norm_to_orig: list[int] | None = None,
     max_chars: int = 40,
 ) -> str:
     """Return right sentence window unless norm_quote ends a sentence or orig_note breaks line."""
@@ -1225,7 +1433,13 @@ def _criterion_right_window(
     if orig_note is not None and orig_end is not None:
         if re.match(r"^[ \t]*[\r\n]", orig_note[orig_end : orig_end + 16]) is not None:
             return ""
-    return right_sentence_window(norm_note, norm_end, max_chars=max_chars)
+    return right_sentence_window(
+        norm_note,
+        norm_end,
+        max_chars=max_chars,
+        orig_text=orig_note,
+        norm_to_orig=norm_to_orig,
+    )
 
 
 def _validate_criterion_or_judgment(
@@ -1391,7 +1605,13 @@ def _validate_criterion_or_judgment(
         return
 
     def _extract_family_ctx(n_start: int, n_end: int) -> str:
-        f_left = left_sentence_window(norm_note, n_start, max_chars=160)
+        f_left = left_sentence_window(
+            norm_note,
+            n_start,
+            max_chars=160,
+            orig_text=orig_note,
+            norm_to_orig=norm_to_orig,
+        )
         f_left = _FAMILY_PATIENT_BREAK_RE.split(f_left)[-1]
         return f"{f_left}{norm_note[n_start:n_end]}"
 
@@ -1415,13 +1635,20 @@ def _validate_criterion_or_judgment(
             for cand in all_q_spans:
                 c_start, c_end, _, c_orig_end = cand
                 c_quote = norm_note[c_start:c_end]
-                c_left = left_sentence_window(norm_note, c_start, max_chars=160)
+                c_left = left_sentence_window(
+                    norm_note,
+                    c_start,
+                    max_chars=160,
+                    orig_text=orig_note,
+                    norm_to_orig=norm_to_orig,
+                )
                 c_right = _criterion_right_window(
                     norm_note,
                     c_end,
                     c_quote,
                     orig_note=orig_note,
                     orig_end=c_orig_end,
+                    norm_to_orig=norm_to_orig,
                     max_chars=40,
                 )
                 c_comb = f"{c_left}{c_quote}"
@@ -1523,13 +1750,20 @@ def _validate_criterion_or_judgment(
                 has_evidence = False
                 for norm_start, norm_end, _, orig_end, _q in found_spans:
                     norm_quote = norm_note[norm_start:norm_end]
-                    left_win = left_sentence_window(norm_note, norm_start, max_chars=160)
+                    left_win = left_sentence_window(
+                        norm_note,
+                        norm_start,
+                        max_chars=160,
+                        orig_text=orig_note,
+                        norm_to_orig=norm_to_orig,
+                    )
                     right_win = _criterion_right_window(
                         norm_note,
                         norm_end,
                         norm_quote,
                         orig_note=orig_note,
                         orig_end=orig_end,
+                        norm_to_orig=norm_to_orig,
                         max_chars=40,
                     )
                     antonym_right = _criterion_right_window(
@@ -1538,28 +1772,41 @@ def _validate_criterion_or_judgment(
                         norm_quote,
                         orig_note=orig_note,
                         orig_end=orig_end,
+                        norm_to_orig=norm_to_orig,
                         max_chars=25,
                     )
-                    antonym_ctx = (
-                        f"{left_sentence_window(norm_note, norm_start, max_chars=25)}"
-                        f"{norm_quote}"
-                        f"{antonym_right}"
+                    antonym_left = left_sentence_window(
+                        norm_note,
+                        norm_start,
+                        max_chars=25,
+                        orig_text=orig_note,
+                        norm_to_orig=norm_to_orig,
                     )
+                    antonym_ctx = f"{antonym_left}{norm_quote}{antonym_right}"
                     if matches_normal_antonym(antonym_ctx, policy.normal_antonym_patterns):
                         has_evidence = True
                         break
+                    if has_negated_normal_antonym(antonym_ctx, policy.normal_antonym_patterns):
+                        continue
                     if _GENERIC_ABSENT_QUOTE_RE.search(norm_quote) and (
                         not policy.anchor_terms
                         or not match_boolean_anchor(norm_quote, policy.anchor_terms)
                     ):
                         continue
-                    raw_left = left_sentence_window(norm_note, norm_start, max_chars=40)
+                    raw_left = left_sentence_window(
+                        norm_note,
+                        norm_start,
+                        max_chars=40,
+                        orig_text=orig_note,
+                        norm_to_orig=norm_to_orig,
+                    )
                     raw_right = _criterion_right_window(
                         norm_note,
                         norm_end,
                         norm_quote,
                         orig_note=orig_note,
                         orig_end=orig_end,
+                        norm_to_orig=norm_to_orig,
                         max_chars=40,
                     )
                     clause_left = re.split(r"[,;]", raw_left)[-1]
@@ -1712,13 +1959,20 @@ def _validate_criterion_or_judgment(
 
     for norm_start, norm_end, _, orig_end, q in found_spans:
         norm_quote = norm_note[norm_start:norm_end]
-        left_window = left_sentence_window(norm_note, norm_start, max_chars=160)
+        left_window = left_sentence_window(
+            norm_note,
+            norm_start,
+            max_chars=160,
+            orig_text=orig_note,
+            norm_to_orig=norm_to_orig,
+        )
         right_window = _criterion_right_window(
             norm_note,
             norm_end,
             norm_quote,
             orig_note=orig_note,
             orig_end=orig_end,
+            norm_to_orig=norm_to_orig,
             max_chars=40,
         )
         combined = f"{left_window}{norm_quote}"

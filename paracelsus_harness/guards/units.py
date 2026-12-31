@@ -31,12 +31,12 @@ COMPOUND_HEIGHT_RE = re.compile(
     r"(?:"
     r"'\s*(?P<inches_prime>\d+(?:\.\d+)?)\s*(?:\"|in\.?|inches|inch)?"
     r"|"
-    r"(?:ft\.?|feet|foot)\s*,?\s*(?P<inches_word>\d+(?:\.\d+)?)\s*(?:in\.?|inches|inch|\")"
+    r"(?:ft\.?|feet|foot)\s*,?\s*(?P<inches_word>\d+(?:\.\d+)?)\s*(?:in\.?|inches|inch|\")?"
     r")(?![\dA-Za-z])",
     re.IGNORECASE,
 )
 
-_UREA_TOKEN_RE = re.compile(r"\b(?:urea|сечовин\w*|мочевин\w*)\b", re.IGNORECASE)
+_UREA_TOKEN_RE = re.compile(r"\b(?:urea|уреа|сечовин\w*|мочевин\w*)\b", re.IGNORECASE)
 _NITROGEN_OR_BUN_RE = re.compile(r"\b(?:nitrogen|азот\w*|bun)\b", re.IGNORECASE)
 _LOWERCASE_GRAM_PER_LITER_RE = re.compile(r"^[гg]\s*/\s*[лlЛL]$")
 _SI_NEG_EXP_RE = re.compile(
@@ -82,11 +82,32 @@ def normalize_si_negative_exponents(text: str) -> str:
     return _SI_NEG_EXP_RE.sub(lambda m: f"/{m.group(1).casefold()}", normalized)
 
 
+_TEN_SUPERSCRIPT_RE = re.compile(
+    r"10(?:(?P<sup12>¹²)|(?P<sup9>⁹)|(?P<sup3>³)|\*(?P<star>12|9|3)(?!\d))"
+)
+
+
+def normalize_ten_exponents(text: str) -> str:
+    """Normalize base-10 superscript/star exponents (10⁹, 10¹², 10³, 10*9) BEFORE NFKC."""
+
+    def _repl(match: re.Match[str]) -> str:
+        if match.group("sup12"):
+            return "10^12"
+        if match.group("sup9"):
+            return "10^9"
+        if match.group("sup3"):
+            return "10^3"
+        return f"10^{match.group('star')}"
+
+    return _TEN_SUPERSCRIPT_RE.sub(_repl, text)
+
+
 def normalize_unit_token(unit: str | None) -> str:
     """Normalize a unit token for deterministic alias lookup."""
     if unit is None:
         return ""
-    text = unicodedata.normalize("NFKC", unit)
+    text = normalize_ten_exponents(unit)
+    text = unicodedata.normalize("NFKC", text)
     text = text.translate(_QUOTE_APOSTROPHE_TRANS)
     text = text.replace("\u00b5", "u").replace("\u03bc", "u")
     text = text.casefold()

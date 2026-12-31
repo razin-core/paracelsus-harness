@@ -1216,7 +1216,7 @@ def test_cli_doctor_module_subprocess_versions() -> None:
     assert proc.returncode == 0, proc.stderr
     data = json.loads(proc.stdout)
     assert data["paracelsus_version"] == __version__ == "0.5.3"
-    assert data["guard_version"] == GUARD_VERSION == "0.3.7"
+    assert data["guard_version"] == GUARD_VERSION == "0.3.8"
 
 
 def test_resolve_cmake_build_jobs_bounds_cpu_and_ram() -> None:
