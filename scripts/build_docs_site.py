@@ -43,7 +43,7 @@ SAME_AS_URLS: list[str] = [
 
 NAV_ITEMS: tuple[tuple[str, str, str], ...] = (
     ("Overview", "/", "home"),
-    ("39 Calculators", "/calculators/", "calculators"),
+    (f"{len(CALCULATOR_SPECS)} Calculators", "/calculators/", "calculators"),
     ("Physiology Bounds", "/physiology-bounds/", "physiology"),
     ("Android / Termux", "/android-termux/", "android"),
     ("Local PC (Q4)", "/local-q4/", "local"),
@@ -73,7 +73,7 @@ def _build_software_entity(today_iso: str) -> dict[str, Any]:
         ],
         "description": (
             "Deterministic clinical parameter extraction and verification harness "
-            "for open-weight medical LLMs (MedGemma 2, Gemma 4) across 39 versioned "
+            f"for open-weight medical LLMs (MedGemma 2, Gemma 4) across {len(CALCULATOR_SPECS)} versioned "
             "clinical calculators with three verification gates (grounding_guard, "
             "unit_guard, physiology_guard / hard_impossible_bound) and LiteRT-LM / "
             "llama-server support."
@@ -496,6 +496,7 @@ def _render_layout(
 
 def _build_home_body() -> str:
     n_calcs = len(CALCULATOR_SPECS)
+    n_bool_fields = len(load_spec_json("boolean_anchors.json")["fields"])
     metrics_tbl = _render_responsive_table(
         table_id="home-metrics-tbl",
         caption="Deterministic ReplayAdapter verification results under GUARD_VERSION "
@@ -560,7 +561,7 @@ paracelsus doctor</code></pre>
   <div class="card-grid">
     <article class="info-card">
       <h3>Gate 1 · <code>grounding_guard</code></h3>
-      <p>NFKC + exact character-offset verbatim span verification (<code>EN</code>/<code>UK</code>/<code>RU</code>), nearest-preceding analyte anchors, symmetric negation &amp; normal-antonym guards across 49 <code>boolean_anchors.json</code> fields, and intubation/pending-test safety checks.</p>
+      <p>NFKC + exact character-offset verbatim span verification (<code>EN</code>/<code>UK</code>/<code>RU</code>), nearest-preceding analyte anchors, symmetric negation &amp; normal-antonym guards across {n_bool_fields} <code>boolean_anchors.json</code> fields, and intubation/pending-test safety checks.</p>
     </article>
     <article class="info-card">
       <h3>Gate 2 · <code>unit_guard</code></h3>
@@ -1124,7 +1125,7 @@ def build_site(out_dir: Path, *, today_iso: str | None = None) -> list[str]:
             f"Paracelsus Harness v{__version__} with canonical units and MedCalc-Bench parity.",
             _build_calculators_body(),
             False,
-            "39 Clinical Calculators",
+            f"{len(CALCULATOR_SPECS)} Clinical Calculators",
         ),
         (
             "/physiology-bounds/",

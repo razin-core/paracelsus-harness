@@ -643,6 +643,9 @@ def _find_span(
     return spans[0] if spans else None
 
 
+_BASE10_EXPONENT_PREFIX_RE = re.compile(r"10\s*(?:\^|\*)\s*\d+\s*$")
+
+
 def _alias_in_quote(
     norm_quote: str,
     alias: str,
@@ -662,6 +665,8 @@ def _alias_in_quote(
     pat = re.compile(f"{prefix}{escaped}{suffix}")
     for match in pat.finditer(norm_quote):
         if disallow_dose_prefix and _WEIGHT_UNIT_PREFIX_DOSE_RE.search(norm_quote[: match.start()]):
+            continue
+        if alias.startswith("/") and _BASE10_EXPONENT_PREFIX_RE.search(norm_quote[: match.start()]):
             continue
         return True
     return False

@@ -49,6 +49,19 @@ paracelsus doctor
 
 *(If `pip` does not automatically pick the Android wheel for `litert-lm-api`, pre-install it explicitly: `pip download litert-lm-api==0.21.0 --platform android_23_arm64_v8a --only-binary=:all: --no-deps && pip install litert_lm_api-0.21.0-py3-none-android_23_arm64_v8a.whl`.)*
 
+### Upgrading an Existing Installation
+
+Use the standard upgrade command so new optional dependencies are always resolved:
+
+```bash
+source ~/paracelsus/.venv/bin/activate
+export ANDROID_API_LEVEL=24
+export PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1
+pip install -U "paracelsus-harness[ui,litert]"
+```
+
+> **Patch-only Termux Python 3.14 shortcut (`--no-deps`):** If you are upgrading only between **patch releases** with **unchanged dependencies** (e.g. `0.5.3` → `0.5.4`) and want to avoid recompiling Rust/PyO3 wheels on Python 3.14, you may run `pip install -U --no-deps paracelsus-harness`. **Do NOT use `--no-deps`** when upgrading across minor/major releases (e.g. `0.5.x` → `0.6.x`) that add or bump dependencies.
+
 ### Step 3: Download `.litertlm` weights from Hugging Face
 
 Always set `HF_HUB_DISABLE_XET=1` on Termux to avoid a `rustls-platform-verifier` Android JNI panic inside `hf-xet`, then symlink models into `~/.cache/paracelsus/models/` for automatic discovery in the Evidence Workbench UI:
@@ -101,8 +114,9 @@ trap 'termux-wake-unlock' EXIT
 unset LD_LIBRARY_PATH
 export HF_HUB_DISABLE_XET=1
 export PARACELSUS_HTTP_TIMEOUT_SEC=300
-# Optional KV-cache budget (default 8192, clamped to 2048–16384; use 4096 on 6–8 GB RAM devices):
-# export PARACELSUS_LITERT_MAX_TOKENS=4096
+# Recommended stable KV-cache default for 8 GB Unified RAM + Adreno OpenCL GPU
+# (code default is 8192, clamped to 2048–16384; 4096/8192 are for 12+ GB RAM or CPU XNNPACK):
+export PARACELSUS_LITERT_MAX_TOKENS=2048
 
 mkdir -p ~/.cache/paracelsus/models
 ln -sf ~/models/*.litertlm ~/.cache/paracelsus/models/ 2>/dev/null || true
@@ -114,19 +128,21 @@ chmod +x ~/start-paracelsus.sh
 ```
 
 - **Security:** Always bind to **`--host 127.0.0.1`**. Never bind `--host 0.0.0.0` on public or shared Wi-Fi networks. Using `--port 8787` also avoids colliding with a local `llama-server` on `:8080`.
-- **KV-Cache Budget & Memory Control (`PARACELSUS_LITERT_MAX_TOKENS`):** LiteRT-LM defaults to an `8192`-token KV cache (`PARACELSUS_LITERT_MAX_TOKENS`, clamped to **`2048–16384`**). On `6–8 GB` devices, setting `PARACELSUS_LITERT_MAX_TOKENS=4096` (or choosing **`Auto | 2048 (Low RAM) | 4096 | 8192`** inside the Workbench `Settings` popover) cuts KV-cache RAM footprint and scales Plane 2 chat history automatically. The server also keeps at most one active LiteRT engine in memory (`max_entries=1`), safely closing and releasing the previous model before loading a new model or KV budget.
+- **KV-Cache Budget & Memory Control (`PARACELSUS_LITERT_MAX_TOKENS`):** LiteRT-LM defaults to an `8192`-token KV cache in code (`PARACELSUS_LITERT_MAX_TOKENS`, clamped to **`2048–16384`**). Field testing on `8 GB` Unified RAM smartphones with Adreno OpenCL GPU showed that **`2048` is completely stable**, whereas **`4096` can still trigger crashes/exits after the first run** due to Android LMKD and Adreno OpenCL buffer-pool pressure. Set `export PARACELSUS_LITERT_MAX_TOKENS=2048` in `~/start-paracelsus.sh` (or pick **`2048 (Low RAM)`** in Workbench `Settings`) on `8 GB` GPU devices; reserve **`4096` / `8192`** for **`12+ GB` RAM** devices or **`CPU XNNPACK`** mode. The server also keeps at most one active LiteRT engine in memory (`max_entries=1`), safely closing and releasing the previous model before loading a new model or KV budget.
 - **Surviving Android LMKD & Tab Reloads (8 GB RAM + GPU):** Because Android uses Unified RAM (~`5.5–6 GB` combined for Chrome + Uvicorn + 4B weights + OpenCL buffers), minimizing Termux in the background while running GPU inference can trigger Android's Low Memory Killer (`LMKD`). Use **Android Split Screen** (browser on top, Termux visible on bottom) to keep Termux in `foreground` (`VISIBLE_APP_ADJ`), or switch the UI selector to **`Device: CPU`** (`XNNPACK`, `mmap`-backed) for stable background operation. Engine settings persist in `localStorage` and your active clinical note, completed cards, and Plane 2 chat persist in `sessionStorage` across accidental browser reloads or pull-to-refresh.
 
 ---
 
 ## 5. Verified Field Benchmarks & Troubleshooting
 
-Measured on a real smartphone (**Qualcomm Snapdragon / Adreno 710**, `7.21 GB` usable RAM, `Python 3.14.11`, `litert-lm-api==0.21.0`, `medgemma-2-e4b-it.litertlm`, `paracelsus-harness==0.5.2`, `GUARD_VERSION = 0.3.7`):
+Measured on a real smartphone (**Motorola Edge 50 Fusion**, Qualcomm Snapdragon / **Adreno 710**, `8 GB` Unified / `7.21 GB` usable RAM, `Python 3.14.11`, `litert-lm-api==0.21.0`, `medgemma-2-e4b-it.litertlm`):
 
-| Mode & Device | Calculator / Scope | Gate Verdict | Latency / Speed | Notes |
+| Release / Mode & Device | Calculator / Scope | Gate Verdict | Latency / Speed | Notes |
 | :--- | :--- | :--- | :--- | :--- |
-| **Adreno 710 OpenCL GPU** (Workbench UI, Split Screen) | `cockcroft_gault_crcl` (5 params, mixed imperial/SI) + Plane 2 RU stream | **PASS / ANSWERED** (`0` retries) | **`33.28s`** (**3.6× faster than CPU**) | Plane 1 + Plane 2 run in one process (`~3.83 tok/s` CLI decode on `bmi`: `34.33s`). |
-| **CPU XNNPACK** (Workbench UI, Background) | `cockcroft_gault_crcl` (5 params, mixed imperial/SI) | **PASS / ANSWERED** (`0` retries) | **`120.85s`** | Stable in background without Split Screen; requires `PARACELSUS_HTTP_TIMEOUT_SEC=300`. |
+| **`v0.5.4` (`GUARD 0.3.8`) · Adreno 710 OpenCL GPU** (`MAX_TOKENS=2048`) | `bmi` (mixed units) | **Turn 0 · PASS / ANSWERED** (`0` retries) | **`33.08s`** (`4.1 tok/s`) | Stable across repeated runs on `8 GB` Unified RAM with `PARACELSUS_LITERT_MAX_TOKENS=2048`. |
+| **`v0.5.4` (`GUARD 0.3.8`) · Adreno 710 OpenCL GPU** (`MAX_TOKENS=2048`) | `cockcroft_gault_crcl` (5 params, mixed units) | **Turn 0 · PASS / ANSWERED** (`0` retries) | **`62.66–64.73s`** (`4.0–4.1 tok/s`) | Full multi-field extraction + live `Turn 0` SSE progress badge; `4096` may exit after run 1 on `8 GB` OpenCL. |
+| **`v0.5.2` (`GUARD 0.3.7`) · Adreno 710 OpenCL GPU** (Workbench UI, Split Screen) | `cockcroft_gault_crcl` (5 params, mixed imperial/SI) + Plane 2 RU stream | **PASS / ANSWERED** (`0` retries) | **`33.28s`** (**3.6× faster than CPU**) | Plane 1 + Plane 2 run in one process (`~3.83 tok/s` CLI decode on `bmi`: `34.33s`). |
+| **`v0.5.2` (`GUARD 0.3.7`) · CPU XNNPACK** (Workbench UI, Background) | `cockcroft_gault_crcl` (5 params, mixed imperial/SI) | **PASS / ANSWERED** (`0` retries) | **`120.85s`** | Stable in background without Split Screen; requires `PARACELSUS_HTTP_TIMEOUT_SEC=300`. |
 
 ### Troubleshooting Checklist
 

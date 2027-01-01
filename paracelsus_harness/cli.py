@@ -16,7 +16,11 @@ import typer
 
 from paracelsus_harness import GUARD_VERSION, REGULATORY_DISCLAIMER, __version__
 from paracelsus_harness.adapters.base import ModelAdapter
-from paracelsus_harness.adapters.litert_lm import LiteRTAdapter, LiteRTBackendName
+from paracelsus_harness.adapters.litert_lm import (
+    LiteRTAdapter,
+    LiteRTBackendName,
+    resolve_litert_max_num_tokens,
+)
 from paracelsus_harness.adapters.openai_compat import OpenAICompatibleAdapter
 from paracelsus_harness.calculators.registry import list_calculator_slugs
 from paracelsus_harness.compatibility import (
@@ -774,9 +778,20 @@ def doctor_cmd(
         "physiology_bounds.json",
         "conformance_tests.json",
         "model_compatibility.json",
+        "boolean_anchors.json",
     ]
     specs_present = {name: get_spec_resource(name).is_file() for name in required_specs}
     litert_probe = _probe_litert_runtime()
+    litert_default_max_num_tokens = resolve_litert_max_num_tokens()
+
+    warnings: list[str] = []
+    if ram_gb is not None and ram_gb <= 8.5 and litert_default_max_num_tokens > 2048:
+        warnings.append(
+            "Detected <=8.5 GB RAM with litert_default_max_num_tokens="
+            f"{litert_default_max_num_tokens}: set PARACELSUS_LITERT_MAX_TOKENS=2048 "
+            "for stable LiteRT-LM OpenCL GPU execution on 8 GB Unified RAM devices "
+            "(4096/8192 are intended for 12+ GB RAM or CPU XNNPACK)."
+        )
 
     compat_errors: list[str] = []
     if backend is not None:
@@ -828,6 +843,8 @@ def doctor_cmd(
         "ram_gb": round(ram_gb, 2) if ram_gb is not None else None,
         "recommended_profile": profile,
         "ram_warning": ram_warning,
+        "litert_default_max_num_tokens": litert_default_max_num_tokens,
+        "warnings": warnings,
         "specs_present": specs_present,
         "litert_lm_available": bool(litert_probe["installed"]),
         "litert_lm_probe": litert_probe,
