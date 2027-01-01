@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 
 from paracelsus_harness import GUARD_VERSION, __version__
-from paracelsus_harness.calculators.registry import CALCULATOR_SPECS
+from paracelsus_harness.calculators.registry import CALCULATOR_SPECS, list_calculator_slugs
 from scripts.build_docs_site import BASE_URL, SAME_AS_URLS, build_site
 
 
@@ -74,3 +74,46 @@ def test_build_docs_site_emits_pages_jsonld_sitemap_and_bounds(tmp_path: Path) -
         assert f"<loc>{url}</loc>" in sitemap
     robots = (out_dir / "robots.txt").read_text(encoding="utf-8")
     assert f"Sitemap: {BASE_URL}/sitemap.xml" in robots
+
+
+def test_build_docs_site_dynamic_version_and_calculator_contract(tmp_path: Path) -> None:
+    out_dir = tmp_path / "_site_dynamic"
+    build_site(out_dir, today_iso="2027-01-01")
+
+    expected_calc_count = str(len(list_calculator_slugs()))
+    assert expected_calc_count == str(len(CALCULATOR_SPECS))
+
+    home_html = (out_dir / "index.html").read_text(encoding="utf-8")
+    llms_txt = (out_dir / "llms.txt").read_text(encoding="utf-8")
+
+    # Home HTML must carry live package version, GUARD_VERSION, and calculator count
+    assert f"v{__version__}" in home_html
+    assert f"G{GUARD_VERSION}" in home_html
+    assert f"GUARD_VERSION = {GUARD_VERSION}" in home_html
+    assert f"GUARD_VERSION {GUARD_VERSION}" in home_html
+    assert f"{expected_calc_count} Calculators" in home_html
+    assert f"{expected_calc_count} versioned clinical calculators" in home_html
+    assert "0.3.8" not in home_html
+
+    # Embedded Schema.org JSON-LD must carry live softwareVersion and dynamic calculator count
+    ld_match = re.search(
+        r'<script type="application/ld\+json">\s*(.*?)\s*</script>',
+        home_html,
+        re.DOTALL,
+    )
+    assert ld_match is not None
+    ld_raw = ld_match.group(1)
+    ld_data = json.loads(ld_raw)
+    software = next(
+        n for n in ld_data["@graph"] if "SoftwareSourceCode" in n.get("@type", [])
+    )
+    assert software["softwareVersion"] == __version__
+    assert f"across {expected_calc_count} versioned" in software["description"]
+    assert "0.3.8" not in ld_raw
+
+    # llms.txt must carry live versions and calculator count without stale 0.3.8 metadata
+    assert f"v{__version__}" in llms_txt
+    assert f"GUARD_VERSION = {GUARD_VERSION}" in llms_txt
+    assert f"`{expected_calc_count}` verified calculators" in llms_txt
+    assert f"All {expected_calc_count} Clinical Calculators" in llms_txt
+    assert "0.3.8" not in llms_txt

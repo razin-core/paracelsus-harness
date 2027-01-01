@@ -163,7 +163,8 @@ def test_b1_export_renders_none_gguf_sha256_safely() -> None:
             language="en",
             patient_note=note,
         )
-        assert "skipped (interactive)" in rendered
+        assert "not computed" in rendered
+        assert "skipped (interactive)" not in rendered
         assert "(`None`)" not in rendered
         assert "(`null`)" not in rendered
         assert "(None)" not in rendered
