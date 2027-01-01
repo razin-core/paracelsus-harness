@@ -87,13 +87,11 @@ def test_build_docs_site_dynamic_version_and_calculator_contract(tmp_path: Path)
     llms_txt = (out_dir / "llms.txt").read_text(encoding="utf-8")
 
     # Home HTML must carry live package version, GUARD_VERSION, and calculator count
-    assert f"v{__version__}" in home_html
-    assert f"G{GUARD_VERSION}" in home_html
+    assert f'<span class="version-pill">v{__version__} · G{GUARD_VERSION}</span>' in home_html
     assert f"GUARD_VERSION = {GUARD_VERSION}" in home_html
     assert f"GUARD_VERSION {GUARD_VERSION}" in home_html
     assert f"{expected_calc_count} Calculators" in home_html
     assert f"{expected_calc_count} versioned clinical calculators" in home_html
-    assert "0.3.8" not in home_html
 
     # Embedded Schema.org JSON-LD must carry live softwareVersion and dynamic calculator count
     ld_match = re.search(
@@ -108,12 +106,11 @@ def test_build_docs_site_dynamic_version_and_calculator_contract(tmp_path: Path)
         n for n in ld_data["@graph"] if "SoftwareSourceCode" in n.get("@type", [])
     )
     assert software["softwareVersion"] == __version__
+    assert software["downloadUrl"] == f"https://pypi.org/project/paracelsus-harness/{__version__}/"
     assert f"across {expected_calc_count} versioned" in software["description"]
-    assert "0.3.8" not in ld_raw
 
-    # llms.txt must carry live versions and calculator count without stale 0.3.8 metadata
-    assert f"v{__version__}" in llms_txt
-    assert f"GUARD_VERSION = {GUARD_VERSION}" in llms_txt
+    # llms.txt must carry live versions and calculator count in header metadata
+    assert f"# Paracelsus Harness (`paracelsus-harness` v{__version__})" in llms_txt
+    assert f"- Version: `v{__version__}` (`GUARD_VERSION = {GUARD_VERSION}`," in llms_txt
     assert f"`{expected_calc_count}` verified calculators" in llms_txt
     assert f"All {expected_calc_count} Clinical Calculators" in llms_txt
-    assert "0.3.8" not in llms_txt

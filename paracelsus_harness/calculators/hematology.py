@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from paracelsus_harness.calculators.base import (
     CalculationResult,
     CalculatorSpec,
+    DecisionThreshold,
     DomainCalculator,
     ParamValue,
     make_judg_enum,
@@ -134,6 +135,9 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
             category="score",
             adult_validated=True,
             age_group_default="adult",
+            decision_thresholds=(
+                DecisionThreshold(5.0, "ge", label="overt_dic"),
+            ),
             fields=(
                 make_num("platelets", "platelets", "10^9/L", "Platelet count."),
                 make_judg_enum(

@@ -39,6 +39,51 @@ class FieldPolicy:
 
 
 @dataclass(frozen=True, slots=True)
+class DecisionThreshold:
+    """Published clinical risk threshold for PARTIAL decision-sensitivity analysis."""
+
+    value: float
+    operator: Literal["ge", "gt", "le", "lt"] = "ge"
+    sex: Literal["male", "female"] | None = None
+    label: str = ""
+
+
+# Representative canonical-unit probe values spanning every scoring bin for discrete
+# score calculators when a numeric criterion is withheld via qualitative_normal.
+DISCRETE_NUMERIC_BOUND_PROBES: dict[tuple[str, str], tuple[float, ...]] = {
+    ("sirs", "temperature"): (37.0, 39.0),
+    ("sirs", "heart_rate"): (75.0, 100.0),
+    ("sirs", "respiratory_rate"): (16.0, 24.0),
+    ("sirs", "wbc"): (7.0, 15.0),
+    ("qsofa", "respiratory_rate"): (16.0, 24.0),
+    ("qsofa", "sbp"): (120.0, 90.0),
+    ("curb_65", "bun"): (14.0, 25.0),
+    ("curb_65", "respiratory_rate"): (18.0, 32.0),
+    ("curb_65", "sbp"): (120.0, 85.0),
+    ("curb_65", "dbp"): (75.0, 55.0),
+    ("curb_65", "age"): (50.0, 70.0),
+    ("bisap", "bun"): (15.0, 30.0),
+    ("bisap", "age"): (50.0, 65.0),
+    ("wells_pe", "heart_rate"): (80.0, 110.0),
+    ("cha2ds2_vasc", "age"): (50.0, 70.0, 80.0),
+    ("heart_score", "age"): (40.0, 55.0, 70.0),
+    ("has_bled", "age"): (55.0, 70.0),
+    ("isth_dic", "platelets"): (150.0, 75.0, 40.0),
+    ("isth_dic", "pt_prolongation"): (1.0, 4.0, 7.0),
+    ("isth_dic", "fibrinogen"): (250.0, 80.0),
+    ("child_pugh", "bilirubin"): (1.0, 2.5, 4.0),
+    ("child_pugh", "albumin"): (4.0, 3.0, 2.5),
+    ("child_pugh", "inr"): (1.2, 2.0, 2.5),
+    ("glasgow_blatchford", "bun"): (15.0, 20.0, 25.0, 40.0, 75.0),
+    ("glasgow_blatchford", "hemoglobin"): (14.0, 12.5, 11.0, 9.0),
+    ("glasgow_blatchford", "sbp"): (120.0, 105.0, 95.0, 85.0),
+    ("glasgow_blatchford", "heart_rate"): (80.0, 110.0),
+    ("centor_mcisaac", "temperature"): (37.0, 39.0),
+    ("centor_mcisaac", "age"): (10.0, 30.0, 50.0),
+}
+
+
+@dataclass(frozen=True, slots=True)
 class CalculatorSpec:
     """Metadata and ordered field policies for a versioned clinical calculator."""
 
@@ -51,6 +96,7 @@ class CalculatorSpec:
     fields: tuple[FieldPolicy, ...]
     version: str = CALCULATOR_VERSION
     superseded_by: str | None = None
+    decision_thresholds: tuple[DecisionThreshold, ...] = ()
 
     @property
     def field_map(self) -> dict[str, FieldPolicy]:

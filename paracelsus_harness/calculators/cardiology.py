@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from paracelsus_harness.calculators.base import (
     CalculationResult,
     CalculatorSpec,
+    DecisionThreshold,
     DomainCalculator,
     FieldPolicy,
     ParamValue,
@@ -438,6 +439,12 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
             category="score",
             adult_validated=True,
             age_group_default="adult",
+            decision_thresholds=(
+                DecisionThreshold(1.0, "ge", sex="male", label="consider_anticoag_male"),
+                DecisionThreshold(2.0, "ge", sex="male", label="recommend_anticoag_male"),
+                DecisionThreshold(2.0, "ge", sex="female", label="consider_anticoag_female"),
+                DecisionThreshold(3.0, "ge", sex="female", label="recommend_anticoag_female"),
+            ),
             fields=(
                 make_num("age", "age", "years", "Patient age in years."),
                 make_sex(),
@@ -484,6 +491,10 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
             category="score",
             adult_validated=True,
             age_group_default="adult",
+            decision_thresholds=(
+                DecisionThreshold(4.0, "ge", label="moderate_risk"),
+                DecisionThreshold(7.0, "ge", label="high_risk"),
+            ),
             fields=(
                 make_judg_enum(
                     "suspicion_history",
@@ -660,6 +671,9 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
             category="score",
             adult_validated=True,
             age_group_default="adult",
+            decision_thresholds=(
+                DecisionThreshold(3.0, "ge", label="high_bleeding_risk"),
+            ),
             fields=(
                 make_num("age", "age", "years", "Patient age in years (>65 scores 1)."),
                 make_crit(

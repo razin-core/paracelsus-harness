@@ -7,8 +7,10 @@ import unicodedata
 from collections.abc import Mapping
 from typing import Any
 
+from paracelsus_harness.calculators.base import DISCRETE_NUMERIC_BOUND_PROBES
 from paracelsus_harness.calculators.registry import CalculatorSpec, FieldPolicy
 from paracelsus_harness.guards.anchors import (
+    ANALYTE_ANCHOR_PATTERNS,
     NUMBER_RE,
     SPACE_THOUSANDS_RE,
     _find_value_span_in_quote,
@@ -976,6 +978,134 @@ def _check_numeric_unit_in_quote(
     return False
 
 
+_STANDALONE_NUMERIC_DIGIT_RE = re.compile(r"(?<![a-zа-яёіїєґ])\d")
+_NEGATED_QUALITATIVE_NORMAL_RE = re.compile(
+    r"(?<![a-zа-яёіїєґ])(?:"
+    r"not\s+(?:within\s+)?normal|not\s+wnl|abnorm\w*|outside\s+normal|"
+    r"out\s+of\s+(?:normal\s+)?range|non-?normal|elevated|high|low|decreased|increased|"
+    r"не\s+(?:в\s+)?норм\w*|поза\s+меж\w*\s+норм\w*|вне\s+(?:предел\w*\s+)?норм\w*|"
+    r"відхилен\w*\s+від\s+норм\w*|отклонен\w*\s+от\s+норм\w*|"
+    r"патолог\w*|повышен\w*|підвищен\w*|снижен\w*|знижен\w*"
+    r")(?![a-zа-яёіїєґ])",
+    re.IGNORECASE,
+)
+_QUALITATIVE_NORMAL_PHRASE_RE = re.compile(
+    r"(?:(?<![a-zа-яёіїєґ])(?:"
+    r"within\s+normal\s+limits?|wnl|normal(?:\s+limits?|\s+range)?|unremarkable|"
+    r"в\s+норм[еі]|в\s+межах\s+норми|в\s+пределах\s+нормы|"
+    r"норм(?:а|альн\w*)|без\s+(?:отклонений|відхилень|патолог\w*)"
+    r")(?![a-zа-яёіїєґ])"
+    r"|(?:[:=\-—–]\s*|\s+)n(?![a-zа-яёіїєґ0-9/+]))",
+    re.IGNORECASE,
+)
+_PANEL_QUALITATIVE_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
+    "creatinine": (re.compile(r"\bs?cr\b"),),
+    "bun": (re.compile(r"\bbun\b"),),
+    "sodium": (re.compile(r"\b(?:na\+?|electrolytes?|електроліт\w*|электролит\w*)\b"),),
+    "potassium": (re.compile(r"\b(?:k\+?|electrolytes?|електроліт\w*|электролит\w*)\b"),),
+    "chloride": (re.compile(r"\b(?:cl-?|electrolytes?|електроліт\w*|электролит\w*)\b"),),
+    "bicarbonate": (re.compile(r"\b(?:hco3-?|electrolytes?|електроліт\w*|электролит\w*)\b"),),
+    "wbc": (re.compile(r"\b(?:wbc|cbc|оак|зак)\b"),),
+    "hemoglobin": (re.compile(r"\b(?:hg?b|cbc|оак|зак)\b"),),
+    "platelets": (re.compile(r"\b(?:plt|cbc|оак|зак)\b"),),
+    "rbc": (re.compile(r"\b(?:rbc|cbc|оак|зак)\b"),),
+}
+
+
+def _is_qualitative_normal_numeric_quote(norm_quote: str) -> bool:
+    """Return True if norm_quote expresses qualitative normality with NO numeric value."""
+    if not norm_quote or not norm_quote.strip():
+        return False
+    if _STANDALONE_NUMERIC_DIGIT_RE.search(norm_quote) is not None:
+        return False
+    if _NEGATED_QUALITATIVE_NORMAL_RE.search(norm_quote) is not None:
+        return False
+    return _QUALITATIVE_NORMAL_PHRASE_RE.search(norm_quote) is not None
+
+
+def _note_has_qualitative_normal_for_analyte(norm_note: str, policy: FieldPolicy) -> bool:
+    """Return True if norm_note describes policy's analyte only via a qualitative normal phrase."""
+    analyte_id = policy.analyte_id
+    if not analyte_id or not norm_note:
+        return False
+    patterns: list[re.Pattern[str]] = list(ANALYTE_ANCHOR_PATTERNS.get(analyte_id, ()))
+    patterns.extend(_PANEL_QUALITATIVE_ANCHORS.get(analyte_id, ()))
+    for term in policy.anchor_terms:
+        if term.strip():
+            patterns.append(re.compile(rf"\b{re.escape(term.strip().casefold())}\b"))
+    if not patterns:
+        return False
+
+    for sentence in re.split(r"[.;!?\n]+", norm_note):
+        if not sentence.strip():
+            continue
+        if has_analyte_numeric_mention(sentence, analyte_id):
+            continue
+        for pat in patterns:
+            for match in pat.finditer(sentence):
+                right = sentence[match.end() : match.end() + 45]
+                right_clause = re.split(r"[,;]", right, maxsplit=1)[0]
+                candidate = sentence[match.start() : match.end()] + right_clause
+                if _is_qualitative_normal_numeric_quote(candidate):
+                    return True
+    return False
+
+
+def _record_qualitative_normal_numeric(
+    policy: FieldPolicy,
+    *,
+    spec_slug: str,
+    raw_value: Any,
+    raw_unit: Any,
+    raw_quote: str | None,
+    unmentioned_fields: list[str],
+    violations: list[GuardViolation],
+    clinical_flags: list[ClinicalFlag],
+) -> None:
+    """Fail-closed handler for numeric fields described only as qualitatively normal."""
+    clinical_flags.append(
+        ClinicalFlag(
+            field_name=policy.name,
+            analyte_id=policy.analyte_id or policy.name,
+            flag_code="qualitative_normal_abstains_numeric",
+            severity="warning",
+            message=(
+                f"Numeric field '{policy.name}' is described only qualitatively as normal "
+                "without an explicit measurement; no midpoint or default number was substituted."
+            ),
+        )
+    )
+    if (
+        raw_value is None
+        and (spec_slug, policy.name) in DISCRETE_NUMERIC_BOUND_PROBES
+    ):
+        if policy.name not in unmentioned_fields:
+            unmentioned_fields.append(policy.name)
+        return
+    if raw_value is not None:
+        msg = (
+            f"Numeric field '{policy.name}' only has a qualitative normal phrase ({raw_quote!r}) "
+            "with no numeric value; do not substitute a midpoint or default number — "
+            "return status='not_mentioned' with value=null and unit=null."
+        )
+    else:
+        msg = (
+            f"Required numeric field '{policy.name}' is described only qualitatively as normal "
+            "with no numeric measurement; abstaining fail-closed without substituting a value."
+        )
+    violations.append(
+        GuardViolation(
+            gate="grounding_guard",
+            field_name=policy.name,
+            code="qualitative_normal_numeric_not_allowed",
+            message=msg,
+            extracted_value=raw_value,
+            extracted_unit=raw_unit if isinstance(raw_unit, str) else None,
+            raw_quote=raw_quote,
+        )
+    )
+
+
 def _validate_numeric_field(
     policy: FieldPolicy,
     field_data: dict[str, Any],
@@ -990,11 +1120,15 @@ def _validate_numeric_field(
     anchor_counts: list[int],
     orig_note: str | None = None,
     used_spans: set[tuple[int, int]] | None = None,
+    *,
+    spec_slug: str = "",
+    unmentioned_fields: list[str] | None = None,
 ) -> None:
     status = field_data.get("status")
     raw_quote = field_data.get("raw_quote")
     raw_value = field_data.get("value")
     raw_unit = field_data.get("unit")
+    unmentioned_sink = unmentioned_fields if unmentioned_fields is not None else []
 
     if status == "conflicting":
         violations.append(
@@ -1012,6 +1146,44 @@ def _validate_numeric_field(
 
     if status == "not_mentioned":
         if isinstance(raw_quote, str) and raw_quote.strip():
+            if raw_value is None and raw_unit is None:
+                qn_spans = _find_all_spans(norm_note, norm_to_orig, raw_quote)
+                if qn_spans:
+                    q_start, q_end, o_start, o_end = qn_spans[0]
+                    if _is_qualitative_normal_numeric_quote(norm_note[q_start:q_end]):
+                        verified_spans.append(
+                            VerifiedEvidenceSpan(
+                                field_name=policy.name,
+                                raw_quote=raw_quote,
+                                start_offset=o_start,
+                                end_offset=o_end,
+                            )
+                        )
+                        if policy.allow_not_mentioned:
+                            clinical_flags.append(
+                                ClinicalFlag(
+                                    field_name=policy.name,
+                                    analyte_id=policy.analyte_id or policy.name,
+                                    flag_code="qualitative_normal_abstains_numeric",
+                                    severity="warning",
+                                    message=(
+                                        f"Optional numeric field '{policy.name}' is qualitatively "
+                                        "normal with no number; left unfilled."
+                                    ),
+                                )
+                            )
+                            return
+                        _record_qualitative_normal_numeric(
+                            policy,
+                            spec_slug=spec_slug,
+                            raw_value=None,
+                            raw_unit=None,
+                            raw_quote=raw_quote,
+                            unmentioned_fields=unmentioned_sink,
+                            violations=violations,
+                            clinical_flags=clinical_flags,
+                        )
+                        return
             violations.append(
                 GuardViolation(
                     gate="grounding_guard",
@@ -1045,6 +1217,18 @@ def _validate_numeric_field(
             return
         if policy.allow_not_mentioned:
             return
+        if _note_has_qualitative_normal_for_analyte(norm_note, policy):
+            _record_qualitative_normal_numeric(
+                policy,
+                spec_slug=spec_slug,
+                raw_value=None,
+                raw_unit=None,
+                raw_quote=None,
+                unmentioned_fields=unmentioned_sink,
+                violations=violations,
+                clinical_flags=clinical_flags,
+            )
+            return
         violations.append(
             GuardViolation(
                 gate="grounding_guard",
@@ -1057,6 +1241,38 @@ def _validate_numeric_field(
             )
         )
         return
+
+    if (
+        status == "absent"
+        and raw_value is None
+        and isinstance(raw_quote, str)
+        and raw_quote.strip()
+    ):
+        qn_spans = _find_all_spans(norm_note, norm_to_orig, raw_quote)
+        if qn_spans:
+            q_start, q_end, o_start, o_end = qn_spans[0]
+            if _is_qualitative_normal_numeric_quote(norm_note[q_start:q_end]):
+                verified_spans.append(
+                    VerifiedEvidenceSpan(
+                        field_name=policy.name,
+                        raw_quote=raw_quote,
+                        start_offset=o_start,
+                        end_offset=o_end,
+                    )
+                )
+                if policy.allow_not_mentioned:
+                    return
+                _record_qualitative_normal_numeric(
+                    policy,
+                    spec_slug=spec_slug,
+                    raw_value=None,
+                    raw_unit=None,
+                    raw_quote=raw_quote,
+                    unmentioned_fields=unmentioned_sink,
+                    violations=violations,
+                    clinical_flags=clinical_flags,
+                )
+                return
 
     if status != "present" or not isinstance(raw_quote, str) or not raw_quote.strip():
         violations.append(
@@ -1187,6 +1403,18 @@ def _validate_numeric_field(
             return
     else:
         if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float)):
+            if _is_qualitative_normal_numeric_quote(norm_quote):
+                _record_qualitative_normal_numeric(
+                    policy,
+                    spec_slug=spec_slug,
+                    raw_value=raw_value,
+                    raw_unit=raw_unit,
+                    raw_quote=raw_quote,
+                    unmentioned_fields=unmentioned_sink,
+                    violations=violations,
+                    clinical_flags=clinical_flags,
+                )
+                return
             violations.append(
                 GuardViolation(
                     gate="grounding_guard",
@@ -1206,6 +1434,18 @@ def _validate_numeric_field(
             analyte_id=policy.analyte_id,
             raw_unit=raw_unit if isinstance(raw_unit, str) else None,
         ):
+            if _is_qualitative_normal_numeric_quote(norm_quote):
+                _record_qualitative_normal_numeric(
+                    policy,
+                    spec_slug=spec_slug,
+                    raw_value=raw_value,
+                    raw_unit=raw_unit,
+                    raw_quote=raw_quote,
+                    unmentioned_fields=unmentioned_sink,
+                    violations=violations,
+                    clinical_flags=clinical_flags,
+                )
+                return
             violations.append(
                 GuardViolation(
                     gate="grounding_guard",
@@ -2219,6 +2459,8 @@ def run_grounding_guard(
                 anchor_counts,
                 orig_note=patient_note,
                 used_spans=used_spans,
+                spec_slug=spec.slug,
+                unmentioned_fields=unmentioned_fields,
             )
         else:
             _validate_criterion_or_judgment(

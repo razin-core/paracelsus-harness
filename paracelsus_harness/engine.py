@@ -17,6 +17,10 @@ from paracelsus_harness import (
     REGULATORY_DISCLAIMER,
 )
 from paracelsus_harness.adapters.base import ModelAdapter
+from paracelsus_harness.calculators.base import (
+    DISCRETE_NUMERIC_BOUND_PROBES,
+    DecisionThreshold,
+)
 from paracelsus_harness.calculators.dispatch import compute_calculator
 from paracelsus_harness.calculators.registry import CalculatorSpec, get_calculator_spec
 from paracelsus_harness.guards.physiology import run_physiology_guard
@@ -27,6 +31,7 @@ from paracelsus_harness.guards.units import (
     run_unit_guard,
 )
 from paracelsus_harness.models import (
+    AbstainReason,
     AnswerBounds,
     ClinicalFlag,
     EngineOutput,
@@ -35,11 +40,13 @@ from paracelsus_harness.models import (
     MissingCriterionPolicy,
     OutcomeType,
     ParameterSource,
+    PartialReason,
     ProvenanceMeta,
     ResultCompleteness,
     TemporalMode,
     TurnMetrics,
     TurnTrace,
+    ViolationCode,
 )
 from paracelsus_harness.prompts import (
     build_repair_feedback,
@@ -184,32 +191,136 @@ def _has_unfillable_partial_fields(
     return False
 
 
-def _compute_partial_bounds(
+_VIOLATION_TO_ABSTAIN_REASON: dict[ViolationCode, AbstainReason] = {
+    "invalid_json": "invalid_json",
+    "missing_required": "missing_required",
+    "incomplete_criteria_strict": "incomplete_criteria",
+    "negated_criterion_marked_true": "negation",
+    "absent_without_negation_evidence": "negation",
+    "family_history_disallowed": "family_history",
+    "unknown_or_incompatible_unit": "unit_scale",
+    "unit_not_in_quote": "unit_scale",
+    "hard_impossible_bound": "physiology",
+    "cross_field_inconsistency": "physiology",
+    "population_mismatch_strict": "physiology",
+    "result_out_of_range": "physiology",
+    "applicability_violation": "applicability",
+    "qualitative_normal_numeric_not_allowed": "qualitative_normal",
+    "conflicting_evidence": "grounding_violation",
+    "quote_not_found": "grounding_violation",
+    "value_not_in_quote": "grounding_violation",
+    "analyte_anchor_mismatch": "grounding_violation",
+    "temporal_mismatch": "grounding_violation",
+    "non_patient_target_value": "grounding_violation",
+    "adapter_terminal_error": "grounding_violation",
+}
+
+_FLAG_TO_PARTIAL_REASON: dict[str, PartialReason] = {
+    "qualitative_normal_abstains_numeric": "qualitative_normal",
+    "unassessable_airway_or_not_assessed": "unassessable_airway_or_not_assessed",
+    "pending_or_unperformed": "pending_or_unperformed",
+    "unperformed_or_absent_not_normal": "pending_or_unperformed",
+}
+
+
+def _resolve_outcome_reasons(
+    spec: CalculatorSpec,
+    outcome: OutcomeType,
+    unmentioned_fields: list[str],
+    violations: list[GuardViolation],
+    clinical_flags: list[ClinicalFlag],
+) -> tuple[list[PartialReason], list[AbstainReason]]:
+    """Deterministically map outcome, violations, flags, and missing fields to closed enums."""
+    if outcome == "ANSWERED":
+        return [], []
+
+    if outcome == "PARTIAL":
+        reasons: set[PartialReason] = set()
+        explained_fields: set[str] = set()
+        for fl in clinical_flags:
+            mapped = _FLAG_TO_PARTIAL_REASON.get(fl.flag_code)
+            if mapped is not None:
+                reasons.add(mapped)
+                explained_fields.add(fl.field_name)
+        for fname in unmentioned_fields:
+            if fname in explained_fields:
+                continue
+            policy = spec.field_map.get(fname)
+            if policy is not None and not policy.allow_not_mentioned:
+                reasons.add("missing_required")
+            else:
+                reasons.add("incomplete_criteria")
+        if not reasons:
+            reasons.add("incomplete_criteria")
+        return sorted(reasons), []
+
+    abstain: set[AbstainReason] = set()
+    for v in violations:
+        abstain.add(_VIOLATION_TO_ABSTAIN_REASON.get(v.code, "grounding_violation"))
+    for fl in clinical_flags:
+        if fl.flag_code == "qualitative_normal_abstains_numeric":
+            abstain.add("qualitative_normal")
+    if not abstain:
+        if unmentioned_fields:
+            abstain.add("incomplete_criteria")
+        else:
+            abstain.add("grounding_violation")
+    return [], sorted(abstain)
+
+
+def _meets_threshold(score: float, threshold: DecisionThreshold) -> bool:
+    if threshold.operator == "ge":
+        return score >= threshold.value
+    if threshold.operator == "gt":
+        return score > threshold.value
+    if threshold.operator == "le":
+        return score <= threshold.value
+    return score < threshold.value
+
+
+def _resolve_sex_key(params: dict[str, float | int | bool | str]) -> str | None:
+    raw = params.get("sex")
+    if isinstance(raw, str):
+        low = raw.strip().lower()
+        if low in {"male", "female"}:
+            return low
+    return None
+
+
+def _compute_partial_bounds_and_sensitivity(
     spec: CalculatorSpec,
     normalized_params: dict[str, float | int | bool | str],
     unmentioned_fields: list[str],
-) -> AnswerBounds | None:
-    """Compute exact PARTIAL [min, max] bounds over unmentioned bool/enum criteria."""
+) -> tuple[AnswerBounds | None, list[str]]:
+    """Compute exact PARTIAL [min, max] bounds and decision_sensitive_fields in one pass."""
     if not unmentioned_fields:
-        return None
-    domains: list[tuple[bool | str, ...]] = []
+        return None, []
+    domains: list[tuple[bool | str | float, ...]] = []
     domain_product = 1
     for fname in unmentioned_fields:
         policy = spec.field_map.get(fname)
         if policy is None:
-            return None
+            return None, []
         if policy.value_type == "bool":
-            dom: tuple[bool | str, ...] = (False, True)
+            dom: tuple[bool | str | float, ...] = (False, True)
         elif policy.value_type == "enum" and policy.enum_values:
             dom = tuple(policy.enum_values)
+        elif policy.value_type == "float":
+            probes = DISCRETE_NUMERIC_BOUND_PROBES.get((spec.slug, fname))
+            if not probes:
+                return None, []
+            dom = probes
         else:
-            return None
+            return None, []
         domains.append(dom)
         domain_product *= len(dom)
+
+    field_order = {p.name: idx for idx, p in enumerate(spec.fields)}
 
     if domain_product <= 256:
         min_val: float | None = None
         max_val: float | None = None
+        eval_rows: list[tuple[tuple[bool | str | float, ...], float, str | None]] = []
         for combo in itertools.product(*domains):
             candidate = dict(normalized_params)
             for fname, val_choice in zip(unmentioned_fields, combo, strict=True):
@@ -220,33 +331,134 @@ def _compute_partial_bounds(
                 min_val = fval
             if max_val is None or fval > max_val:
                 max_val = fval
+            eval_rows.append((combo, fval, _resolve_sex_key(candidate)))
         if min_val is None or max_val is None:
-            return None
-        return AnswerBounds(min=min_val, max=max_val)
+            return None, []
+        bounds = AnswerBounds(min=min_val, max=max_val)
+        if not spec.decision_thresholds:
+            return bounds, []
+
+        sensitive: list[str] = []
+        for idx, fname in enumerate(unmentioned_fields):
+            groups: dict[tuple[bool | str | float, ...], list[tuple[float, str | None]]] = {}
+            for combo, fval, sex_key in eval_rows:
+                other_key = combo[:idx] + combo[idx + 1 :]
+                groups.setdefault(other_key, []).append((fval, sex_key))
+
+            is_sensitive = False
+            for group_vals in groups.values():
+                if fname != "sex":
+                    sex_key = group_vals[0][1]
+                    applicable = [
+                        t
+                        for t in spec.decision_thresholds
+                        if t.sex is None or t.sex == sex_key
+                    ]
+                    for thresh in applicable:
+                        states = {_meets_threshold(sc, thresh) for sc, _ in group_vals}
+                        if len(states) > 1:
+                            is_sensitive = True
+                            break
+                else:
+                    # Sex varies inside this group: check sex-neutral thresholds and sex-tier count
+                    for thresh in spec.decision_thresholds:
+                        if thresh.sex is None:
+                            states = {_meets_threshold(sc, thresh) for sc, _ in group_vals}
+                            if len(states) > 1:
+                                is_sensitive = True
+                                break
+                    if not is_sensitive:
+                        tier_counts = {
+                            sum(
+                                1
+                                for t in spec.decision_thresholds
+                                if t.sex is not None and t.sex == sk and _meets_threshold(sc, t)
+                            )
+                            for sc, sk in group_vals
+                        }
+                        if len(tier_counts) > 1:
+                            is_sensitive = True
+                if is_sensitive:
+                    break
+            if is_sensitive:
+                sensitive.append(fname)
+
+        sensitive.sort(key=lambda f: field_order.get(f, 10_000))
+        return bounds, sensitive
 
     if spec.slug not in _MONOTONE_ANALYTICAL_BOUND_CALCULATORS:
-        return None
+        return None, []
 
     neg_fields = _NEGATIVE_WEIGHT_BOOL_FIELDS.get(spec.slug, frozenset())
     min_params = dict(normalized_params)
     max_params = dict(normalized_params)
+    field_min_choice: dict[str, bool | str | float] = {}
+    field_max_choice: dict[str, bool | str | float] = {}
     for fname, dom in zip(unmentioned_fields, domains, strict=True):
         policy = spec.field_map[fname]
         if policy.value_type == "bool":
             if fname in neg_fields:
-                min_params[fname] = True
-                max_params[fname] = False
+                lo_c: bool | str | float = True
+                hi_c: bool | str | float = False
             else:
-                min_params[fname] = False
-                max_params[fname] = True
+                lo_c = False
+                hi_c = True
         else:
-            min_params[fname] = dom[0]
-            max_params[fname] = dom[-1]
+            lo_c = dom[0]
+            hi_c = dom[-1]
+        min_params[fname] = lo_c
+        max_params[fname] = hi_c
+        field_min_choice[fname] = lo_c
+        field_max_choice[fname] = hi_c
 
     lo_raw, _ = compute_calculator(spec.slug, min_params)
     hi_raw, _ = compute_calculator(spec.slug, max_params)
-    lo, hi = float(lo_raw), float(hi_raw)
-    return AnswerBounds(min=min(lo, hi), max=max(lo, hi))
+    lo, hi = min(float(lo_raw), float(hi_raw)), max(float(lo_raw), float(hi_raw))
+    bounds = AnswerBounds(min=lo, max=hi)
+
+    if not spec.decision_thresholds:
+        return bounds, []
+
+    sex_key = _resolve_sex_key(normalized_params)
+    applicable = [
+        t for t in spec.decision_thresholds if t.sex is None or sex_key is None or t.sex == sex_key
+    ]
+    straddled = [
+        t for t in applicable if _meets_threshold(lo, t) != _meets_threshold(hi, t)
+    ]
+    if not straddled:
+        return bounds, []
+
+    sensitive_large: list[str] = []
+    for fname in unmentioned_fields:
+        lo_c = field_min_choice[fname]
+        hi_c = field_max_choice[fname]
+        # Measure contribution at both min and max corners (handles saturated risk factors)
+        p_min_hi = dict(min_params)
+        p_min_hi[fname] = hi_c
+        s_min_hi = float(compute_calculator(spec.slug, p_min_hi)[0])
+        p_max_lo = dict(max_params)
+        p_max_lo[fname] = lo_c
+        s_max_lo = float(compute_calculator(spec.slug, p_max_lo)[0])
+        delta_at_min = abs(s_min_hi - lo)
+        delta_at_max = abs(hi - s_max_lo)
+        if max(delta_at_min, delta_at_max) > 0.0:
+            sensitive_large.append(fname)
+
+    sensitive_large.sort(key=lambda f: field_order.get(f, 10_000))
+    return bounds, sensitive_large
+
+
+def _compute_partial_bounds(
+    spec: CalculatorSpec,
+    normalized_params: dict[str, float | int | bool | str],
+    unmentioned_fields: list[str],
+) -> AnswerBounds | None:
+    """Compute exact PARTIAL [min, max] bounds over unmentioned bool/enum criteria."""
+    bounds, _ = _compute_partial_bounds_and_sensitivity(
+        spec, normalized_params, unmentioned_fields
+    )
+    return bounds
 
 
 _GATE1_FLAG_CODES: frozenset[str] = frozenset(
@@ -258,6 +470,7 @@ _GATE1_FLAG_CODES: frozenset[str] = frozenset(
         "unassessable_airway_or_not_assessed",
         "pending_or_unperformed",
         "unperformed_or_absent_not_normal",
+        "qualitative_normal_abstains_numeric",
     }
 )
 
@@ -620,13 +833,21 @@ class ParacelsusEngine:
             )
 
             # Immediate Turn-0 ABSTAIN when all violations are Gate-1-verified applicability
-            # violations (e.g. Friedewald LDL with verified TG >= 400 mg/dL): no repair needed.
+            # violations (e.g. Friedewald LDL with verified TG >= 400 mg/dL) or honest
+            # qualitative-normal numeric abstentions with value=None: no repair needed.
             verified_span_fields = {s.field_name for s in guard_result.verified_spans}
             is_terminal_applicability = (
                 not guard_result.passed
                 and bool(guard_result.violations)
                 and all(
-                    v.code == "applicability_violation" and v.field_name in verified_span_fields
+                    (
+                        v.code == "applicability_violation"
+                        and v.field_name in verified_span_fields
+                    )
+                    or (
+                        v.code == "qualitative_normal_numeric_not_allowed"
+                        and v.extracted_value is None
+                    )
                     for v in guard_result.violations
                 )
             )
@@ -690,6 +911,7 @@ class ParacelsusEngine:
                 calculated_answer: float | int | None = None
                 provisional_answer: float | int | None = None
                 answer_bounds: AnswerBounds | None = None
+                decision_sensitive: list[str] = []
                 if outcome == "ANSWERED":
                     calculated_answer, calc_flags = compute_calculator(
                         spec.slug, guard_result.normalized_params
@@ -705,11 +927,18 @@ class ParacelsusEngine:
                             spec.slug, guard_result.normalized_params
                         )
                         all_flags.extend(calc_flags)
-                    answer_bounds = _compute_partial_bounds(
+                    answer_bounds, decision_sensitive = _compute_partial_bounds_and_sensitivity(
                         spec,
                         guard_result.normalized_params,
                         guard_result.unmentioned_fields,
                     )
+                partial_reasons, abstain_reasons = _resolve_outcome_reasons(
+                    spec,
+                    outcome,
+                    guard_result.unmentioned_fields,
+                    guard_result.violations,
+                    all_flags,
+                )
                 param_prov = _build_initial_provenance(
                     guard_result.normalized_params, guard_result.unmentioned_fields
                 )
@@ -732,6 +961,9 @@ class ParacelsusEngine:
                     missing_criterion_policy=missing_criterion_policy,
                     result_completeness=completeness,
                     outcome=outcome,
+                    partial_reasons=partial_reasons,
+                    abstain_reasons=abstain_reasons,
+                    decision_sensitive_fields=decision_sensitive,
                     calculated_answer=calculated_answer,
                     provisional_answer=provisional_answer,
                     answer_bounds=answer_bounds,
@@ -758,6 +990,14 @@ class ParacelsusEngine:
 
         final_unmentioned = list(last_guard.unmentioned_fields) if last_guard else []
         final_flags = list(last_guard.clinical_flags) if last_guard else []
+        final_violations = list(last_guard.violations) if last_guard else []
+        final_partial_reasons, final_abstain_reasons = _resolve_outcome_reasons(
+            spec,
+            "ABSTAIN",
+            final_unmentioned,
+            final_violations,
+            final_flags,
+        )
         return EngineOutput(
             regulatory_disclaimer=REGULATORY_DISCLAIMER,
             provenance=ProvenanceMeta(
@@ -777,6 +1017,9 @@ class ParacelsusEngine:
             missing_criterion_policy=missing_criterion_policy,
             result_completeness="incomplete",
             outcome="ABSTAIN",
+            partial_reasons=final_partial_reasons,
+            abstain_reasons=final_abstain_reasons,
+            decision_sensitive_fields=[],
             calculated_answer=None,
             z_model_calculated_answer=turn0_z_answer,
             unmentioned_fields=final_unmentioned,
@@ -887,9 +1130,14 @@ class ParacelsusEngine:
 
         final_violations = list(g3.violations)
         for policy in spec.fields:
-            if not policy.allow_not_mentioned and policy.name not in g3.normalized_params:
+            if (
+                not policy.allow_not_mentioned
+                and policy.name not in g3.normalized_params
+                and policy.name not in g3.unmentioned_fields
+            ):
                 if not any(
-                    v.field_name == policy.name and v.code == "missing_required"
+                    v.field_name == policy.name
+                    and v.code in {"missing_required", "qualitative_normal_numeric_not_allowed"}
                     for v in final_violations
                 ):
                     final_violations.append(
@@ -973,6 +1221,7 @@ class ParacelsusEngine:
         calculated_answer: float | int | None = None
         provisional_answer: float | int | None = None
         answer_bounds: AnswerBounds | None = None
+        decision_sensitive: list[str] = []
         if outcome == "ANSWERED":
             calculated_answer, calc_flags = compute_calculator(
                 spec.slug, final_guard.normalized_params
@@ -988,11 +1237,19 @@ class ParacelsusEngine:
                     spec.slug, final_guard.normalized_params
                 )
                 all_flags.extend(calc_flags)
-            answer_bounds = _compute_partial_bounds(
+            answer_bounds, decision_sensitive = _compute_partial_bounds_and_sensitivity(
                 spec,
                 final_guard.normalized_params,
                 final_guard.unmentioned_fields,
             )
+
+        resumed_partial_reasons, resumed_abstain_reasons = _resolve_outcome_reasons(
+            spec,
+            outcome,
+            final_guard.unmentioned_fields,
+            final_guard.violations,
+            all_flags,
+        )
 
         return EngineOutput(
             regulatory_disclaimer=previous_output.regulatory_disclaimer,
@@ -1003,6 +1260,9 @@ class ParacelsusEngine:
             missing_criterion_policy=previous_output.missing_criterion_policy,
             result_completeness=completeness,
             outcome=outcome,
+            partial_reasons=resumed_partial_reasons,
+            abstain_reasons=resumed_abstain_reasons,
+            decision_sensitive_fields=decision_sensitive,
             calculated_answer=calculated_answer,
             provisional_answer=provisional_answer,
             answer_bounds=answer_bounds,
@@ -1049,6 +1309,9 @@ _REDACT_ALLOWLIST_STRING_LIST_KEYS: frozenset[str] = frozenset(
     {
         "unmentioned_fields",
         "related_fields",
+        "partial_reasons",
+        "abstain_reasons",
+        "decision_sensitive_fields",
     }
 )
 
