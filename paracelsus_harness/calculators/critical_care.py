@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from paracelsus_harness.calculators.base import (
     CalculationResult,
     CalculatorSpec,
+    DecisionThreshold,
     DomainCalculator,
     FieldPolicy,
     ParamValue,
@@ -439,6 +440,9 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
             category="score",
             adult_validated=True,
             age_group_default="adult",
+            decision_thresholds=(
+                DecisionThreshold(4.0, "gt", label="pe_likely"),
+            ),
             fields=(
                 make_crit(
                     "clinical_dvt_signs",
@@ -473,6 +477,9 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
             category="score",
             adult_validated=True,
             age_group_default="adult",
+            decision_thresholds=(
+                DecisionThreshold(2.0, "ge", label="dvt_likely"),
+            ),
             fields=(
                 make_crit(
                     "active_cancer",
@@ -536,6 +543,10 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
             category="score",
             adult_validated=True,
             age_group_default="adult",
+            decision_thresholds=(
+                DecisionThreshold(2.0, "ge", label="moderate_risk"),
+                DecisionThreshold(3.0, "ge", label="severe_pneumonia"),
+            ),
             fields=(
                 make_crit(
                     "confusion",
@@ -634,6 +645,9 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
             category="score",
             adult_validated=True,
             age_group_default="adult",
+            decision_thresholds=(
+                DecisionThreshold(2.0, "ge", label="sirs_met"),
+            ),
             fields=(
                 make_num("temperature", "temperature", "degC", "Body temperature (°C or °F)."),
                 make_num("heart_rate", "heart_rate", "bpm", "Heart rate or pulse."),
@@ -674,6 +688,9 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
             category="score",
             adult_validated=True,
             age_group_default="adult",
+            decision_thresholds=(
+                DecisionThreshold(2.0, "ge", label="high_risk_sepsis"),
+            ),
             fields=(
                 make_num(
                     "respiratory_rate",
@@ -719,6 +736,10 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
             category="score",
             adult_validated=False,
             age_group_default="all_ages",
+            decision_thresholds=(
+                DecisionThreshold(8.0, "le", label="severe_coma"),
+                DecisionThreshold(12.0, "le", label="moderate_impairment"),
+            ),
             fields=(
                 FieldPolicy(
                     name="eye_opening",
@@ -777,6 +798,10 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
             category="score",
             adult_validated=False,
             age_group_default="all_ages",
+            decision_thresholds=(
+                DecisionThreshold(2.0, "ge", label="rapid_strep_testing"),
+                DecisionThreshold(4.0, "ge", label="high_probability_gas"),
+            ),
             fields=(
                 make_num("temperature", "temperature", "degC", "Body temperature (°C or °F)."),
                 make_num("age", "age", "years", "Patient age in years."),

@@ -1,0 +1,753 @@
+{
+  "$defs": {
+    "AnswerBounds": {
+      "additionalProperties": false,
+      "description": "Deterministic [min, max] score interval over unmentioned boolean criteria (S-05).",
+      "properties": {
+        "max": {
+          "title": "Max",
+          "type": "number"
+        },
+        "min": {
+          "title": "Min",
+          "type": "number"
+        }
+      },
+      "required": [
+        "min",
+        "max"
+      ],
+      "title": "AnswerBounds",
+      "type": "object"
+    },
+    "ClinicalFlag": {
+      "additionalProperties": false,
+      "properties": {
+        "analyte_id": {
+          "title": "Analyte Id",
+          "type": "string"
+        },
+        "canonical_unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Canonical Unit"
+        },
+        "canonical_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Canonical Value"
+        },
+        "field_name": {
+          "title": "Field Name",
+          "type": "string"
+        },
+        "flag_code": {
+          "title": "Flag Code",
+          "type": "string"
+        },
+        "message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Message"
+        },
+        "severity": {
+          "enum": [
+            "warning",
+            "critical_clinical"
+          ],
+          "title": "Severity",
+          "type": "string"
+        }
+      },
+      "required": [
+        "field_name",
+        "analyte_id",
+        "flag_code",
+        "severity"
+      ],
+      "title": "ClinicalFlag",
+      "type": "object"
+    },
+    "GuardResult": {
+      "additionalProperties": false,
+      "properties": {
+        "age_profile": {
+          "anyOf": [
+            {
+              "enum": [
+                "adult",
+                "pediatric",
+                "all_ages"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Age Profile"
+        },
+        "anchor_checks_total": {
+          "default": 0,
+          "title": "Anchor Checks Total",
+          "type": "integer"
+        },
+        "anchor_checks_vacuous": {
+          "default": 0,
+          "title": "Anchor Checks Vacuous",
+          "type": "integer"
+        },
+        "clinical_flags": {
+          "items": {
+            "$ref": "#/$defs/ClinicalFlag"
+          },
+          "title": "Clinical Flags",
+          "type": "array"
+        },
+        "normalized_params": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "title": "Normalized Params",
+          "type": "object"
+        },
+        "passed": {
+          "title": "Passed",
+          "type": "boolean"
+        },
+        "status": {
+          "enum": [
+            "PASS",
+            "PASS_WITH_FLAGS",
+            "REJECT_REPAIRABLE",
+            "ABSTAIN_MISSING"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "temporal_resolution": {
+          "default": "resolved",
+          "enum": [
+            "resolved",
+            "temporally_unresolved"
+          ],
+          "title": "Temporal Resolution",
+          "type": "string"
+        },
+        "unmentioned_fields": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Unmentioned Fields",
+          "type": "array"
+        },
+        "verified_spans": {
+          "items": {
+            "$ref": "#/$defs/VerifiedEvidenceSpan"
+          },
+          "title": "Verified Spans",
+          "type": "array"
+        },
+        "violations": {
+          "items": {
+            "$ref": "#/$defs/GuardViolation"
+          },
+          "title": "Violations",
+          "type": "array"
+        }
+      },
+      "required": [
+        "status",
+        "passed"
+      ],
+      "title": "GuardResult",
+      "type": "object"
+    },
+    "GuardViolation": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "enum": [
+            "invalid_json",
+            "missing_required",
+            "conflicting_evidence",
+            "quote_not_found",
+            "value_not_in_quote",
+            "unit_not_in_quote",
+            "analyte_anchor_mismatch",
+            "absent_without_negation_evidence",
+            "temporal_mismatch",
+            "negated_criterion_marked_true",
+            "family_history_disallowed",
+            "non_patient_target_value",
+            "unknown_or_incompatible_unit",
+            "hard_impossible_bound",
+            "applicability_violation",
+            "result_out_of_range",
+            "cross_field_inconsistency",
+            "population_mismatch_strict",
+            "incomplete_criteria_strict",
+            "qualitative_normal_numeric_not_allowed",
+            "adapter_terminal_error"
+          ],
+          "title": "Code",
+          "type": "string"
+        },
+        "extracted_unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Extracted Unit"
+        },
+        "extracted_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Extracted Value"
+        },
+        "field_name": {
+          "title": "Field Name",
+          "type": "string"
+        },
+        "gate": {
+          "enum": [
+            "grounding_guard",
+            "unit_guard",
+            "physiology_guard"
+          ],
+          "title": "Gate",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
+        },
+        "raw_quote": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Raw Quote"
+        },
+        "related_fields": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Related Fields",
+          "type": "array"
+        }
+      },
+      "required": [
+        "gate",
+        "field_name",
+        "code",
+        "message"
+      ],
+      "title": "GuardViolation",
+      "type": "object"
+    },
+    "ProvenanceMeta": {
+      "additionalProperties": false,
+      "description": "Mandatory provenance block in every JSONL trace row.",
+      "properties": {
+        "calculator_version": {
+          "title": "Calculator Version",
+          "type": "string"
+        },
+        "gguf_sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Gguf Sha256"
+        },
+        "guard_version": {
+          "title": "Guard Version",
+          "type": "string"
+        },
+        "input_hash": {
+          "description": "SHA-256 of calculator_id + Patient Note.",
+          "title": "Input Hash",
+          "type": "string"
+        },
+        "llama_server_version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Llama Server Version"
+        },
+        "model_id": {
+          "title": "Model Id",
+          "type": "string"
+        },
+        "prompt_version": {
+          "title": "Prompt Version",
+          "type": "string"
+        },
+        "research_only": {
+          "const": true,
+          "default": true,
+          "title": "Research Only",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "model_id",
+        "prompt_version",
+        "calculator_version",
+        "guard_version",
+        "input_hash"
+      ],
+      "title": "ProvenanceMeta",
+      "type": "object"
+    },
+    "TurnMetrics": {
+      "additionalProperties": false,
+      "properties": {
+        "cached_tokens": {
+          "default": 0,
+          "title": "Cached Tokens",
+          "type": "integer"
+        },
+        "completion_tokens": {
+          "title": "Completion Tokens",
+          "type": "integer"
+        },
+        "decode_ms": {
+          "title": "Decode Ms",
+          "type": "number"
+        },
+        "decode_tok_s": {
+          "title": "Decode Tok S",
+          "type": "number"
+        },
+        "peak_ram_mb": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Peak Ram Mb"
+        },
+        "prefill_ms": {
+          "title": "Prefill Ms",
+          "type": "number"
+        },
+        "prompt_tokens": {
+          "title": "Prompt Tokens",
+          "type": "integer"
+        },
+        "total_latency_ms": {
+          "title": "Total Latency Ms",
+          "type": "number"
+        }
+      },
+      "required": [
+        "prompt_tokens",
+        "completion_tokens",
+        "prefill_ms",
+        "decode_ms",
+        "total_latency_ms",
+        "decode_tok_s"
+      ],
+      "title": "TurnMetrics",
+      "type": "object"
+    },
+    "TurnTrace": {
+      "additionalProperties": false,
+      "properties": {
+        "frozen_field_overwrites_blocked": {
+          "default": 0,
+          "title": "Frozen Field Overwrites Blocked",
+          "type": "integer"
+        },
+        "guard_result": {
+          "$ref": "#/$defs/GuardResult"
+        },
+        "metrics": {
+          "$ref": "#/$defs/TurnMetrics"
+        },
+        "parsed_payload": {
+          "anyOf": [
+            {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parsed Payload"
+        },
+        "prompt_sha256_prefix": {
+          "description": "SHA-256 of system prefix + schema for cache_prompt audit.",
+          "title": "Prompt Sha256 Prefix",
+          "type": "string"
+        },
+        "raw_response_text": {
+          "title": "Raw Response Text",
+          "type": "string"
+        },
+        "repair_feedback_sent": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Repair Feedback Sent"
+        },
+        "turn_index": {
+          "title": "Turn Index",
+          "type": "integer"
+        },
+        "valid_json": {
+          "title": "Valid Json",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "turn_index",
+        "prompt_sha256_prefix",
+        "raw_response_text",
+        "valid_json",
+        "guard_result",
+        "metrics"
+      ],
+      "title": "TurnTrace",
+      "type": "object"
+    },
+    "VerifiedEvidenceSpan": {
+      "additionalProperties": false,
+      "description": "Offsets are computed deterministically by Gate 1 in Python (never by LLM).",
+      "properties": {
+        "end_offset": {
+          "title": "End Offset",
+          "type": "integer"
+        },
+        "field_name": {
+          "title": "Field Name",
+          "type": "string"
+        },
+        "raw_quote": {
+          "title": "Raw Quote",
+          "type": "string"
+        },
+        "start_offset": {
+          "title": "Start Offset",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "field_name",
+        "raw_quote",
+        "start_offset",
+        "end_offset"
+      ],
+      "title": "VerifiedEvidenceSpan",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "properties": {
+    "abstain_reasons": {
+      "items": {
+        "enum": [
+          "missing_required",
+          "incomplete_criteria",
+          "invalid_json",
+          "negation",
+          "family_history",
+          "unit_scale",
+          "physiology",
+          "applicability",
+          "qualitative_normal",
+          "multi_value_conflict",
+          "observed_vs_derived",
+          "panel_alignment_ambiguous",
+          "confounded_by",
+          "subjective_operator_only",
+          "grounding_violation"
+        ],
+        "type": "string"
+      },
+      "title": "Abstain Reasons",
+      "type": "array"
+    },
+    "answer_bounds": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AnswerBounds"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "calculated_answer": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Calculated Answer"
+    },
+    "calculator_id": {
+      "title": "Calculator Id",
+      "type": "string"
+    },
+    "case_id": {
+      "title": "Case Id",
+      "type": "string"
+    },
+    "clinical_flags": {
+      "items": {
+        "$ref": "#/$defs/ClinicalFlag"
+      },
+      "title": "Clinical Flags",
+      "type": "array"
+    },
+    "decision_sensitive_fields": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Decision Sensitive Fields",
+      "type": "array"
+    },
+    "missing_criterion_policy": {
+      "default": "strict_clinical",
+      "enum": [
+        "benchmark_zero_fill",
+        "strict_clinical"
+      ],
+      "title": "Missing Criterion Policy",
+      "type": "string"
+    },
+    "outcome": {
+      "enum": [
+        "ANSWERED",
+        "PARTIAL",
+        "ABSTAIN"
+      ],
+      "title": "Outcome",
+      "type": "string"
+    },
+    "parameter_provenance": {
+      "additionalProperties": {
+        "enum": [
+          "extracted",
+          "default_zero_fill",
+          "operator_supplied"
+        ],
+        "type": "string"
+      },
+      "title": "Parameter Provenance",
+      "type": "object"
+    },
+    "partial_reasons": {
+      "items": {
+        "enum": [
+          "missing_required",
+          "incomplete_criteria",
+          "qualitative_normal",
+          "unassessable_airway_or_not_assessed",
+          "pending_or_unperformed",
+          "multi_value_conflict",
+          "observed_vs_derived",
+          "panel_alignment_ambiguous",
+          "confounded_by",
+          "subjective_operator_only"
+        ],
+        "type": "string"
+      },
+      "title": "Partial Reasons",
+      "type": "array"
+    },
+    "provenance": {
+      "$ref": "#/$defs/ProvenanceMeta"
+    },
+    "provisional_answer": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "integer"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Provisional Answer"
+    },
+    "regulatory_disclaimer": {
+      "default": "NON-DIAGNOSTIC / RESEARCH-ONLY (HAI-DEF): Not for clinical decision-making; outputs may be interpreted only by a qualified, trained clinician-operator.",
+      "title": "Regulatory Disclaimer",
+      "type": "string"
+    },
+    "result_completeness": {
+      "default": "complete",
+      "enum": [
+        "complete",
+        "zero_filled",
+        "incomplete"
+      ],
+      "title": "Result Completeness",
+      "type": "string"
+    },
+    "temporal_mode": {
+      "enum": [
+        "admission_baseline",
+        "latest_current"
+      ],
+      "title": "Temporal Mode",
+      "type": "string"
+    },
+    "temporal_resolution": {
+      "default": "resolved",
+      "enum": [
+        "resolved",
+        "temporally_unresolved"
+      ],
+      "title": "Temporal Resolution",
+      "type": "string"
+    },
+    "terminal_error_code": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Terminal Error Code"
+    },
+    "turns": {
+      "items": {
+        "$ref": "#/$defs/TurnTrace"
+      },
+      "title": "Turns",
+      "type": "array"
+    },
+    "unmentioned_fields": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Unmentioned Fields",
+      "type": "array"
+    },
+    "z_model_calculated_answer": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Z Model Calculated Answer"
+    }
+  },
+  "required": [
+    "provenance",
+    "case_id",
+    "calculator_id",
+    "temporal_mode",
+    "outcome",
+    "turns"
+  ],
+  "title": "EngineOutput",
+  "type": "object"
+}

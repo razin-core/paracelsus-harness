@@ -13,6 +13,7 @@ from paracelsus_harness.calculators import (
 )
 from paracelsus_harness.calculators.base import (
     CalculatorSpec,
+    DecisionThreshold,
     DomainCalculator,
     FieldPolicy,
     ValueType,
@@ -120,6 +121,7 @@ __all__ = [
     "SPECS_BY_MEDCALC_ID",
     "SPECS_BY_SLUG",
     "CalculatorSpec",
+    "DecisionThreshold",
     "DomainCalculator",
     "FieldPolicy",
     "ValueType",

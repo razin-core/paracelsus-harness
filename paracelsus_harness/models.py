@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Any, Generic, Literal, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -17,6 +19,35 @@ AgeGroup = Literal["adult", "pediatric", "all_ages"]
 FieldKind = Literal["numeric_measurement", "clinical_criterion", "clinical_judgment"]
 ResultCompleteness = Literal["complete", "zero_filled", "incomplete"]
 OutcomeType = Literal["ANSWERED", "PARTIAL", "ABSTAIN"]
+PartialReason = Literal[
+    "missing_required",
+    "incomplete_criteria",
+    "qualitative_normal",
+    "unassessable_airway_or_not_assessed",
+    "pending_or_unperformed",
+    "multi_value_conflict",
+    "observed_vs_derived",
+    "panel_alignment_ambiguous",
+    "confounded_by",
+    "subjective_operator_only",
+]
+AbstainReason = Literal[
+    "missing_required",
+    "incomplete_criteria",
+    "invalid_json",
+    "negation",
+    "family_history",
+    "unit_scale",
+    "physiology",
+    "applicability",
+    "qualitative_normal",
+    "multi_value_conflict",
+    "observed_vs_derived",
+    "panel_alignment_ambiguous",
+    "confounded_by",
+    "subjective_operator_only",
+    "grounding_violation",
+]
 ParameterSource = Literal["extracted", "default_zero_fill", "operator_supplied"]
 TemporalResolution = Literal["resolved", "temporally_unresolved"]
 
@@ -41,6 +72,7 @@ ViolationCode = Literal[
     "cross_field_inconsistency",
     "population_mismatch_strict",
     "incomplete_criteria_strict",
+    "qualitative_normal_numeric_not_allowed",
     "adapter_terminal_error",
 ]
 GateStatus = Literal["PASS", "PASS_WITH_FLAGS", "REJECT_REPAIRABLE", "ABSTAIN_MISSING"]
@@ -236,6 +268,9 @@ class EngineOutput(BaseModel):
     missing_criterion_policy: MissingCriterionPolicy = "strict_clinical"
     result_completeness: ResultCompleteness = "complete"
     outcome: OutcomeType
+    partial_reasons: list[PartialReason] = Field(default_factory=list)
+    abstain_reasons: list[AbstainReason] = Field(default_factory=list)
+    decision_sensitive_fields: list[str] = Field(default_factory=list)
     calculated_answer: float | int | None = None
     provisional_answer: float | int | None = None
     answer_bounds: AnswerBounds | None = None
@@ -245,6 +280,34 @@ class EngineOutput(BaseModel):
     clinical_flags: list[ClinicalFlag] = Field(default_factory=list)
     terminal_error_code: str | None = None
     turns: list[TurnTrace]
+
+    def to_canonical_json(self, *, exclude_telemetry: bool = False) -> str:
+        """Return deterministic canonical JSON (optionally stripping hardware latency metrics)."""
+        payload = self.model_dump(mode="json")
+        if exclude_telemetry:
+            for turn in payload.get("turns", []):
+                metrics = turn.get("metrics")
+                if isinstance(metrics, dict):
+                    for key in (
+                        "prefill_ms",
+                        "decode_ms",
+                        "total_latency_ms",
+                        "decode_tok_s",
+                        "peak_ram_mb",
+                    ):
+                        metrics.pop(key, None)
+        return json.dumps(
+            payload,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+        )
+
+    def verdict_sha256(self) -> str:
+        """Return hardware-independent SHA-256 over canonical JSON without latency telemetry."""
+        canonical = self.to_canonical_json(exclude_telemetry=True)
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 class RepairTransitions(BaseModel):

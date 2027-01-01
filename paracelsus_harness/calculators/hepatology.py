@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from paracelsus_harness.calculators.base import (
     CalculationResult,
     CalculatorSpec,
+    DecisionThreshold,
     DomainCalculator,
     FieldPolicy,
     ParamValue,
@@ -399,6 +400,9 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
             category="score",
             adult_validated=True,
             age_group_default="adult",
+            decision_thresholds=(
+                DecisionThreshold(3.0, "ge", label="high_mortality_risk"),
+            ),
             fields=(
                 make_num("bun", "bun", "mg/dL", "Blood Urea Nitrogen (BUN)."),
                 make_crit(
@@ -445,6 +449,10 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
             category="score",
             adult_validated=True,
             age_group_default="adult",
+            decision_thresholds=(
+                DecisionThreshold(7.0, "ge", label="class_b"),
+                DecisionThreshold(10.0, "ge", label="class_c"),
+            ),
             fields=(
                 make_num("bilirubin", "bilirubin", "mg/dL", "Total serum bilirubin."),
                 make_num("albumin", "albumin", "g/dL", "Serum albumin."),
@@ -475,6 +483,10 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
             category="score",
             adult_validated=True,
             age_group_default="adult",
+            decision_thresholds=(
+                DecisionThreshold(1.0, "ge", label="non_very_low_risk"),
+                DecisionThreshold(6.0, "ge", label="high_risk_intervention"),
+            ),
             fields=(
                 make_num("bun", "bun", "mg/dL", "Blood Urea Nitrogen (BUN)."),
                 make_num("hemoglobin", "hemoglobin", "g/dL", "Serum hemoglobin (g/dL or g/L)."),

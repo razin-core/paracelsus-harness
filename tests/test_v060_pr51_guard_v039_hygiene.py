@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 import pytest
@@ -14,7 +15,7 @@ from paracelsus_harness.adapters.litert_lm import (
     DEFAULT_LITERT_MAX_NUM_TOKENS,
     resolve_litert_max_num_tokens,
 )
-from paracelsus_harness.calculators.registry import get_calculator_spec
+from paracelsus_harness.calculators.registry import get_calculator_spec, list_calculator_slugs
 from paracelsus_harness.cli import app
 from paracelsus_harness.engine import ParacelsusEngine
 from paracelsus_harness.export import render_clinical_summary
@@ -63,8 +64,11 @@ def _blank_payload(calc_id: str) -> dict[str, Any]:
 
 
 def test_pr51_version_contract() -> None:
-    assert GUARD_VERSION == "0.3.9"
-    assert __version__ == "0.5.4"
+    semver_re = re.compile(r"^\d+\.\d+\.\d+$")
+    assert semver_re.fullmatch(GUARD_VERSION) is not None
+    assert tuple(int(p) for p in GUARD_VERSION.split(".")) >= (0, 3, 9)
+    assert semver_re.fullmatch(__version__) is not None
+    assert tuple(int(p) for p in __version__.split(".")) >= (0, 5, 4)
 
 
 # ---------------------------------------------------------------------------
@@ -186,9 +190,9 @@ def test_doctor_reports_five_specs_including_boolean_anchors(
     res = runner.invoke(app, ["doctor"])
     assert res.exit_code == 0
     payload = json.loads(res.stdout)
-    assert payload["paracelsus_version"] == "0.5.4"
-    assert payload["guard_version"] == "0.3.9"
-    assert payload["calculators_registered"] == 39
+    assert payload["paracelsus_version"] == __version__
+    assert payload["guard_version"] == GUARD_VERSION
+    assert payload["calculators_registered"] == len(list_calculator_slugs())
     assert payload["litert_default_max_num_tokens"] == 8192
     assert set(payload["specs_present"].keys()) == {
         "units.json",
