@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import bisect
 import re
 import unicodedata
 from collections.abc import Mapping
@@ -29,6 +30,11 @@ from paracelsus_harness.guards.negation import (
     left_sentence_window,
     matches_normal_antonym,
     right_sentence_window,
+)
+from paracelsus_harness.guards.tabular import (
+    TabularLabInfo,
+    TabularRow,
+    parse_tabular_lab_sheet,
 )
 from paracelsus_harness.guards.units import (
     compute_guard_status,
@@ -1171,6 +1177,21 @@ def _record_qualitative_normal_numeric(
     )
 
 
+def _tabular_row_min_norm_pos(
+    tabular_info: TabularLabInfo | None,
+    norm_to_orig: list[int],
+    norm_idx: int,
+) -> int:
+    """Return the minimum normalized index of the tabular row containing norm_idx, or 0."""
+    if tabular_info is None or not tabular_info.rows or not norm_to_orig:
+        return 0
+    clamped = min(max(0, norm_idx), len(norm_to_orig) - 1)
+    bounds = tabular_info.row_bounds_for_offset(norm_to_orig[clamped])
+    if bounds is None:
+        return 0
+    return bisect.bisect_left(norm_to_orig, bounds[0])
+
+
 def _validate_numeric_field(
     policy: FieldPolicy,
     field_data: dict[str, Any],
@@ -1188,6 +1209,7 @@ def _validate_numeric_field(
     *,
     spec_slug: str = "",
     unmentioned_fields: list[str] | None = None,
+    tabular_info: TabularLabInfo | None = None,
 ) -> None:
     status = field_data.get("status")
     raw_quote = field_data.get("raw_quote")
@@ -1431,6 +1453,7 @@ def _validate_numeric_field(
                 policy.analyte_id,
                 numeric_val_hint,
                 extra_anchors=policy.anchor_terms,
+                min_left_pos=_tabular_row_min_norm_pos(tabular_info, norm_to_orig, c_start),
             )
             return passed
 
@@ -1709,6 +1732,35 @@ def _validate_numeric_field(
             )
             return
 
+        if (
+            tabular_info is not None
+            and tabular_info.reference_spans
+            and numeric_val is not None
+            and norm_to_orig
+        ):
+            val_rel, val_end_rel = _find_value_span_in_quote(norm_quote, numeric_val)
+            val_norm_start = norm_start + val_rel
+            val_norm_end = norm_start + max(val_rel, val_end_rel - 1)
+            if val_norm_start < len(norm_to_orig):
+                orig_val_start = norm_to_orig[val_norm_start]
+                orig_val_end = norm_to_orig[min(val_norm_end, len(norm_to_orig) - 1)] + 1
+                if tabular_info.is_in_reference_span(orig_val_start, orig_val_end):
+                    violations.append(
+                        GuardViolation(
+                            gate="grounding_guard",
+                            field_name=policy.name,
+                            code="non_patient_target_value",
+                            message=(
+                                f"Quote for '{policy.name}' extracts a value from a tabular "
+                                "reference-range column rather than a patient measurement."
+                            ),
+                            extracted_value=raw_value,
+                            extracted_unit=raw_unit,
+                            raw_quote=raw_quote,
+                        )
+                    )
+                    return
+
     anchor_passed, anchor_vacuous = check_analyte_anchor_detail(
         norm_note,
         norm_start,
@@ -1716,6 +1768,7 @@ def _validate_numeric_field(
         policy.analyte_id,
         numeric_val,
         extra_anchors=policy.anchor_terms,
+        min_left_pos=_tabular_row_min_norm_pos(tabular_info, norm_to_orig, norm_start),
     )
     anchor_counts[0] += 1
     if anchor_vacuous:
@@ -2524,6 +2577,7 @@ def run_grounding_guard(
 ) -> GuardResult:
     """Run Gate 1 (Evidence-Span & Grounding Guard) over extracted calculator parameters."""
     norm_note, norm_to_orig = normalize_with_mapping(patient_note)
+    tabular_info = parse_tabular_lab_sheet(patient_note)
     normalized_params: dict[str, float | int | bool | str] = {}
     verified_spans: list[VerifiedEvidenceSpan] = []
     unmentioned_fields: list[str] = []
@@ -2565,6 +2619,7 @@ def run_grounding_guard(
                 used_spans=used_spans,
                 spec_slug=spec.slug,
                 unmentioned_fields=unmentioned_fields,
+                tabular_info=tabular_info,
             )
         else:
             _validate_criterion_or_judgment(
@@ -3133,12 +3188,163 @@ def _is_inside_parenthetical_ref_or_range(norm_note: str, pos: int) -> bool:
     return False
 
 
+_TABULAR_DATE_CELL_RE = re.compile(
+    r"^\s*(?:\d{1,2}[./-]\d{1,2}[./-]\d{2,4}|\d{4}[./-]\d{1,2}[./-]\d{1,2})\s*$"
+)
+
+
+def _scan_tabular_row_candidates(
+    row: TabularRow,
+    orig_a_start: int,
+    analyte_id: str,
+    canonical_unit: str,
+    patient_note: str,
+    seen_orig_spans: set[tuple[int, int]],
+) -> list[MultiValueCandidate]:
+    """Scan non-reference numeric cells right of an analyte anchor within a single tabular row."""
+    a_col = -1
+    for cell in row.cells:
+        if cell.start_offset <= orig_a_start < cell.end_offset:
+            a_col = cell.col_index
+            break
+    if a_col < 0:
+        return []
+
+    # Discover a row-level unit column (e.g. "Креатинин | 90 | 240 | мкмоль/л")
+    row_unit: tuple[str, float, float] | None = None
+    for cell in row.cells:
+        if cell.col_index <= a_col or cell.is_reference:
+            continue
+        cand_u = cell.text.strip().rstrip(".,;:")
+        if not cand_u or cand_u[0].isdigit():
+            continue
+        if analyte_id in {"platelets", "wbc"} and _LOWERCASE_G_PER_L_RE.match(cand_u):
+            continue
+        rule = resolve_unit_conversion(analyte_id, cand_u)
+        if rule is not None and rule.unit_to == canonical_unit and rule.scale is not None:
+            row_unit = (cand_u, rule.scale, rule.offset)
+            break
+
+    row_text_norm = patient_note[row.start_offset : row.end_offset].casefold()
+    row_hint: Literal["admission", "latest", "unspecified"] = "unspecified"
+    has_adm = _TEMPORAL_ADMISSION_RE.search(row_text_norm) is not None
+    has_lat = _TEMPORAL_LATEST_RE.search(row_text_norm) is not None
+    if has_adm and not has_lat:
+        row_hint = "admission"
+    elif has_lat and not has_adm:
+        row_hint = "latest"
+
+    cands: list[MultiValueCandidate] = []
+    for cell in row.cells:
+        if cell.col_index <= a_col or cell.is_reference:
+            continue
+        text = cell.text.strip()
+        if not text or _TABULAR_DATE_CELL_RE.match(text) is not None:
+            continue
+        if (cell.start_offset, cell.end_offset) in seen_orig_spans:
+            continue
+
+        if analyte_id in {"sbp", "dbp"}:
+            bp_m = re.match(
+                r"^\s*(?P<sbp>\d+(?:[.,]\d+)?)\s*/\s*(?P<dbp>\d+(?:[.,]\d+)?)(?P<tail>.*)$",
+                text,
+            )
+            if bp_m is not None:
+                num_token = bp_m.group("sbp" if analyte_id == "sbp" else "dbp")
+                tail = bp_m.group("tail")
+                unit_str, scale, offset, _ = _extract_leading_valid_unit(
+                    analyte_id, tail, canonical_unit
+                )
+                if unit_str is None and row_unit is not None:
+                    unit_str, scale, offset = row_unit
+                if unit_str is None:
+                    if _has_conflicting_unit_after_vital(analyte_id, tail):
+                        continue
+                    unit_str, scale, offset = canonical_unit, 1.0, 0.0
+                val = parse_grounded_number(num_token)
+                canon_val = val * (scale if scale is not None else 1.0) + offset
+                seen_orig_spans.add((cell.start_offset, cell.end_offset))
+                cands.append(
+                    MultiValueCandidate(
+                        candidate_id="",
+                        value=val,
+                        unit=unit_str,
+                        canonical_value=round(canon_val, 4),
+                        canonical_unit=canonical_unit,
+                        raw_quote=patient_note[cell.start_offset : cell.end_offset],
+                        start_offset=cell.start_offset,
+                        end_offset=cell.end_offset,
+                        temporal_hint=row_hint,
+                    )
+                )
+                continue
+
+        num_m = re.match(
+            r"^\s*(?P<num>\d+(?:(?:,\d{3})+(?:\.\d+)?|[.,]\d+)?)(?P<tail>.*)$",
+            text,
+        )
+        if num_m is None:
+            continue
+        tail = num_m.group("tail")
+        if _CONFLICT_RANGE_RIGHT_RE.match(tail) is not None:
+            continue
+
+        unit_str, scale, offset, _ = _extract_leading_valid_unit(
+            analyte_id, tail, canonical_unit
+        )
+        if unit_str is None and not tail.strip() and row_unit is not None:
+            unit_str, scale, offset = row_unit
+        if unit_str is None:
+            if analyte_id in _SINGLE_UNIT_VITAL_ANCHOR_RE and not tail.strip():
+                unit_str, scale, offset = canonical_unit, 1.0, 0.0
+            elif analyte_id == "inr" and not tail.strip():
+                unit_str, scale, offset = "dimensionless", 1.0, 0.0
+            else:
+                continue
+
+        if analyte_id == "bun" and normalize_unit_token(unit_str) == "mg/dl":
+            if _UREA_WORD_RE.search(row_text_norm) and not _UREA_NITROGEN_OR_BUN_RE.search(
+                row_text_norm
+            ):
+                rule_urea = resolve_unit_conversion("bun", "mg/dL_urea")
+                if rule_urea is not None and rule_urea.scale is not None:
+                    scale = rule_urea.scale
+                    offset = rule_urea.offset
+
+        parsed = candidate_grounded_numbers(
+            num_m.group("num"),
+            norm_quote=text.casefold(),
+            analyte_id=analyte_id,
+            raw_unit=unit_str,
+        )
+        if not parsed:
+            continue
+        val = parsed[0]
+        canon_val = val * (scale if scale is not None else 1.0) + offset
+        seen_orig_spans.add((cell.start_offset, cell.end_offset))
+        cands.append(
+            MultiValueCandidate(
+                candidate_id="",
+                value=val,
+                unit=unit_str,
+                canonical_value=round(canon_val, 4),
+                canonical_unit=canonical_unit,
+                raw_quote=patient_note[cell.start_offset : cell.end_offset],
+                start_offset=cell.start_offset,
+                end_offset=cell.end_offset,
+                temporal_hint=row_hint,
+            )
+        )
+    return cands
+
+
 def _scan_analyte_candidates(
     policy: FieldPolicy,
     patient_note: str,
     norm_note: str,
     norm_to_orig: list[int],
     ambiguous_panels: list[tuple[frozenset[str], int, int, str, int, int]],
+    tabular_info: TabularLabInfo | None = None,
 ) -> list[MultiValueCandidate]:
     """Scan all non-noise absolute mentions of ``policy.analyte_id`` in canonical units."""
     analyte_id = policy.analyte_id
@@ -3170,12 +3376,31 @@ def _scan_analyte_candidates(
 
     raw_cands: list[MultiValueCandidate] = []
     seen_num_spans: set[tuple[int, int]] = set()
+    seen_tabular_orig_spans: set[tuple[int, int]] = set()
 
     for a_start, a_end in dedup_anchors:
         orig_a_start = norm_to_orig[a_start]
         # Skip anchors inside ambiguous slash panels
         if any(p_st <= orig_a_start < p_en for _, p_st, p_en, _, _, _ in ambiguous_panels):
             continue
+
+        # Tabular EHR/MIS row fast-path (GUARD 0.4.1): scan non-reference cells strictly
+        # within the same row, masking reference columns while preserving multi-date conflicts.
+        if tabular_info is not None and tabular_info.rows:
+            trow = tabular_info.row_for_offset(orig_a_start)
+            if trow is not None:
+                if not trow.is_header:
+                    raw_cands.extend(
+                        _scan_tabular_row_candidates(
+                            trow,
+                            orig_a_start,
+                            analyte_id,
+                            canonical_unit,
+                            patient_note,
+                            seen_tabular_orig_spans,
+                        )
+                    )
+                continue
 
         # Compartment filter around anchor
         left_anchor_clause = re.split(
@@ -3257,6 +3482,10 @@ def _scan_analyte_candidates(
                 quote_norm_end = a_end + search_offset + bp_m.end() + u_len
                 if (num_abs_start, num_abs_end) in seen_num_spans:
                     continue
+                if tabular_info is not None and tabular_info.is_in_reference_span(
+                    norm_to_orig[num_abs_start]
+                ):
+                    continue
                 if _is_inside_parenthetical_ref_or_range(norm_note, num_abs_start):
                     continue
                 pre_num_ctx = norm_note[max(0, num_abs_start - 40) : num_abs_start]
@@ -3297,6 +3526,10 @@ def _scan_analyte_candidates(
             continue
 
         # Filter parenthetical reference/range or explicit a-b ranges
+        if tabular_info is not None and tabular_info.is_in_reference_span(
+            norm_to_orig[num_abs_start]
+        ):
+            continue
         if _is_inside_parenthetical_ref_or_range(norm_note, num_abs_start):
             continue
         trailing_after_num = after_conn[num_m.end() :]
@@ -3406,6 +3639,7 @@ def detect_multi_value_conflicts(
     if not patient_note:
         return []
     norm_note, norm_to_orig = normalize_with_mapping(patient_note)
+    tabular_info = parse_tabular_lab_sheet(patient_note)
     ambiguous_panels = _find_ambiguous_slash_panels(patient_note)
     conflicts: list[MultiValueConflict] = []
 
@@ -3423,7 +3657,12 @@ def detect_multi_value_conflicts(
         extracted_canon = float(extracted_val)
 
         scanned = _scan_analyte_candidates(
-            policy, patient_note, norm_note, norm_to_orig, ambiguous_panels
+            policy,
+            patient_note,
+            norm_note,
+            norm_to_orig,
+            ambiguous_panels,
+            tabular_info=tabular_info,
         )
         # Ensure the extracted verified span is included in the candidate pool
         vspans = [sp for sp in verified_spans if sp.field_name == policy.name]
