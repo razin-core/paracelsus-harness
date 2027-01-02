@@ -335,5 +335,25 @@
       "unanswerable": 28
     },
     "file_sha256": "91307f50649fd8e2119da0ab11ea4eb5cec5f355e787253bd4650bb370b3fa86"
+  },
+  "suggest_router_benchmark_v1": {
+    "status": "frozen_synthetic_router_benchmark",
+    "path": "data/eval/suggest_router_benchmark_v1.jsonl",
+    "n_cases": 120,
+    "n_positive": 100,
+    "n_negative": 20,
+    "calculators_covered": 42,
+    "languages": [
+      "en",
+      "uk",
+      "ru"
+    ],
+    "per_language": {
+      "en": 41,
+      "uk": 40,
+      "ru": 39
+    },
+    "n_paired_variants": 16,
+    "file_sha256": "7863c37bddb20dd4c19889b8adb0bca69f5fcf178577cd56dfc772d8dc38dede"
   }
 }
