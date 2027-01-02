@@ -1980,6 +1980,7 @@ def create_app(
                     cards_map[cid],
                     patient_note=payload.patient_note,
                     run_id=bundle_run_id,
+                    cache_reused=cid in reused_cards,
                 ).model_dump(mode="json")
                 for cid in calc_ids
                 if cid in cards_map

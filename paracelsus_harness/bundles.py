@@ -1004,8 +1004,6 @@ class SharedEntityCache:
                     "raw_quote": ent.raw_quote,
                 }
 
-        from paracelsus_harness.adapters.replay import ReplayAdapter
-
         raw_json = json.dumps(
             {
                 "extraction_notes": "shared_entity_cache_full_hit",
