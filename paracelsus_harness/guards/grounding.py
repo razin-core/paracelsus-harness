@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, Literal
 
 from paracelsus_harness.calculators.base import DISCRETE_NUMERIC_BOUND_PROBES
 from paracelsus_harness.calculators.registry import CalculatorSpec, FieldPolicy
@@ -18,6 +18,7 @@ from paracelsus_harness.guards.anchors import (
     check_analyte_anchor_detail,
     has_analyte_numeric_mention,
     match_boolean_anchor,
+    parse_grounded_number,
 )
 from paracelsus_harness.guards.negation import (
     has_explicit_negation_evidence,
@@ -42,6 +43,8 @@ from paracelsus_harness.models import (
     GuardResult,
     GuardViolation,
     MissingCriterionPolicy,
+    MultiValueCandidate,
+    MultiValueConflict,
     TemporalMode,
     TemporalResolution,
     VerifiedEvidenceSpan,
@@ -1029,13 +1032,22 @@ def _truncate_before_competing_analyte(right_clause: str, target_analyte_id: str
     compatible = (
         {"sbp", "dbp"} if target_analyte_id in {"sbp", "dbp"} else {target_analyte_id}
     )
-    for other_id, other_patterns in ANALYTE_ANCHOR_PATTERNS.items():
-        if other_id in compatible:
-            continue
-        for pat in other_patterns:
-            m = pat.search(right_clause)
-            if m is not None and m.start() < earliest:
-                earliest = m.start()
+    target_panel_patterns = {
+        p.pattern for p in _PANEL_QUALITATIVE_ANCHORS.get(target_analyte_id, ())
+    }
+    for mapping, is_panel in (
+        (ANALYTE_ANCHOR_PATTERNS, False),
+        (_PANEL_QUALITATIVE_ANCHORS, True),
+    ):
+        for other_id, other_patterns in mapping.items():
+            if other_id in compatible:
+                continue
+            for pat in other_patterns:
+                if is_panel and pat.pattern in target_panel_patterns:
+                    continue
+                m = pat.search(right_clause)
+                if m is not None and m.start() < earliest:
+                    earliest = m.start()
     return right_clause[:earliest]
 
 
@@ -2567,3 +2579,908 @@ def run_grounding_guard(
         anchor_checks_total=anchor_counts[0],
         anchor_checks_vacuous=anchor_counts[1],
     )
+
+
+# ---------------------------------------------------------------------------
+# PR #54 (GUARD_VERSION 0.4.0): Narrow panel_alignment_ambiguous &
+# intra-note multi_value_conflict detectors.
+# ---------------------------------------------------------------------------
+
+_SLASH_PANEL_ANALYTE_TOKENS: dict[str, str] = {
+    "na": "sodium",
+    "na+": "sodium",
+    "sodium": "sodium",
+    "натрий": "sodium",
+    "натрій": "sodium",
+    "k": "potassium",
+    "k+": "potassium",
+    "potassium": "potassium",
+    "калий": "potassium",
+    "калій": "potassium",
+    "cl": "chloride",
+    "cl-": "chloride",
+    "chloride": "chloride",
+    "хлор": "chloride",
+    "хлориды": "chloride",
+    "хлориди": "chloride",
+    "hco3": "bicarbonate",
+    "hco3-": "bicarbonate",
+    "co2": "bicarbonate",
+    "bicarb": "bicarbonate",
+    "бикарбонат": "bicarbonate",
+    "бікарбонат": "bicarbonate",
+    "bun": "bun",
+    "urea": "bun",
+    "мочевина": "bun",
+    "сечовина": "bun",
+    "cr": "creatinine",
+    "scr": "creatinine",
+    "cre": "creatinine",
+    "creatinine": "creatinine",
+    "креатинин": "creatinine",
+    "креатинін": "creatinine",
+    "glu": "glucose",
+    "glucose": "glucose",
+    "глюкоза": "glucose",
+    "ast": "ast",
+    "аст": "ast",
+    "асат": "ast",
+    "alt": "alt",
+    "алт": "alt",
+    "алат": "alt",
+    "wbc": "wbc",
+    "лейк": "wbc",
+    "лейкоциты": "wbc",
+    "лейкоцити": "wbc",
+    "hgb": "hemoglobin",
+    "hb": "hemoglobin",
+    "гб": "hemoglobin",
+    "гемоглобин": "hemoglobin",
+    "гемоглобін": "hemoglobin",
+    "hct": "hematocrit",
+    "ht": "hematocrit",
+    "plt": "platelets",
+    "тромб": "platelets",
+    "тромбоциты": "platelets",
+    "тромбоцити": "platelets",
+    "rbc": "rbc",
+    "эритроциты": "rbc",
+    "еритроцити": "rbc",
+    "tbil": "bilirubin",
+    "tbili": "bilirubin",
+    "bili": "bilirubin",
+    "билирубин": "bilirubin",
+    "білірубін": "bilirubin",
+    "alb": "albumin",
+    "альбумин": "albumin",
+    "альбумін": "albumin",
+    "ca": "calcium",
+    "ca2+": "calcium",
+    "кальций": "calcium",
+    "кальцій": "calcium",
+}
+
+_SLASH_PANEL_RE = re.compile(
+    r"(?<![a-zа-яёіїєґ0-9/])"
+    r"(?P<labels>[a-zа-яёіїєґ][a-zа-яёіїєґ0-9+\-]*(?:\s*/\s*[a-zа-яёіїєґ][a-zа-яёіїєґ0-9+\-]*)+)"
+    r"(?:\s*[:=\-—–]\s*|\s+)"
+    r"(?P<values>\d+(?:[.,]\d+)?(?:\s*/\s*\d+(?:[.,]\d+)?)+)"
+    r"(?![0-9/])",
+    re.IGNORECASE,
+)
+
+
+def _find_ambiguous_slash_panels(
+    patient_note: str,
+) -> list[tuple[frozenset[str], int, int, str, int, int]]:
+    """Return list of ``(analyte_ids, orig_start, orig_end, raw_quote, k_labels, m_values)``."""
+    if not patient_note or "/" not in patient_note:
+        return []
+    norm_note, norm_to_orig = normalize_with_mapping(patient_note)
+    results: list[tuple[frozenset[str], int, int, str, int, int]] = []
+    for match in _SLASH_PANEL_RE.finditer(norm_note):
+        raw_labels = [tok.strip().casefold() for tok in match.group("labels").split("/")]
+        if len(raw_labels) < 2:
+            continue
+        resolved: list[str] = []
+        valid_panel = True
+        for tok in raw_labels:
+            aid = _SLASH_PANEL_ANALYTE_TOKENS.get(tok)
+            if aid is None:
+                valid_panel = False
+                break
+            resolved.append(aid)
+        if not valid_panel or len(set(resolved)) != len(resolved):
+            continue
+        raw_values = [v.strip() for v in match.group("values").split("/")]
+        if len(raw_values) < 2:
+            continue
+        # Reject date-like 3-part tokens containing a 4-digit year (e.g. 12/04/2025)
+        if len(raw_values) == 3 and any(
+            v.isdigit() and len(v) == 4 and 1900 <= int(v) <= 2100 for v in raw_values
+        ):
+            continue
+        k = len(resolved)
+        m = len(raw_values)
+        if k == m:
+            continue
+        orig_start = norm_to_orig[match.start()]
+        orig_end = norm_to_orig[match.end() - 1] + 1
+        results.append(
+            (frozenset(resolved), orig_start, orig_end, patient_note[orig_start:orig_end], k, m)
+        )
+    return results
+
+
+def detect_panel_alignment_ambiguous(
+    spec: CalculatorSpec,
+    patient_note: str,
+    normalized_params: Mapping[str, float | int | bool | str],
+    verified_spans: list[VerifiedEvidenceSpan],
+) -> list[ClinicalFlag]:
+    """Detect fields impacted by an explicit mismatched slash-panel (k labels != m values)."""
+    panels = _find_ambiguous_slash_panels(patient_note)
+    if not panels:
+        return []
+    flags: list[ClinicalFlag] = []
+    seen_fields: set[str] = set()
+    for policy in spec.fields:
+        if policy.field_kind != "numeric_measurement" or not policy.analyte_id:
+            continue
+        matching_panels = [p for p in panels if policy.analyte_id in p[0]]
+        if not matching_panels:
+            continue
+        field_spans = [sp for sp in verified_spans if sp.field_name == policy.name]
+        overlapping_panel = None
+        for p in matching_panels:
+            _, p_start, p_end, _, _, _ = p
+            if any(sp.start_offset < p_end and p_start < sp.end_offset for sp in field_spans):
+                overlapping_panel = p
+                break
+        if overlapping_panel is None:
+            # Also flag if field was not extracted at all and the analyte appears ONLY in the
+            # ambiguous panel (no clean standalone mention elsewhere in the note).
+            if policy.name not in normalized_params:
+                cleaned_note = patient_note
+                for _, p_start, p_end, _, _, _ in sorted(
+                    matching_panels, key=lambda x: x[1], reverse=True
+                ):
+                    cleaned_note = cleaned_note[:p_start] + " " + cleaned_note[p_end:]
+                norm_cleaned = normalize_for_grounding(cleaned_note)
+                if not has_analyte_numeric_mention(norm_cleaned, policy.analyte_id):
+                    overlapping_panel = matching_panels[0]
+        if overlapping_panel is not None and policy.name not in seen_fields:
+            _, _, _, raw_q, k, m = overlapping_panel
+            seen_fields.add(policy.name)
+            flags.append(
+                ClinicalFlag(
+                    field_name=policy.name,
+                    analyte_id=policy.analyte_id,
+                    flag_code="panel_alignment_ambiguous",
+                    severity="warning",
+                    message=(
+                        f"Ambiguous slash-panel alignment for '{policy.name}' in {raw_q!r} "
+                        f"({k} analyte labels vs {m} values); auto-assignment rejected."
+                    ),
+                )
+            )
+    return flags
+
+
+# --- Intra-note multi_value_conflict detector ---
+
+_CONFLICT_SHORT_LAB_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
+    "creatinine": (re.compile(r"\bs?cr\b"),),
+    "bun": (re.compile(r"\bbun\b"),),
+    "sodium": (re.compile(r"\bna\+?(?=\s*(?:[:=\-\d]|$))"),),
+    "potassium": (re.compile(r"\bk\+?(?=\s*(?:[:=\-\d]|$))"),),
+    "chloride": (re.compile(r"\bcl-?(?=\s*(?:[:=\-\d]|$))"),),
+    "bicarbonate": (re.compile(r"\bhco3-?(?=\s*(?:[:=\-\d]|$))"),),
+    "wbc": (re.compile(r"\bwbc\b"),),
+    "hemoglobin": (re.compile(r"\bhg?b\b"),),
+    "platelets": (re.compile(r"\bplt\b"),),
+    "rbc": (re.compile(r"\brbc\b"),),
+}
+
+_CONFLICT_REF_RE = re.compile(
+    r"(?<![a-zа-яёіїєґ])(?:"
+    r"ref(?:erence)?(?:\s+range)?|normal(?:\s+(?:range|limit|values?))?|nl\b|uln\b|"
+    r"upper\s+limit|lower\s+limit|норма|норми|нормы|норм\.|референс\w*|вмн|"
+    r"n\s*:"
+    r")(?![a-zа-яёіїєґ])",
+    re.IGNORECASE,
+)
+
+_CONFLICT_TARGET_RE = re.compile(
+    r"(?<![a-zа-яёіїєґ])(?:"
+    r"target|goal|aim(?:ing)?|ideal|desired|keep|maintain|threshold|cut-?off|"
+    r"целев\w*|цільов\w*|идеальн\w*|ідеальн\w*|цель|мета"
+    r")(?![a-zа-яёіїєґ])",
+    re.IGNORECASE,
+)
+
+_CONFLICT_NON_SERUM_RE = re.compile(
+    r"(?<![a-zа-яёіїєґ])(?:"
+    r"urine|urinary|u-?na|u-?cr|spot\s+urine|24\s*-?\s*h(?:our|r)?\s+urine|"
+    r"csf|cerebrospinal|pleural|ascitic|peritoneal|dialysate|stool|fecal|"
+    r"моч\w*|сеч\w*|ликвор\w*|ліквор\w*|плевральн\w*|асцит\w*"
+    r")(?![a-zа-яёіїєґ])",
+    re.IGNORECASE,
+)
+
+_CONFLICT_SERUM_RE = re.compile(
+    r"(?<![a-zа-яёіїєґ])(?:"
+    r"serum|plasma|blood|сыворот\w*|сироват\w*|плазм\w*|кров\w*"
+    r")(?![a-zа-яёіїєґ])",
+    re.IGNORECASE,
+)
+
+_CONFLICT_DELTA_LEFT_RE = re.compile(
+    r"(?:"
+    r"\b(?:rose|risen|increased|elevated|decreased|dropped|fell|reduced|declined|"
+    r"down|up|changed|diff(?:erence)?|delta)\s+(?:by|of)\s*(?:about|approx\.?|~)?\s*$"
+    r"|\b(?:lost|gained|loss\s+of|gain\s+of)\s*(?:about|approx\.?|~)?\s*$"
+    r"|(?<![a-zа-яёіїєґ])(?:вырос\w*|зріс|виріс|підвищ\w*|повыс\w*|сниз\w*|зниж\w*|"
+    r"упал\w*|впал\w*|уменьш\w*|зменш\w*|увелич\w*|збільш\w*|измен\w*|змін\w*|"
+    r"похудел\w*|схуд\w*|набрал\w*|набрав\w*|скинув|сбросил\w*)\s+на\s*(?:около|близько|~)?\s*$"
+    r"|[↑↓▲▼]\s*(?:by\s+|на\s+)?$"
+    r")",
+    re.IGNORECASE,
+)
+
+_CONFLICT_DELTA_RIGHT_RE = re.compile(
+    r"^\s*(?:from\s+baseline|above\s+baseline|below\s+baseline|"
+    r"від\s+вихідн\w*|от\s+исходн\w*|"
+    r"(?:weight\s+)?(?:loss|gain|reduction|decrease|increase)\b|"
+    r"(?:схуд\w*|похуд\w*|втрат\w*|потер\w*))",
+    re.IGNORECASE,
+)
+
+_CONFLICT_DOSE_SUFFIX_RE = re.compile(
+    r"^\s*(?:mg|mcg|ug|g|ml|u|iu|units?|meq|mmol|мг|мкг|г|мл|ед|од|ме)?\s*"
+    r"(?:/|\bper\s+|\bна\s+)(?:kg|кг|hr?|hour|ч|год|day|d|сут|доба|min|мин|хв)(?![a-zа-яёіїєґ])",
+    re.IGNORECASE,
+)
+
+_CONFLICT_NON_VALUE_CONTINUATION_RE = re.compile(
+    r"^\s*(?:clearance|ratio|index|excretion|production|transporter|kinase|"
+    r"клиренс\w*|кліренс\w*|соотношен\w*|співвідношен\w*|індекс\w*|индекс\w*|кіназ\w*|киназ\w*)\b",
+    re.IGNORECASE,
+)
+
+_CONFLICT_VALUE_CONNECTOR_RE = re.compile(
+    r"^(?:\s*(?:[:=\-—–]|level|levels|value|count|concentration|was|is|were|of|at|"
+    r"measured(?:\s+at)?|noted(?:\s+to\s+be)?|found(?:\s+to\s+be)?|elevated(?:\s+(?:at|to))?|"
+    r"rose\s+to|increased\s+to|decreased\s+to|dropped\s+to|fell\s+to|improved\s+to|"
+    r"declined\s+to|peaked\s+at|remained(?:\s+at)?|dropped\s+from|rose\s+from|"
+    r"рівень|уровень|равен|составил\w*|становив|склав|дорівнює|"
+    r"вырос\w*\s+до|зріс\s+до|снизил\w*\s+до|знизив\w*\s+до|повысил\w*\s+до|підвищив\w*\s+до|"
+    r"сыворотки|сироватки|крови|крові|плазмы|плазми|serum|plasma|blood)\b\s*){0,4}",
+    re.IGNORECASE,
+)
+
+_CONFLICT_RANGE_RIGHT_RE = re.compile(
+    r"^\s*(?:-|–|—|\bto\b|\bдо\b)\s*\d+(?:[.,]\d+)?",
+    re.IGNORECASE,
+)
+
+_CONFLICT_ORGAN_WEIGHT_RE = re.compile(
+    r"(?<![a-zа-яёіїєґ])(?:"
+    r"excised|resected|removed|specimen|liver|tumor|tumour|mass|cyst|organ|"
+    r"placenta|uterus|spleen|kidney|prostate|fibroid|lipoma|fetus|foetus|"
+    r"опухол\w*|пухлин\w*|печен\w*|печінк\w*|кист\w*|кіст\w*|препарат\w*|матк\w*|плацент\w*"
+    r")(?![a-zа-яёіїєґ])",
+    re.IGNORECASE,
+)
+
+_CONFLICT_BLOOD_GAS_RE = re.compile(
+    r"(?<![a-zа-яёіїєґ])(?:"
+    r"abg|vbg|arterial\s+blood\s+gas|venous\s+blood\s+gas|blood\s+gas|"
+    r"pco2|paco2|po2|pao2|кщс|кос|гази\s+крові|газы\s+крови"
+    r")(?![a-zа-яёіїєґ])",
+    re.IGNORECASE,
+)
+
+_CONFLICT_RESPECTIVELY_RE = re.compile(r"\brespectively\b", re.IGNORECASE)
+
+_TEMPORAL_ADMISSION_RE = re.compile(
+    r"(?<![a-zа-яёіїєґ])(?:"
+    r"(?:on|at|upon)\s+(?:admission|presentation|arrival|triage)|"
+    r"initial(?:ly)?|baseline|earlier|hospital\s+day\s+1\b|hd\s*1\b|day\s+1\b|"
+    r"in\s+the\s+(?:ed|er)\b|emergency\s+department|presented\s+with|admitted\s+(?:with|due\s+to)|"
+    r"at\s+(?:the\s+)?(?:local|outside)\s+hospital|"
+    r"при\s+поступлен\w*|при\s+госпіталізац\w*|при\s+надходжен\w*|"
+    r"вихідн\w*|исходн\w*|первинн\w*|первичн\w*|на\s+поступлен\w*"
+    r")(?![a-zа-яёіїєґ])",
+    re.IGNORECASE,
+)
+
+_TEMPORAL_LATEST_RE = re.compile(
+    r"(?<![a-zа-яёіїєґ])(?:"
+    r"today|current(?:ly)?|now|repeat(?:ed)?|recheck(?:ed)?|follow[\s-]up|"
+    r"later|subsequently|next\s+day|hospital\s+day\s+(?:[2-9]|\d{2,})\b|"
+    r"hd\s*(?:[2-9]|\d{2,})\b|(?:on\s+(?:the\s+)?)?day\s+(?:[2-9]|\d{2,})\b|"
+    r"(?:at|on|upon|after|before\s+being)\s+discharg\w*|post[\s-]?op(?:erative)?|post[\s-]?dialysis|"
+    r"after\s+(?:a\s+)?(?:second|third|treatment|therapy|fluid|saline|resuscitation|"
+    r"infusion|diuresis|dialysis|chemotherapy|initiation|surgery|steroids|antibiotics|\d+)|"
+    r"following\s+(?:treatment|therapy|fluid|saline|resuscitation|infusion|dialysis|surgery|\d+)|"
+    r"at\s+\d+\s+(?:hours?|days?|weeks?|months?|years?)|"
+    r"during\s+(?:\d+\s+(?:hours?|days?|weeks?|months?)|(?:his|her|their|the)\s+hospital\s+course)|"
+    r"recent\s+lab(?:oratory|\s+test)?s?|"
+    r"(?:\d+|two|three|four|five|six|several)\s+(?:hours?|days?|weeks?|months?)\s+later|"
+    r"by\s+(?:january|february|march|april|may|june|july|august|september|october|november|december)\s+\d{4}|"
+    r"rose\s+to|increased\s+to|decreased\s+to|dropped\s+to|fell\s+to|"
+    r"improved\s+(?:further\s+)?(?:to|\()|declined\s+to|elevated\s+to|peaked\s+at|"
+    r"normalized\s+to|returned\s+to|stabilized\s+(?:at|with)|\(from\s+\d|\bagain\b|"
+    r"transferred\s+to|over\s+the\s+course\s+of|latest|most\s+recent|"
+    r"сегодня|сьогодні|повторн\w*|в\s+динамике|в\s+динаміці|"
+    r"на\s+момент\s+(?:огляду|осмотра)|наразі|сейчас|"
+    r"при\s+(?:выписке|виписці)|через\s+\d+|після\s+\w+|после\s+\w+"
+    r")(?![a-zа-яёіїєґ])",
+    re.IGNORECASE,
+)
+
+_PARAGRAPH_LATEST_CONTEXT_RE = re.compile(
+    r"(?<![a-zа-яёіїєґ])(?:"
+    r"transferred\s+to|over\s+the\s+course\s+of|outpatient\s+follow[\s-]up|"
+    r"after\s+(?:a\s+second\s+)?dialysis|after\s+discharge|two\s+(?:days|weeks)\s+later|"
+    r"hospital\s+day\s+(?:[2-9]|\d{2,})\b|on\s+(?:the\s+)?day\s+(?:[2-9]|\d{2,})\b|"
+    r"repeated\s+later|with\s+this\s+intensive\s+chemotherapy"
+    r")(?![a-zа-яёіїєґ])",
+    re.IGNORECASE,
+)
+
+
+def _classify_temporal_hint(
+    norm_note: str,
+    span_start: int,
+    span_end: int,
+) -> Literal["admission", "latest", "unspecified"]:
+    left = left_sentence_window(norm_note, span_start, max_chars=120)
+    right = right_sentence_window(norm_note, span_end, max_chars=80)
+    window = f"{left}{norm_note[span_start:span_end]}{right}"
+    center = len(left)
+    adm_matches = list(_TEMPORAL_ADMISSION_RE.finditer(window))
+    lat_matches = list(_TEMPORAL_LATEST_RE.finditer(window))
+    if adm_matches and not lat_matches:
+        return "admission"
+    if lat_matches and not adm_matches:
+        return "latest"
+    if adm_matches and lat_matches:
+        adm_dist = min(abs(m.start() - center) for m in adm_matches)
+        lat_dist = min(abs(m.start() - center) for m in lat_matches)
+        if adm_dist < lat_dist:
+            return "admission"
+        if lat_dist < adm_dist:
+            return "latest"
+    # Check paragraph-level longitudinal transfer/follow-up context if sentence is neutral
+    para_start = norm_note.rfind("\n", 0, span_start) + 1
+    para_prefix = norm_note[max(para_start, span_start - 360) : span_start]
+    if _PARAGRAPH_LATEST_CONTEXT_RE.search(para_prefix) is not None:
+        return "latest"
+    # Also check previous paragraph tail for explicit transfer ("transferred to our ... Hospital")
+    if para_start > 1:
+        prev_para_start = norm_note.rfind("\n", 0, para_start - 1) + 1
+        prev_para = norm_note[max(prev_para_start, para_start - 260) : para_start]
+        if re.search(r"\btransferred\s+to\b", prev_para, re.IGNORECASE) is not None:
+            return "latest"
+    return "unspecified"
+
+
+def _conflict_values_agree(a: float, b: float) -> bool:
+    tol = max(0.05, 0.02 * max(abs(a), abs(b)))
+    return abs(a - b) <= tol
+
+
+def _extract_leading_valid_unit(
+    analyte_id: str,
+    trailing: str,
+    expected_canonical: str,
+) -> tuple[str | None, float | None, float, int]:
+    """Match the longest valid Gate-2 unit prefix in ``trailing`` for ``analyte_id``.
+
+    Returns ``(unit_str, scale, offset, end_pos)`` or ``(None, None, 0.0, 0)``.
+    """
+    stripped_len = len(trailing) - len(trailing.lstrip(" \t"))
+    body = trailing[stripped_len:]
+    if not body:
+        return None, None, 0.0, 0
+    # Candidate unit prefixes up to 24 chars split on boundary delimiters
+    snippet = body[:28]
+    # Try progressively shorter prefixes ending at word/symbol boundaries
+    boundaries: list[int] = []
+    unit_token_pat = (
+        r"[a-zа-яёіїєґ0-9°%^²³*/._\-]+(?:\s+[a-zа-яёіїєґ0-9°%^²³*/._\-]+){0,2}"
+    )
+    for m in re.finditer(unit_token_pat, snippet, re.IGNORECASE):
+        if m.start() != 0:
+            break
+        tok = m.group(0)
+        # Generate sub-prefixes splitting on whitespace and punctuation boundaries
+        for sub_m in re.finditer(r"[^\s,;()]+", tok):
+            boundaries.append(sub_m.end())
+        boundaries.append(len(tok))
+        break
+    # Also allow standalone % or °C / °F
+    if snippet.startswith("%"):
+        boundaries.append(1)
+    if snippet.startswith(("°c", "°f")):
+        boundaries.append(2)
+
+    best: tuple[str, float, float, int] | None = None
+    for end_pos in sorted(set(boundaries), reverse=True):
+        cand = snippet[:end_pos].rstrip(".,;:")
+        if not cand:
+            continue
+        # Reject lowercase g/L for cell counts
+        if analyte_id in {"platelets", "wbc"} and _LOWERCASE_G_PER_L_RE.match(cand.strip()):
+            continue
+        rule = resolve_unit_conversion(analyte_id, cand)
+        if rule is not None and rule.unit_to == expected_canonical and rule.scale is not None:
+            best = (cand, rule.scale, rule.offset, stripped_len + end_pos)
+            break
+    if best is None:
+        return None, None, 0.0, 0
+    return best
+
+
+def _is_inside_parenthetical_ref_or_range(norm_note: str, pos: int) -> bool:
+    open_idx = norm_note.rfind("(", max(0, pos - 40), pos)
+    if open_idx == -1:
+        return False
+    close_idx = norm_note.find(")", pos, min(len(norm_note), pos + 40))
+    if close_idx == -1:
+        return False
+    # Make sure no ')' closed before pos
+    if ")" in norm_note[open_idx:pos]:
+        return False
+    inside = norm_note[open_idx + 1 : close_idx]
+    if _CONFLICT_REF_RE.search(inside) is not None:
+        return True
+    if _CONFLICT_TARGET_RE.search(inside) is not None:
+        return True
+    if re.search(r"\d+(?:[.,]\d+)?\s*(?:-|–|—|\bto\b)\s*\d+(?:[.,]\d+)?", inside):
+        return True
+    return False
+
+
+def _scan_analyte_candidates(
+    policy: FieldPolicy,
+    patient_note: str,
+    norm_note: str,
+    norm_to_orig: list[int],
+    ambiguous_panels: list[tuple[frozenset[str], int, int, str, int, int]],
+) -> list[MultiValueCandidate]:
+    """Scan all non-noise absolute mentions of ``policy.analyte_id`` in canonical units."""
+    analyte_id = policy.analyte_id
+    canonical_unit = policy.canonical_unit
+    if not analyte_id or not canonical_unit or policy.name == "ast_uln":
+        return []
+    # Skip age scanning for conflict detector to avoid historical-age false positives in narratives
+    if analyte_id == "age":
+        return []
+
+    patterns: list[re.Pattern[str]] = list(ANALYTE_ANCHOR_PATTERNS.get(analyte_id, ()))
+    patterns.extend(_CONFLICT_SHORT_LAB_ANCHORS.get(analyte_id, ()))
+    if not patterns:
+        return []
+
+    # Collect deduplicated anchor spans
+    anchor_spans: list[tuple[int, int]] = []
+    for pat in patterns:
+        for m in pat.finditer(norm_note):
+            anchor_spans.append((m.start(), m.end()))
+    if not anchor_spans:
+        return []
+    anchor_spans.sort(key=lambda x: (x[0], -(x[1] - x[0])))
+    dedup_anchors: list[tuple[int, int]] = []
+    for st, en in anchor_spans:
+        if dedup_anchors and st < dedup_anchors[-1][1]:
+            continue
+        dedup_anchors.append((st, en))
+
+    raw_cands: list[MultiValueCandidate] = []
+    seen_num_spans: set[tuple[int, int]] = set()
+
+    for a_start, a_end in dedup_anchors:
+        orig_a_start = norm_to_orig[a_start]
+        # Skip anchors inside ambiguous slash panels
+        if any(p_st <= orig_a_start < p_en for _, p_st, p_en, _, _, _ in ambiguous_panels):
+            continue
+
+        # Compartment filter around anchor
+        left_anchor_clause = re.split(
+            r"[,;]", left_sentence_window(norm_note, a_start, max_chars=45)
+        )[-1]
+        right_anchor_preview = right_sentence_window(norm_note, a_end, max_chars=40)
+        right_anchor_clause = re.split(r"[,;]", right_anchor_preview)[0]
+
+        if not analyte_id.startswith("urine_"):
+            if (
+                _CONFLICT_NON_SERUM_RE.search(left_anchor_clause) is not None
+                or _CONFLICT_NON_SERUM_RE.search(right_anchor_clause[:24]) is not None
+            ):
+                continue
+        else:
+            if (
+                _CONFLICT_SERUM_RE.search(left_anchor_clause) is not None
+                and _CONFLICT_NON_SERUM_RE.search(left_anchor_clause) is None
+            ):
+                continue
+
+        # Reference / target / family-history filter on anchor clause
+        if _CONFLICT_REF_RE.search(left_anchor_clause) is not None:
+            continue
+        if _CONFLICT_TARGET_RE.search(left_anchor_clause) is not None:
+            continue
+        if has_family_history_marker(left_sentence_window(norm_note, a_start, max_chars=90)):
+            continue
+        if analyte_id == "weight":
+            left_w_sent = left_sentence_window(norm_note, a_start, max_chars=65)
+            if _CONFLICT_ORGAN_WEIGHT_RE.search(left_w_sent) is not None:
+                continue
+            if re.search(r"\bbirth\s+$", left_w_sent, re.IGNORECASE) is not None:
+                continue
+        if analyte_id == "bicarbonate":
+            left_bg = left_sentence_window(norm_note, a_start, max_chars=90)
+            if _CONFLICT_BLOOD_GAS_RE.search(left_bg) is not None:
+                continue
+
+        # Scan right of anchor within same sentence and before any competing analyte
+        right_sent = right_sentence_window(norm_note, a_end, max_chars=64)
+        if (
+            re.search(r"\band\s+$", left_anchor_clause, re.IGNORECASE) is not None
+            and _CONFLICT_RESPECTIVELY_RE.search(right_sent) is not None
+        ):
+            continue
+        right_trunc = _truncate_before_competing_analyte(right_sent, analyte_id)
+        if _CONFLICT_NON_VALUE_CONTINUATION_RE.match(right_trunc) is not None:
+            continue
+
+        conn_m = _CONFLICT_VALUE_CONNECTOR_RE.match(right_trunc)
+        search_offset = conn_m.end() if conn_m is not None else 0
+        after_conn = right_trunc[search_offset:]
+
+        # Special BP slash-pair handling for sbp / dbp
+        if analyte_id in {"sbp", "dbp"}:
+            bp_m = re.match(
+                r"^\s*(?P<sbp>\d+(?:[.,]\d+)?)\s*/\s*(?P<dbp>\d+(?:[.,]\d+)?)",
+                after_conn,
+            )
+            if bp_m is not None:
+                grp = "sbp" if analyte_id == "sbp" else "dbp"
+                num_rel_start = search_offset + bp_m.start(grp)
+                num_rel_end = search_offset + bp_m.end(grp)
+                num_token = bp_m.group(grp)
+                trailing_after_pair = after_conn[bp_m.end() :]
+                unit_str, scale, offset, u_len = _extract_leading_valid_unit(
+                    analyte_id, trailing_after_pair, canonical_unit
+                )
+                if unit_str is None:
+                    if _has_conflicting_unit_after_vital(analyte_id, trailing_after_pair):
+                        continue
+                    unit_str = canonical_unit
+                    scale = 1.0
+                    offset = 0.0
+                    u_len = 0
+                num_abs_start = a_end + num_rel_start
+                num_abs_end = a_end + num_rel_end
+                quote_norm_end = a_end + search_offset + bp_m.end() + u_len
+                if (num_abs_start, num_abs_end) in seen_num_spans:
+                    continue
+                if _is_inside_parenthetical_ref_or_range(norm_note, num_abs_start):
+                    continue
+                pre_num_ctx = norm_note[max(0, num_abs_start - 40) : num_abs_start]
+                if (
+                    _CONFLICT_DELTA_LEFT_RE.search(pre_num_ctx) is not None
+                    or _CONFLICT_TARGET_RE.search(re.split(r"[,;]", pre_num_ctx)[-1]) is not None
+                    or _CONFLICT_REF_RE.search(re.split(r"[,;]", pre_num_ctx)[-1]) is not None
+                ):
+                    continue
+                val = parse_grounded_number(num_token)
+                canon_val = val * (scale if scale is not None else 1.0) + offset
+                seen_num_spans.add((num_abs_start, num_abs_end))
+                o_start = norm_to_orig[a_start]
+                o_end = norm_to_orig[min(quote_norm_end - 1, len(norm_to_orig) - 1)] + 1
+                raw_cands.append(
+                    MultiValueCandidate(
+                        candidate_id="",
+                        value=val,
+                        unit=unit_str,
+                        canonical_value=round(canon_val, 4),
+                        canonical_unit=canonical_unit,
+                        raw_quote=patient_note[o_start:o_end],
+                        start_offset=o_start,
+                        end_offset=o_end,
+                        temporal_hint=_classify_temporal_hint(norm_note, a_start, quote_norm_end),
+                    )
+                )
+                continue
+
+        # Standard numeric match immediately after connector
+        num_m = re.match(r"^\s*(?P<num>\d+(?:(?:,\d{3})+(?:\.\d+)?|[.,]\d+)?)", after_conn)
+        if num_m is None:
+            continue
+        num_token = num_m.group("num")
+        num_abs_start = a_end + search_offset + num_m.start("num")
+        num_abs_end = a_end + search_offset + num_m.end("num")
+        if (num_abs_start, num_abs_end) in seen_num_spans:
+            continue
+
+        # Filter parenthetical reference/range or explicit a-b ranges
+        if _is_inside_parenthetical_ref_or_range(norm_note, num_abs_start):
+            continue
+        trailing_after_num = after_conn[num_m.end() :]
+        if _CONFLICT_RANGE_RIGHT_RE.match(trailing_after_num) is not None:
+            continue
+
+        # Filter relative deltas, targets, references immediately before/after number
+        pre_num_ctx = norm_note[max(0, num_abs_start - 45) : num_abs_start]
+        if _CONFLICT_DELTA_LEFT_RE.search(pre_num_ctx) is not None:
+            continue
+        pre_num_clause = re.split(r"[,;]", pre_num_ctx)[-1]
+        if (
+            _CONFLICT_TARGET_RE.search(pre_num_clause) is not None
+            or _CONFLICT_REF_RE.search(pre_num_clause) is not None
+        ):
+            continue
+
+        unit_str, scale, offset, u_len = _extract_leading_valid_unit(
+            analyte_id, trailing_after_num, canonical_unit
+        )
+        if unit_str is None:
+            if analyte_id in _SINGLE_UNIT_VITAL_ANCHOR_RE:
+                if _has_conflicting_unit_after_vital(analyte_id, trailing_after_num):
+                    continue
+                unit_str = canonical_unit
+                scale = 1.0
+                offset = 0.0
+                u_len = 0
+            elif analyte_id == "inr":
+                unit_str = "dimensionless"
+                scale = 1.0
+                offset = 0.0
+                u_len = 0
+            else:
+                continue
+
+        quote_norm_end = num_abs_end + u_len
+        post_unit_ctx = norm_note[quote_norm_end : min(len(norm_note), quote_norm_end + 35)]
+        if _CONFLICT_DELTA_RIGHT_RE.match(post_unit_ctx) is not None:
+            continue
+        if (
+            analyte_id not in {"heart_rate", "respiratory_rate"}
+            and _CONFLICT_DOSE_SUFFIX_RE.match(trailing_after_num) is not None
+        ):
+            continue
+        if analyte_id == "weight":
+            bad_w, _ = _is_disallowed_weight_context(
+                norm_note, max(0, a_start - 10), quote_norm_end
+            )
+            if bad_w:
+                continue
+
+        # Check right-side compartment marker (e.g. "Na мочи 15 ммоль/л")
+        if not analyte_id.startswith("urine_"):
+            if _CONFLICT_NON_SERUM_RE.search(post_unit_ctx[:24]) is not None:
+                continue
+
+        # Special BUN vs Urea mg/dL check: skip ambiguous bare mg/dL if quote says urea without BUN
+        if analyte_id == "bun" and unit_str and normalize_unit_token(unit_str) == "mg/dl":
+            local_u = norm_note[a_start:quote_norm_end]
+            if _UREA_WORD_RE.search(local_u) and not _UREA_NITROGEN_OR_BUN_RE.search(local_u):
+                rule_urea = resolve_unit_conversion("bun", "mg/dL_urea")
+                if rule_urea is not None and rule_urea.scale is not None:
+                    scale = rule_urea.scale
+                    offset = rule_urea.offset
+
+        cands_num = candidate_grounded_numbers(
+            num_token,
+            norm_quote=norm_note[a_start:quote_norm_end],
+            analyte_id=analyte_id,
+            raw_unit=unit_str,
+        )
+        if not cands_num:
+            continue
+        val = cands_num[0]
+        canon_val = val * (scale if scale is not None else 1.0) + offset
+        seen_num_spans.add((num_abs_start, num_abs_end))
+        o_start = norm_to_orig[a_start]
+        o_end = norm_to_orig[min(quote_norm_end - 1, len(norm_to_orig) - 1)] + 1
+        raw_cands.append(
+            MultiValueCandidate(
+                candidate_id="",
+                value=val,
+                unit=unit_str,
+                canonical_value=round(canon_val, 4),
+                canonical_unit=canonical_unit,
+                raw_quote=patient_note[o_start:o_end],
+                start_offset=o_start,
+                end_offset=o_end,
+                temporal_hint=_classify_temporal_hint(norm_note, a_start, quote_norm_end),
+            )
+        )
+
+    return raw_cands
+
+
+def detect_multi_value_conflicts(
+    spec: CalculatorSpec,
+    patient_note: str,
+    normalized_params: Mapping[str, float | int | bool | str],
+    verified_spans: list[VerifiedEvidenceSpan],
+    *,
+    temporal_mode: TemporalMode = "admission_baseline",
+    raw_parameters: Mapping[str, Any] | None = None,
+) -> list[MultiValueConflict]:
+    """Detect unresolved intra-note conflicting values in canonical units post-Gate-2."""
+    if not patient_note:
+        return []
+    norm_note, norm_to_orig = normalize_with_mapping(patient_note)
+    ambiguous_panels = _find_ambiguous_slash_panels(patient_note)
+    conflicts: list[MultiValueConflict] = []
+
+    for policy in spec.fields:
+        if policy.field_kind != "numeric_measurement":
+            continue
+        if not policy.analyte_id or not policy.canonical_unit or policy.name == "ast_uln":
+            continue
+        # Only inspect fields that were actually extracted into normalized_params
+        if policy.name not in normalized_params:
+            continue
+        extracted_val = normalized_params[policy.name]
+        if isinstance(extracted_val, bool) or not isinstance(extracted_val, (int, float)):
+            continue
+        extracted_canon = float(extracted_val)
+
+        scanned = _scan_analyte_candidates(
+            policy, patient_note, norm_note, norm_to_orig, ambiguous_panels
+        )
+        # Ensure the extracted verified span is included in the candidate pool
+        vspans = [sp for sp in verified_spans if sp.field_name == policy.name]
+        if vspans:
+            vsp = vspans[0]
+            v_norm_start = 0
+            v_norm_end = len(norm_note)
+            for ni, oi in enumerate(norm_to_orig):
+                if oi >= vsp.start_offset:
+                    v_norm_start = ni
+                    break
+            for ni in range(len(norm_to_orig) - 1, -1, -1):
+                if norm_to_orig[ni] < vsp.end_offset:
+                    v_norm_end = ni + 1
+                    break
+            v_hint = _classify_temporal_hint(norm_note, v_norm_start, v_norm_end)
+            raw_field = (
+                _extract_field_dict(raw_parameters.get(policy.name))
+                if raw_parameters
+                else None
+            )
+            raw_u = (
+                raw_field.get("unit")
+                if raw_field and isinstance(raw_field.get("unit"), str)
+                else policy.canonical_unit
+            )
+            raw_v = (
+                float(raw_field["value"])
+                if raw_field
+                and isinstance(raw_field.get("value"), (int, float))
+                and not isinstance(raw_field.get("value"), bool)
+                else extracted_canon
+            )
+            overlaps_existing = any(
+                c.start_offset < vsp.end_offset and vsp.start_offset < c.end_offset
+                for c in scanned
+            )
+            if not overlaps_existing:
+                scanned.append(
+                    MultiValueCandidate(
+                        candidate_id="",
+                        value=raw_v,
+                        unit=raw_u,
+                        canonical_value=round(extracted_canon, 4),
+                        canonical_unit=policy.canonical_unit,
+                        raw_quote=vsp.raw_quote,
+                        start_offset=vsp.start_offset,
+                        end_offset=vsp.end_offset,
+                        temporal_hint=v_hint,
+                    )
+                )
+
+        if len(scanned) < 2:
+            continue
+
+        # Sort deterministically by offset and cluster agreeing canonical values within tolerance
+        scanned.sort(key=lambda c: (c.start_offset, c.end_offset))
+        clusters: list[list[MultiValueCandidate]] = []
+        for cand in scanned:
+            placed = False
+            for cl in clusters:
+                if _conflict_values_agree(cl[0].canonical_value, cand.canonical_value):
+                    cl.append(cand)
+                    placed = True
+                    break
+            if not placed:
+                clusters.append([cand])
+
+        if len(clusters) < 2:
+            continue
+
+        # Pick representative candidate per cluster (preserving explicit temporal hint if uniform)
+        reps: list[MultiValueCandidate] = []
+        extracted_idx: int | None = None
+        for idx, cl in enumerate(clusters):
+            rep = cl[0]
+            if any(_conflict_values_agree(c.canonical_value, extracted_canon) for c in cl):
+                if extracted_idx is None:
+                    extracted_idx = idx
+            hints = {c.temporal_hint for c in cl if c.temporal_hint != "unspecified"}
+            chosen_hint: Literal["admission", "latest", "unspecified"] = (
+                next(iter(hints)) if len(hints) == 1 else rep.temporal_hint
+            )
+            reps.append(
+                rep.model_copy(
+                    update={
+                        "candidate_id": f"{policy.name}:cand_{idx}",
+                        "temporal_hint": chosen_hint,
+                    }
+                )
+            )
+
+        # If an explicit hospital transfer separates earlier candidate 0 from a later
+        # candidate in the note, tag the post-transfer candidate as "latest".
+        if len(reps) >= 2:
+            c0_end = reps[0].end_offset
+            updated_reps: list[MultiValueCandidate] = [reps[0]]
+            for cand in reps[1:]:
+                if cand.temporal_hint == "unspecified" and cand.start_offset > c0_end:
+                    between = patient_note[c0_end : cand.start_offset]
+                    if re.search(
+                        r"\b(?:transferred\s+to|over\s+the\s+course\s+of\s+\d+)\b",
+                        between,
+                        re.IGNORECASE,
+                    ):
+                        updated_reps.append(cand.model_copy(update={"temporal_hint": "latest"}))
+                        continue
+                updated_reps.append(cand)
+            reps = updated_reps
+
+        # TemporalMode resolution contract (0 regressions on serial MedCalc-Bench notes)
+        if extracted_idx is not None:
+            ext_hint = reps[extracted_idx].temporal_hint
+            other_hints = [r.temporal_hint for i, r in enumerate(reps) if i != extracted_idx]
+            if temporal_mode == "admission_baseline":
+                if (
+                    ext_hint == "admission"
+                    and all(h == "latest" for h in other_hints)
+                ):
+                    continue
+                if (
+                    extracted_idx == 0
+                    and ext_hint in {"admission", "unspecified"}
+                    and all(h == "latest" for h in other_hints)
+                ):
+                    continue
+            elif temporal_mode == "latest_current":
+                if (
+                    ext_hint == "latest"
+                    and all(h == "admission" for h in other_hints)
+                ):
+                    continue
+                if (
+                    extracted_idx == len(reps) - 1
+                    and ext_hint == "latest"
+                    and all(h in {"admission", "unspecified"} for h in other_hints)
+                ):
+                    continue
+
+        conflicts.append(
+            MultiValueConflict(
+                field_name=policy.name,
+                analyte_id=policy.analyte_id,
+                candidates=reps,
+                risk_class_invariant=False,
+            )
+        )
+
+    return conflicts

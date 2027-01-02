@@ -690,7 +690,12 @@ def test_pr35_audit_units_backend_profile_and_history_char_budget(tmp_path: Path
             ]
         ),
         model_id="t",
-    ).run_case(case_id="c4", calculator_id="cockcroft_gault_crcl", patient_note=note_diff)
+    ).run_case(
+        case_id="c4",
+        calculator_id="cockcroft_gault_crcl",
+        patient_note=note_diff,
+        temporal_mode="latest_current",
+    )
     conflicts = detect_cross_card_scalar_conflicts(
         {"ckd_epi_2021_cr": out_ckd_low, "cockcroft_gault_crcl": out_cg_high}
     )

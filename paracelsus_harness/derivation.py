@@ -28,6 +28,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
+from paracelsus_harness.guards.negation import (
+    NEGATION_OVERRIDE_RE,
+    left_sentence_window,
+    right_sentence_window,
+)
 from paracelsus_harness.specs import load_spec_json
 
 PopulationScope = Literal["adult", "all_ages"]
@@ -284,11 +289,46 @@ def is_observed_vs_derived_conflict(
     return abs(float(observed_value) - float(derived_value)) > tol, tol
 
 
+_SEDATION_NEG_LEFT_RE = re.compile(
+    r"(?<![a-zа-яёіїєґ])(?:"
+    r"no|not|without|off|denies|denied|stopped|discontinued|held|withheld|"
+    r"allergy|allergic|без|не|відмін\w*|отмен\w*|аллерги\w*|алергі\w*|"
+    r"не\s+проводил\w*|відсутн\w*|отсутству\w*|нет|немає|нема"
+    r")(?![a-zа-яёіїєґ])",
+    re.IGNORECASE,
+)
+
+_SEDATION_NEG_RIGHT_RE = re.compile(
+    r"(?<![a-zа-яёіїєґ])(?:"
+    r"allergy|allergic|stopped|discontinued|held|withheld|off|none|absent|"
+    r"not\s+(?:given|performed|administered|used)|"
+    r"не\s+проводил\w*|не\s+применял\w*|не\s+вводил\w*|не\s+застосовувал\w*|"
+    r"відмін\w*|отмен\w*|аллерги\w*|алергі\w*|відсутн\w*|отсутству\w*|нет|немає|нема"
+    r")(?![a-zа-яёіїєґ])",
+    re.IGNORECASE,
+)
+
+
 def has_sedation_marker(text: str | None) -> bool:
-    """Return True if clinical text contains pharmacologic sedation markers."""
+    """Return True if clinical text contains active (non-negated, non-allergy) sedation markers."""
     if not text:
         return False
-    return _SEDATION_MARKER_RE.search(text) is not None
+    for match in _SEDATION_MARKER_RE.finditer(text):
+        left = left_sentence_window(text, match.start(), max_chars=80)
+        left_clause = re.split(r"[,;]", left)[-1]
+        neg_left = False
+        for neg_m in _SEDATION_NEG_LEFT_RE.finditer(left_clause):
+            if not NEGATION_OVERRIDE_RE.search(left_clause[neg_m.end() :]):
+                neg_left = True
+                break
+        if neg_left:
+            continue
+        right = right_sentence_window(text, match.end(), max_chars=50)
+        right_clause = re.split(r"[,;]", right)[0]
+        if _SEDATION_NEG_RIGHT_RE.search(right_clause) is not None:
+            continue
+        return True
+    return False
 
 
 def derive_bmi(weight_kg: float, height_cm: float) -> float | None:

@@ -47,6 +47,7 @@ from paracelsus_harness.guards.units import compute_guard_status, resolve_unit_c
 from paracelsus_harness.models import (
     AnswerBounds,
     ClinicalFlag,
+    ConflictResolution,
     DerivedParameterProvenance,
     EngineOutput,
     ObservedVsDerivedConflict,
@@ -753,6 +754,9 @@ def resume_bundle_with_operator_inputs(
     *,
     shared_scalar_inputs: Mapping[str, Any] | None = None,
     per_calc_inputs: Mapping[str, Mapping[str, Any]] | None = None,
+    conflict_resolutions: Mapping[str, Sequence[ConflictResolution]]
+    | Sequence[ConflictResolution]
+    | None = None,
     allow_overwrite_grounded: bool = False,
     patient_note: str | None = None,
 ) -> dict[str, EngineOutput]:
@@ -763,12 +767,71 @@ def resume_bundle_with_operator_inputs(
       (boolean / clinical-judgment criteria are rejected with ``ValueError``).
     - Numeric shared scalars require explicit ``{"value", "unit"}`` and run through
       Gate 2 (SI conversion) + Gate 3 (physiology) via ``ParacelsusEngine``.
+    - ``conflict_resolutions`` accepts only structured ``ConflictResolution`` records
+      strictly by ``candidate_id`` and closed ``ResolutionReason``.
     """
     shared = dict(shared_scalar_inputs or {})
     per_calc = {k: dict(v) for k, v in (per_calc_inputs or {}).items()}
+    per_calc_resolutions: dict[str, list[ConflictResolution]] = {}
+    resolved_derivation_fields: set[str] = set()
 
-    if not shared and not per_calc:
-        raise ValueError("Provide at least one entry in shared_scalar_inputs or per_calc_inputs.")
+    if conflict_resolutions is not None:
+        if isinstance(conflict_resolutions, Mapping):
+            for calc_id, res_list in conflict_resolutions.items():
+                if calc_id not in cards:
+                    raise ValueError(f"Calculator {calc_id!r} is not part of this bundle run.")
+                validated_list = [
+                    r if isinstance(r, ConflictResolution) else ConflictResolution.model_validate(r)
+                    for r in res_list
+                ]
+                if validated_list:
+                    per_calc_resolutions[calc_id] = validated_list
+                    for r in validated_list:
+                        if any(
+                            dc.field_name == r.field_name
+                            for dc in cards[calc_id].derivation_conflicts
+                        ):
+                            resolved_derivation_fields.add(r.field_name)
+        else:
+            flat_list = [
+                r if isinstance(r, ConflictResolution) else ConflictResolution.model_validate(r)
+                for r in conflict_resolutions
+            ]
+            for r in flat_list:
+                matched_any = False
+                for calc_id, prev_out in cards.items():
+                    has_mv = any(
+                        mc.field_name == r.field_name
+                        and any(c.candidate_id == r.candidate_id for c in mc.candidates)
+                        for mc in prev_out.multi_value_conflicts
+                    )
+                    has_dv = any(
+                        dc.field_name == r.field_name
+                        and r.candidate_id
+                        in {
+                            "observed",
+                            "derived",
+                            f"{dc.field_name}:observed",
+                            f"{dc.field_name}:derived",
+                        }
+                        for dc in prev_out.derivation_conflicts
+                    )
+                    if has_mv or has_dv:
+                        per_calc_resolutions.setdefault(calc_id, []).append(r)
+                        if has_dv:
+                            resolved_derivation_fields.add(r.field_name)
+                        matched_any = True
+                if not matched_any:
+                    raise ValueError(
+                        f"ConflictResolution for field {r.field_name!r} / candidate_id "
+                        f"{r.candidate_id!r} did not match any active conflict in bundle."
+                    )
+
+    if not shared and not per_calc and not per_calc_resolutions:
+        raise ValueError(
+            "Provide at least one entry in shared_scalar_inputs, per_calc_inputs, "
+            "or conflict_resolutions."
+        )
 
     validated_shared: dict[str, Any] = {}
     for concept_id, raw_val in shared.items():
@@ -821,7 +884,8 @@ def resume_bundle_with_operator_inputs(
             for fname, raw_val in per_calc[calc_id].items():
                 merged_inputs[fname] = raw_val
 
-        if not merged_inputs:
+        calc_resolutions = per_calc_resolutions.get(calc_id)
+        if not merged_inputs and not calc_resolutions:
             continue
 
         engine = ParacelsusEngine(
@@ -834,6 +898,7 @@ def resume_bundle_with_operator_inputs(
             allow_overwrite_grounded=allow_overwrite_grounded,
             assume_canonical_units=False,
             patient_note=patient_note,
+            conflict_resolutions=calc_resolutions,
         )
         applied_any = True
 
@@ -842,7 +907,11 @@ def resume_bundle_with_operator_inputs(
             "No target calculators required the supplied inputs "
             "(pass allow_overwrite_grounded=True to override already grounded values)."
         )
-    return apply_bundle_derivations(updated_cards, patient_note=patient_note)
+    return apply_bundle_derivations(
+        updated_cards,
+        patient_note=patient_note,
+        resolved_derivation_fields=resolved_derivation_fields,
+    )
 
 
 def _collect_card_quotes(output: EngineOutput, field_name: str) -> list[str]:
@@ -857,24 +926,37 @@ def apply_bundle_derivations(
     *,
     patient_note: str | None = None,
     observed_scalars: Mapping[str, tuple[float, str | None] | float] | None = None,
+    resolved_derivation_fields: set[str] | frozenset[str] | None = None,
 ) -> dict[str, EngineOutput]:
     """Deterministically evaluate the Derivation DAG & observed_vs_derived Conflict Guard.
 
     Pure functional full recomputation (< 1 ms, 0 LLM calls):
     - Never mutates input ``EngineOutput``, ``GuardResult``, or ``VerifiedEvidenceSpan``.
     - Never overwrites grounded ``extracted`` or ``operator_supplied`` fields.
+    - Blocks derivations whose input analyte has an unresolved ``multi_value_conflict``.
     - Order-independent and idempotent across repeated invocations.
     """
     if not cards:
         return {}
+
+    resolved_deriv_set = set(resolved_derivation_fields or ())
 
     # 1. Gather primary observed scalars (extracted / operator_supplied only -> idempotent)
     obs_values: dict[str, float] = {}
     obs_units: dict[str, str | None] = {}
     obs_quotes: dict[str, list[str]] = {}
     confounded_fields: set[str] = set()
+    unresolved_mv_analytes: set[str] = set()
     age_profile: str | None = None
     age_years: float | None = None
+
+    for calc_id in sorted(cards):
+        out = cards[calc_id]
+        for mc in out.multi_value_conflicts:
+            if mc.resolved_candidate_id is None:
+                unresolved_mv_analytes.add(mc.field_name)
+                if mc.analyte_id:
+                    unresolved_mv_analytes.add(mc.analyte_id)
 
     for calc_id in sorted(cards):
         out = cards[calc_id]
@@ -909,6 +991,8 @@ def apply_bundle_derivations(
                 continue
             policy = spec.field_map.get(fname)
             analyte_key = policy.analyte_id if policy and policy.analyte_id else fname
+            if fname in unresolved_mv_analytes or analyte_key in unresolved_mv_analytes:
+                continue
             unit_val = policy.canonical_unit if policy else None
             if analyte_key == "age" and age_years is None:
                 age_years = float(val)
@@ -973,7 +1057,7 @@ def apply_bundle_derivations(
                     )
 
         elif rule.rule_id == "derive_heart_obesity_from_bmi":
-            if "bmi" in conflicts_by_key:
+            if "bmi" in conflicts_by_key or (unresolved_mv_analytes & {"bmi", "weight", "height"}):
                 continue
             bmi_source_val: float | None = None
             bmi_quotes: list[str] = []
@@ -1059,7 +1143,7 @@ def apply_bundle_derivations(
                         if "heart_rate" in explicit_observed
                         else obs_values.get("heart_rate")
                     )
-                    if obs_hr is not None:
+                    if obs_hr is not None and "heart_rate" not in resolved_deriv_set:
                         is_conf, tol = is_observed_vs_derived_conflict(obs_hr, hr_val)
                         if is_conf:
                             conflicts_by_key["heart_rate"] = ObservedVsDerivedConflict(
@@ -1200,16 +1284,17 @@ def apply_bundle_derivations(
             )
         )
 
-    # Propagate derived heart_rate (from rr_interval) to eligible non-QTc cards missing heart_rate
+    # Propagate derived heart_rate (from rr_interval) to eligible cards missing heart_rate
     if "heart_rate" in derived_scalars:
         hr_val, hr_unit, hr_rid, hr_rver, hr_from, hr_quotes = derived_scalars["heart_rate"]
         for calc_id in sorted(cards):
-            if calc_id in {"qtc_bazett", "qtc_fridericia"}:
-                continue
             spec = get_calculator_spec(calc_id)
             if "heart_rate" not in spec.field_map:
                 continue
             out = cards[calc_id]
+            orig_norm = out.turns[-1].guard_result.normalized_params if out.turns else {}
+            if _is_qtc_alternate_rate_satisfied(spec.field_map, "heart_rate", orig_norm):
+                continue
             hr_prov = out.parameter_provenance.get("heart_rate")
             if hr_prov in {"extracted", "operator_supplied"}:
                 continue
@@ -1337,14 +1422,31 @@ def apply_bundle_derivations(
 
         # Recompute outcome/bounds/reasons cleanly if derivations or conflicts touched this card
         if applied_derivations or card_conflicts:
-            # Fail-closed: if direct observed_vs_derived conflict exists on a formula card itself
+            # Fail-closed on direct observed_vs_derived conflict for both formula and score cards
+            direct_conflict_fields = [
+                c.field_name
+                for c in cloned.derivation_conflicts
+                if c.field_name in spec.field_map
+            ]
             has_direct_conflict = any(
                 c.field_name == calc_id or c.field_name in spec.field_map
                 for c in cloned.derivation_conflicts
             )
+            if has_direct_conflict and spec.category == "score":
+                for cfield in direct_conflict_fields:
+                    norm_params.pop(cfield, None)
+                    if cfield not in unmentioned:
+                        unmentioned.append(cfield)
             st, passed = compute_guard_status(violations, bool(cloned.clinical_flags))
-            if has_direct_conflict and spec.category == "formula":
-                passed = False
+            if has_direct_conflict:
+                if spec.category == "formula":
+                    passed = False
+                elif spec.category == "score":
+                    probe_bounds, _ = _compute_partial_bounds_and_sensitivity(
+                        spec, norm_params, unmentioned
+                    )
+                    if probe_bounds is None:
+                        passed = False
             if card_last_guard is not None:
                 # Keep original verified_spans untouched; update normalized_params/unmentioned
                 cloned.turns[-1] = cloned.turns[-1].model_copy(
@@ -1370,6 +1472,9 @@ def apply_bundle_derivations(
                 abstain_on_incomplete=False,
                 has_unfillable_fields=unfillable,
             )
+            if has_direct_conflict and spec.category == "score" and outcome == "ANSWERED":
+                outcome = "PARTIAL"
+                completeness = "incomplete"
 
             calculated_answer: float | int | None = None
             provisional_answer: float | int | None = None
