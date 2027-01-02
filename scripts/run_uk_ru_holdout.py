@@ -10,8 +10,9 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import time
 from collections import Counter
-from contextlib import AbstractContextManager, nullcontext
+from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any, cast
 
@@ -28,6 +29,18 @@ from paracelsus_harness.models import EngineOutput, TemporalMode
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_DATASET = REPO_ROOT / "data" / "eval" / "uk_ru_027o_holdout_v1.jsonl"
 DEFAULT_MANIFEST = REPO_ROOT / "paracelsus_harness" / "specs" / "dataset_manifest.json"
+
+
+def normalize_openai_base_url(endpoint: str) -> str:
+    """Normalize an OpenAI-compatible base URL so OpenAICompatibleAdapter appends `/v1` once."""
+    cleaned = endpoint.strip().rstrip("/")
+    for suffix in ("/v1/chat/completions", "/chat/completions", "/v1"):
+        if cleaned.endswith(suffix):
+            cleaned = cleaned[: -len(suffix)].rstrip("/")
+            break
+    if not cleaned:
+        raise ValueError(f"Invalid empty OpenAI endpoint: {endpoint!r}")
+    return cleaned
 
 
 def compute_file_sha256(path: Path) -> str:
@@ -274,11 +287,104 @@ def _format_markdown_report(summary: dict[str, Any]) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _run_live(args: argparse.Namespace) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    dataset_path = Path(args.dataset)
+def _build_trace_row(
+    case: dict[str, Any],
+    out: EngineOutput,
+    *,
+    latency_ms: float,
+) -> dict[str, Any]:
+    ev = _evaluate_case_output(case, out)
+    return {
+        **ev,
+        "temporal_mode": case.get("temporal_mode", "admission_baseline"),
+        "ground_truth": case.get("ground_truth"),
+        "lower_limit": case.get("lower_limit"),
+        "upper_limit": case.get("upper_limit"),
+        "expected_bounds": case.get("expected_bounds"),
+        "outcome": str(out.outcome),
+        "decision_sensitive_fields": list(out.decision_sensitive_fields),
+        "verdict_sha256": out.verdict_sha256(),
+        "latency_ms": round(latency_ms, 2),
+        "num_turns_used": len(out.turns),
+        "raw_turns": [t.raw_response_text for t in out.turns],
+        "turn_metrics": [t.metrics.model_dump(mode="json") for t in out.turns],
+    }
+
+
+def evaluate_uk_ru_holdout_live(
+    adapter: ModelAdapter,
+    *,
+    dataset_path: Path = DEFAULT_DATASET,
+    model_id: str = "local-model",
+    max_repair_turns: int = 2,
+    max_tokens: int = 2048,
+    output_dir: Path | None = None,
+    resume: bool = False,
+    max_cases: int | None = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Run live UK/RU 027/о holdout with per-case flush, raw_turns persistence, and --resume."""
     cases = load_uk_ru_holdout_cases(dataset_path)
+    if max_cases is not None:
+        cases = cases[: max(0, int(max_cases))]
     dataset_sha256 = compute_file_sha256(dataset_path)
 
+    traces_path: Path | None = None
+    existing_by_id: dict[str, dict[str, Any]] = {}
+    if output_dir is not None:
+        output_dir.mkdir(parents=True, exist_ok=True)
+        traces_path = output_dir / "uk_ru_traces.jsonl"
+        if resume and traces_path.exists():
+            for raw in traces_path.read_text(encoding="utf-8").splitlines():
+                if not raw.strip():
+                    continue
+                row = json.loads(raw)
+                existing_by_id[str(row["case_id"])] = row
+        elif not resume and traces_path.exists():
+            traces_path.unlink()
+
+    eng = ParacelsusEngine(
+        adapter=adapter,
+        model_id=model_id,
+        max_repair_turns=max_repair_turns,
+    )
+
+    records_by_id: dict[str, dict[str, Any]] = dict(existing_by_id)
+    trace_fh = traces_path.open("a", encoding="utf-8") if traces_path is not None else None
+    try:
+        for case in cases:
+            cid = str(case["case_id"])
+            if cid in records_by_id:
+                continue
+            tmode = cast(TemporalMode, case.get("temporal_mode", "admission_baseline"))
+            t0 = time.perf_counter()
+            out = eng.run_case(
+                case_id=cid,
+                calculator_id=str(case["calculator_id"]),
+                patient_note=str(case["patient_note"]),
+                temporal_mode=tmode,
+                missing_criterion_policy="strict_clinical",
+                max_tokens=max_tokens,
+            )
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            row = _build_trace_row(case, out, latency_ms=elapsed_ms)
+            records_by_id[cid] = row
+            if trace_fh is not None:
+                trace_fh.write(json.dumps(row, ensure_ascii=False) + "\n")
+                trace_fh.flush()
+    finally:
+        if trace_fh is not None:
+            trace_fh.close()
+
+    ordered_records = [
+        records_by_id[str(c["case_id"])] for c in cases if str(c["case_id"]) in records_by_id
+    ]
+    summary = _build_summary("live", dataset_sha256, ordered_records)
+    summary["model_id"] = model_id
+    summary["max_repair_turns"] = max_repair_turns
+    return summary, ordered_records
+
+
+def _run_live(args: argparse.Namespace) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     adapter_cm: AbstractContextManager[ModelAdapter]
     if args.backend == "litert":
         if not args.litert_model_path:
@@ -288,32 +394,24 @@ def _run_live(args: argparse.Namespace) -> tuple[dict[str, Any], list[dict[str, 
             backend=cast(LiteRTBackendName, args.litert_device),
         )
     else:
-        adapter_cm = nullcontext(
-            OpenAICompatibleAdapter(
-                base_url=args.endpoint_url,
-                model_id=args.model_id,
-            )
+        base_url = normalize_openai_base_url(args.endpoint)
+        adapter_cm = OpenAICompatibleAdapter(
+            base_url=base_url,
+            model=args.model,
+            timeout_sec=args.timeout,
         )
 
-    records: list[dict[str, Any]] = []
     with adapter_cm as adapter:
-        eng = ParacelsusEngine(
-            adapter=adapter,
-            model_id=args.model_id,
+        return evaluate_uk_ru_holdout_live(
+            adapter,
+            dataset_path=Path(args.dataset),
+            model_id=args.model,
             max_repair_turns=args.max_repair_turns,
+            max_tokens=args.max_tokens,
+            output_dir=Path(args.output_dir) if args.output_dir is not None else None,
+            resume=bool(args.resume),
+            max_cases=args.max_cases,
         )
-        for case in cases:
-            tmode = cast(TemporalMode, case.get("temporal_mode", "admission_baseline"))
-            out = eng.run_case(
-                case_id=str(case["case_id"]),
-                calculator_id=str(case["calculator_id"]),
-                patient_note=str(case["patient_note"]),
-                temporal_mode=tmode,
-                missing_criterion_policy="strict_clinical",
-            )
-            records.append(_evaluate_case_output(case, out))
-
-    return _build_summary("live", dataset_sha256, records), records
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -322,11 +420,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--dataset", type=Path, default=DEFAULT_DATASET)
     parser.add_argument("--output-dir", type=Path, default=None)
     parser.add_argument("--backend", choices=["openai_compat", "litert"], default="openai_compat")
-    parser.add_argument("--endpoint-url", default="http://127.0.0.1:8080/v1")
-    parser.add_argument("--model-id", default="local-model")
+    parser.add_argument(
+        "--endpoint",
+        "--endpoint-url",
+        dest="endpoint",
+        default="http://127.0.0.1:8080",
+    )
+    parser.add_argument("--model", "--model-id", dest="model", default="local-model")
     parser.add_argument("--litert-model-path", default=None)
     parser.add_argument("--litert-device", choices=["cpu", "gpu", "npu"], default="cpu")
     parser.add_argument("--max-repair-turns", type=int, default=2)
+    parser.add_argument("--max-tokens", type=int, default=2048)
+    parser.add_argument("--timeout", type=float, default=180.0)
+    parser.add_argument("--max-cases", type=int, default=None)
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--fail-on-error", action="store_true")
     args = parser.parse_args(argv)
 
     if args.mode == "replay":
@@ -338,18 +446,20 @@ def main(argv: list[str] | None = None) -> int:
     print(md)
     if args.output_dir is not None:
         args.output_dir.mkdir(parents=True, exist_ok=True)
-        (args.output_dir / "summary.json").write_text(
-            json.dumps(summary, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
+        summary_json = json.dumps(summary, indent=2, ensure_ascii=False) + "\n"
+        (args.output_dir / "uk_ru_summary.json").write_text(summary_json, encoding="utf-8")
+        (args.output_dir / "uk_ru_summary.md").write_text(md, encoding="utf-8")
+        (args.output_dir / "summary.json").write_text(summary_json, encoding="utf-8")
         (args.output_dir / "summary.md").write_text(md, encoding="utf-8")
-        with (args.output_dir / "predictions.jsonl").open("w", encoding="utf-8") as fh:
-            for r in records:
-                fh.write(json.dumps(r, ensure_ascii=False) + "\n")
+        if args.mode == "replay":
+            with (args.output_dir / "predictions.jsonl").open("w", encoding="utf-8") as fh:
+                for r in records:
+                    fh.write(json.dumps(r, ensure_ascii=False) + "\n")
 
     if summary["failed_case_ids"]:
         print("FAILED CASES:", summary["failed_case_ids"])
-        return 1
+        if args.mode == "replay" or args.fail_on_error:
+            return 1
     return 0
 
 

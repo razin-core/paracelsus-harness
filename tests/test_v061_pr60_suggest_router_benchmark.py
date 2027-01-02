@@ -124,7 +124,9 @@ def test_suggest_router_benchmark_v1_frozen_dataset_contract() -> None:
     paired = [c for c in pos if c["is_paired_variant"]]
     assert len(paired) >= 14
     formula_leak_re = re.compile(
-        r"friderici|фрідеріч|фридерич|bazett|базетт",
+        r"friderici|фрідеріч|фридерич|bazett|базетт|"
+        r"meld\s*3|ckd-?epi|cockcroft|кокрофт|wells|уэллс|веллс|"
+        r"qsofa|sirs|mosteller|мостеллер",
         re.IGNORECASE,
     )
     for c in paired:
