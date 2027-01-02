@@ -9,6 +9,7 @@ Architectural invariants:
 
 from __future__ import annotations
 
+import json
 import math
 import threading
 import time
@@ -22,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from paracelsus_harness.adapters.replay import ReplayAdapter
 from paracelsus_harness.calculators.dispatch import compute_calculator
-from paracelsus_harness.calculators.registry import get_calculator_spec
+from paracelsus_harness.calculators.registry import CalculatorSpec, get_calculator_spec
 from paracelsus_harness.derivation import (
     DERIVATION_RULES,
     DERIVATION_RULES_BY_ID,
@@ -50,6 +51,7 @@ from paracelsus_harness.models import (
     ConflictResolution,
     DerivedParameterProvenance,
     EngineOutput,
+    MissingCriterionPolicy,
     ObservedVsDerivedConflict,
     TemporalMode,
 )
@@ -488,6 +490,8 @@ class FollowUpChecklistItem(BaseModel):
     accepted_units: list[str] = Field(default_factory=list)
     enum_values: list[str] = Field(default_factory=list)
     impacted_bounds: dict[str, AnswerBounds] = Field(default_factory=dict)
+    is_decision_sensitive: bool = False
+    threshold_crossing_calculators: list[str] = Field(default_factory=list)
 
 
 def _accepted_units_map() -> dict[str, list[str]]:
@@ -757,7 +761,276 @@ def build_bundle_follow_up(
             )
         )
 
-    return shared_missing, list(checklist_by_key.values())
+    checklist_items = list(checklist_by_key.values())
+    for item in checklist_items:
+        crossing = sorted(
+            cid
+            for cid in item.calculator_ids
+            if cid in cards and item.field_name in cards[cid].decision_sensitive_fields
+        )
+        item.threshold_crossing_calculators = crossing
+        item.is_decision_sensitive = bool(crossing)
+    checklist_items.sort(
+        key=lambda it: (
+            0 if it.is_decision_sensitive else 1,
+            it.concept_id or "",
+            it.field_name,
+            tuple(it.calculator_ids),
+        )
+    )
+
+    return shared_missing, checklist_items
+
+
+@dataclass(frozen=True, slots=True)
+class CachedScalarEntity:
+    """Gate 1-3 verified scalar measurement cached for 0-LLM full-hit bundle reuse."""
+
+    concept_id: str
+    raw_value: float | int | str
+    raw_unit: str | None
+    raw_quote: str
+    canonical_value: float | int | str
+    canonical_unit: str | None
+    source_calculator_id: str
+
+
+class SharedEntityCache:
+    """Deterministic per-bundle cache of Gate 1-3 verified canonical scalars (Q2).
+
+    Strict safety invariant:
+    - Caches ONLY verified ``extracted`` canonical scalars/sex from ``CANONICAL_SCALAR_CONCEPTS``
+      (never booleans, clinical judgments, confounded cards/fields, or conflicting values).
+    - Full-hit fast-path (``0 LLM``, ``< 2 ms``) is allowed ONLY when 100% of ALL fields in
+      ``spec.fields`` (including optional ``allow_not_mentioned=True`` fields) are present
+      and non-conflicting in cache, AND still runs full Gate 1-3 verification with automatic
+      fallback to the live LLM adapter if the outcome is not ``ANSWERED``.
+    """
+
+    def __init__(self) -> None:
+        self._entries: dict[str, CachedScalarEntity] = {}
+        self._conflicted_concepts: set[str] = set()
+
+    def get(self, concept_id: str) -> CachedScalarEntity | None:
+        if concept_id in self._conflicted_concepts:
+            return None
+        return self._entries.get(concept_id)
+
+    @property
+    def conflicted_concepts(self) -> frozenset[str]:
+        return frozenset(self._conflicted_concepts)
+
+    @property
+    def cached_concepts(self) -> frozenset[str]:
+        return frozenset(self._entries.keys())
+
+    @staticmethod
+    def _values_agree(
+        a: float | int | str,
+        b: float | int | str,
+    ) -> bool:
+        if isinstance(a, str) or isinstance(b, str):
+            return str(a) == str(b)
+        fa, fb = float(a), float(b)
+        tol = max(0.05, 0.02 * max(abs(fa), abs(fb)))
+        return abs(fa - fb) <= tol
+
+    def record_from_output(self, output: EngineOutput) -> list[str]:
+        """Record Gate 1-3 verified extracted scalars from ``output``; return cached concept IDs."""
+        if not output.turns:
+            return []
+        spec = get_calculator_spec(output.calculator_id)
+
+        # Fail-closed: never cache scalars from a card flagged as confounded at the card level
+        # (e.g., BMI confounded by pregnancy/anasarca/amputation).
+        card_confounded = any(
+            fl.flag_code == "confounded_by" and fl.field_name == spec.slug
+            for fl in output.clinical_flags
+        )
+        if card_confounded:
+            return []
+
+        last_turn = output.turns[-1]
+        guard = last_turn.guard_result
+        parsed_params: Mapping[str, Any] = (
+            last_turn.parsed_payload.get("parameters", {})
+            if isinstance(last_turn.parsed_payload, Mapping)
+            and isinstance(last_turn.parsed_payload.get("parameters"), Mapping)
+            else {}
+        )
+
+        violated_fields: set[str] = set()
+        for v in guard.violations:
+            violated_fields.add(v.field_name)
+            violated_fields.update(v.related_fields)
+        unmentioned_set = set(output.unmentioned_fields)
+        conflict_fields = {mc.field_name for mc in output.multi_value_conflicts} | {
+            dc.field_name for dc in output.derivation_conflicts
+        }
+        confounded_fields = {
+            fl.field_name for fl in output.clinical_flags if fl.flag_code == "confounded_by"
+        }
+        confounded_analytes = {
+            fl.analyte_id for fl in output.clinical_flags if fl.flag_code == "confounded_by"
+        }
+        spans_by_field = {sp.field_name: sp for sp in guard.verified_spans}
+
+        recorded: list[str] = []
+        for policy in spec.fields:
+            fname = policy.name
+            concept_id = FIELD_TO_CONCEPT_ID.get((spec.slug, fname))
+            if concept_id is None:
+                continue
+            concept = CONCEPTS_BY_ID[concept_id]
+            if policy.value_type == "bool" or policy.field_kind == "clinical_judgment":
+                continue
+            if policy.field_kind != "numeric_measurement" and concept.value_type != "enum":
+                continue
+            if output.parameter_provenance.get(fname) != "extracted":
+                continue
+            if (
+                fname in unmentioned_set
+                or fname in violated_fields
+                or fname in conflict_fields
+                or fname in confounded_fields
+                or (policy.analyte_id is not None and policy.analyte_id in confounded_analytes)
+            ):
+                continue
+            if fname not in guard.normalized_params or fname not in spans_by_field:
+                continue
+
+            raw_entry = parsed_params.get(fname)
+            if not isinstance(raw_entry, Mapping) or raw_entry.get("status") != "present":
+                continue
+            raw_val = raw_entry.get("value")
+            raw_quote = spans_by_field[fname].raw_quote
+            if not isinstance(raw_quote, str) or not raw_quote.strip():
+                continue
+            if isinstance(raw_val, bool) or not isinstance(raw_val, (int, float, str)):
+                continue
+            if concept.value_type == "enum" and str(raw_val) not in concept.enum_values:
+                continue
+
+            raw_unit_obj = raw_entry.get("unit")
+            raw_unit = raw_unit_obj if isinstance(raw_unit_obj, str) else None
+            canon_raw = guard.normalized_params[fname]
+            if isinstance(canon_raw, bool):
+                continue
+            canon_val: float | int | str | None
+            if concept.value_type == "enum":
+                canon_val = str(canon_raw)
+            elif isinstance(canon_raw, (int, float)):
+                canon_val = _normalize_scalar_to_concept_unit(
+                    concept, float(canon_raw), policy.canonical_unit
+                )
+            else:
+                canon_val = None
+            if canon_val is None:
+                continue
+
+            if concept_id in self._conflicted_concepts:
+                continue
+            existing = self._entries.get(concept_id)
+            if existing is not None:
+                if not self._values_agree(existing.canonical_value, canon_val):
+                    self._entries.pop(concept_id, None)
+                    self._conflicted_concepts.add(concept_id)
+                continue
+
+            self._entries[concept_id] = CachedScalarEntity(
+                concept_id=concept_id,
+                raw_value=raw_val,
+                raw_unit=raw_unit,
+                raw_quote=raw_quote,
+                canonical_value=canon_val,
+                canonical_unit=concept.canonical_unit,
+                source_calculator_id=spec.slug,
+            )
+            recorded.append(concept_id)
+
+        return recorded
+
+    def can_satisfy_full_hit(self, spec: CalculatorSpec) -> bool:
+        """Return True strictly when 100% of ALL spec.fields (including optional) are cached."""
+        if not spec.fields:
+            return False
+        for policy in spec.fields:
+            if policy.value_type == "bool" or policy.field_kind == "clinical_judgment":
+                return False
+            concept_id = FIELD_TO_CONCEPT_ID.get((spec.slug, policy.name))
+            if concept_id is None:
+                return False
+            if concept_id in self._conflicted_concepts or concept_id not in self._entries:
+                return False
+        return True
+
+    def try_run_cached_card(
+        self,
+        *,
+        case_id: str,
+        calculator_id: str,
+        patient_note: str,
+        model_id: str,
+        temporal_mode: TemporalMode = "admission_baseline",
+        missing_criterion_policy: MissingCriterionPolicy = "strict_clinical",
+        abstain_on_incomplete: bool | None = None,
+        strict_confounders: bool = False,
+        operator_only_subjective: bool = False,
+    ) -> EngineOutput | None:
+        """Synthesize Turn-0 payload from cached verbatim quotes and verify through Gates 1-3.
+
+        Returns verified ``EngineOutput`` strictly when ``outcome == 'ANSWERED'``; otherwise
+        returns ``None`` so caller falls back to the real LLM adapter.
+        """
+        spec = get_calculator_spec(calculator_id)
+        if not self.can_satisfy_full_hit(spec):
+            return None
+
+        params_payload: dict[str, Any] = {}
+        for policy in spec.fields:
+            concept_id = FIELD_TO_CONCEPT_ID[(spec.slug, policy.name)]
+            ent = self._entries[concept_id]
+            if policy.field_kind == "numeric_measurement":
+                params_payload[policy.name] = {
+                    "status": "present",
+                    "value": ent.raw_value,
+                    "unit": ent.raw_unit,
+                    "raw_quote": ent.raw_quote,
+                }
+            else:
+                params_payload[policy.name] = {
+                    "status": "present",
+                    "value": ent.raw_value,
+                    "raw_quote": ent.raw_quote,
+                }
+
+        from paracelsus_harness.adapters.replay import ReplayAdapter
+
+        raw_json = json.dumps(
+            {
+                "extraction_notes": "shared_entity_cache_full_hit",
+                "parameters": params_payload,
+            },
+            ensure_ascii=False,
+        )
+        engine = ParacelsusEngine(
+            adapter=ReplayAdapter(responses=[raw_json]),
+            model_id=model_id,
+            max_repair_turns=0,
+        )
+        out = engine.run_case(
+            case_id=case_id,
+            calculator_id=spec.slug,
+            patient_note=patient_note,
+            temporal_mode=temporal_mode,
+            missing_criterion_policy=missing_criterion_policy,
+            abstain_on_incomplete=abstain_on_incomplete,
+            strict_confounders=strict_confounders,
+            operator_only_subjective=operator_only_subjective,
+        )
+        if out.outcome != "ANSWERED":
+            return None
+        return out
 
 
 def _validate_shared_scalar_value(concept: CanonicalScalarConcept, raw_val: Any) -> Any:

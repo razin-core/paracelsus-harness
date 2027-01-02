@@ -5,6 +5,7 @@ import type { CalculatorFieldInfo, CalculatorInfo } from "../types/api";
 
 interface PartialResumeDrawerProps {
   unmentionedFields: string[];
+  decisionSensitiveFields?: string[];
   calculator: CalculatorInfo | undefined;
   submitting: boolean;
   error: string | null;
@@ -40,12 +41,18 @@ function buildInitialDraft(
 
 export function PartialResumeDrawer({
   unmentionedFields,
+  decisionSensitiveFields = [],
   calculator,
   submitting,
   error,
   onSubmit,
 }: PartialResumeDrawerProps) {
   const { t } = useI18n();
+  const sensitiveSet = new Set(decisionSensitiveFields);
+  const orderedFields = [
+    ...unmentionedFields.filter((f) => sensitiveSet.has(f)),
+    ...unmentionedFields.filter((f) => !sensitiveSet.has(f)),
+  ];
   const fieldMap = new Map<string, CalculatorFieldInfo>(
     (calculator?.fields ?? []).map((f) => [f.name, f])
   );
@@ -114,15 +121,31 @@ export function PartialResumeDrawer({
 
       <form onSubmit={handleSubmit} className="resume-drawer-form">
         <div className="resume-fields-grid">
-          {unmentionedFields.map((name) => {
+          {orderedFields.map((name) => {
             const info = fieldMap.get(name);
             const entry = draft[name];
             if (!entry) return null;
+            const isCritical = sensitiveSet.has(name);
 
             return (
-              <div key={name} className="resume-field-card">
+              <div
+                key={name}
+                className={`resume-field-card${isCritical ? " is-threshold-critical" : ""}`}
+                data-resume-field={name}
+              >
                 <div className="resume-field-meta">
-                  <span className="mono resume-field-name">{name}</span>
+                  <div className="resume-field-header-row">
+                    <span className="mono resume-field-name">{name}</span>
+                    {isCritical && (
+                      <span
+                        className="threshold-critical-badge"
+                        data-testid="threshold-critical-badge"
+                        title={t("thresholdCriticalHint")}
+                      >
+                        {t("thresholdCriticalBadge")}
+                      </span>
+                    )}
+                  </div>
                   {info?.description && (
                     <span className="resume-field-desc">{info.description}</span>
                   )}

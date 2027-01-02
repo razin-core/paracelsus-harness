@@ -61,6 +61,7 @@ from paracelsus_harness.bundles import (
     CrossCardScalarConflict,
     FollowUpChecklistItem,
     InMemoryBundleStore,
+    SharedEntityCache,
     SharedMissingScalarItem,
     apply_bundle_derivations,
     build_bundle_follow_up,
@@ -376,6 +377,8 @@ class CaseDetailResponse(BaseModel):
     upper_limit: float | None = None
     is_correct: bool | None = None
     unmentioned_fields: list[str] = Field(default_factory=list)
+    decision_sensitive_fields: list[str] = Field(default_factory=list)
+    cache_reused: bool = False
     parameter_provenance: dict[str, ParameterSource] = Field(default_factory=dict)
     effective_criterion_status: dict[str, EffectiveCriterionStatus] = Field(default_factory=dict)
     normalized_params: dict[str, float | int | bool | str] = Field(default_factory=dict)
@@ -427,6 +430,7 @@ class ResumeResponse(BaseModel):
     provisional_answer: float | int | None = None
     answer_bounds: AnswerBounds | None = None
     unmentioned_fields: list[str] = Field(default_factory=list)
+    decision_sensitive_fields: list[str] = Field(default_factory=list)
     parameter_provenance: dict[str, ParameterSource] = Field(default_factory=dict)
     effective_criterion_status: dict[str, EffectiveCriterionStatus] = Field(default_factory=dict)
     normalized_params: dict[str, float | int | bool | str] = Field(default_factory=dict)
@@ -916,6 +920,7 @@ def _output_to_live_case_detail(
     *,
     patient_note: str,
     run_id: str = "live",
+    cache_reused: bool = False,
 ) -> CaseDetailResponse:
     spans, violations, flags = extract_final_spans_and_diagnostics(out)
     norm_params = dict(out.turns[-1].guard_result.normalized_params) if out.turns else {}
@@ -944,6 +949,8 @@ def _output_to_live_case_detail(
         upper_limit=None,
         is_correct=None,
         unmentioned_fields=list(out.unmentioned_fields),
+        decision_sensitive_fields=list(out.decision_sensitive_fields),
+        cache_reused=cache_reused,
         parameter_provenance=dict(out.parameter_provenance),
         effective_criterion_status=_compute_effective_criterion_status(out),
         normalized_params=norm_params,
@@ -1210,6 +1217,8 @@ def _to_case_detail(run_id: str, stored: StoredCase) -> CaseDetailResponse:
         upper_limit=stored.upper_limit,
         is_correct=stored.is_correct,
         unmentioned_fields=list(out.unmentioned_fields),
+        decision_sensitive_fields=list(out.decision_sensitive_fields),
+        cache_reused=False,
         parameter_provenance=dict(out.parameter_provenance),
         effective_criterion_status=_compute_effective_criterion_status(out),
         normalized_params=norm_params,
@@ -1558,6 +1567,7 @@ def create_app(
             provisional_answer=resumed.provisional_answer,
             answer_bounds=resumed.answer_bounds,
             unmentioned_fields=list(resumed.unmentioned_fields),
+            decision_sensitive_fields=list(resumed.decision_sensitive_fields),
             parameter_provenance=dict(resumed.parameter_provenance),
             effective_criterion_status=_compute_effective_criterion_status(resumed),
             normalized_params=norm_params,
@@ -1744,11 +1754,25 @@ def create_app(
         )
         active_bundle_store.put(record)
         include_max_length, run_max_tokens = _resolve_live_engine_params(payload.backend)
+        entity_cache = SharedEntityCache()
+        reused_cards: set[str] = set()
 
         def _run_single_calc(
             calc_id: str,
             on_turn_progress: Callable[[dict[str, Any]], None] | None = None,
-        ) -> EngineOutput:
+        ) -> tuple[EngineOutput, bool]:
+            cached_out = entity_cache.try_run_cached_card(
+                case_id=f"{bundle_run_id}_{calc_id}",
+                calculator_id=calc_id,
+                patient_note=payload.patient_note,
+                model_id=resolved_model,
+                temporal_mode=payload.temporal_mode,
+                missing_criterion_policy="strict_clinical",
+                abstain_on_incomplete=payload.abstain_on_incomplete,
+            )
+            if cached_out is not None:
+                return cached_out, True
+
             live_req = LiveRunRequest(
                 patient_note=payload.patient_note,
                 calculator_id=calc_id,
@@ -1771,7 +1795,7 @@ def create_app(
                     include_max_length=include_max_length,
                     abstain_on_incomplete=payload.abstain_on_incomplete,
                 )
-                return engine.run_case(
+                out_live = engine.run_case(
                     case_id=f"{bundle_run_id}_{calc_id}",
                     calculator_id=calc_id,
                     patient_note=payload.patient_note,
@@ -1781,6 +1805,8 @@ def create_app(
                     max_tokens=run_max_tokens,
                     on_turn_progress=on_turn_progress,
                 )
+            entity_cache.record_from_output(out_live)
+            return out_live, False
 
         async def _event_generator() -> AsyncIterator[str]:
             t0 = time.perf_counter()
@@ -1865,7 +1891,7 @@ def create_app(
                     while not progress_queue.empty():
                         ev_name, ev_payload = progress_queue.get_nowait()
                         yield _format_sse(ev_name, ev_payload)
-                    out = await calc_task
+                    out, was_reused = await calc_task
                 except LiteRTEngineBusyError as exc:
                     yield _format_sse(
                         "bundle_error",
@@ -1897,15 +1923,21 @@ def create_app(
                     )
                     return
 
+                if was_reused:
+                    reused_cards.add(calc_id)
                 active_bundle_store.update_card(bundle_run_id, calc_id, out)
                 detail = _output_to_live_case_detail(
-                    out, patient_note=payload.patient_note, run_id=bundle_run_id
+                    out,
+                    patient_note=payload.patient_note,
+                    run_id=bundle_run_id,
+                    cache_reused=was_reused,
                 )
                 yield _format_sse(
                     "card_completed",
                     {
                         "calculator_id": calc_id,
                         "index": idx,
+                        "cache_reused": was_reused,
                         "detail": detail.model_dump(mode="json"),
                     },
                 )
@@ -1929,12 +1961,14 @@ def create_app(
                         derived_out,
                         patient_note=payload.patient_note,
                         run_id=bundle_run_id,
+                        cache_reused=cid in reused_cards,
                     )
                     yield _format_sse(
                         "card_completed",
                         {
                             "calculator_id": cid,
                             "index": idx,
+                            "cache_reused": cid in reused_cards,
                             "detail": updated_detail.model_dump(mode="json"),
                         },
                     )

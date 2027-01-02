@@ -391,6 +391,7 @@ export function VerificationPanel({
         <div ref={partialDrawerRef}>
           <PartialResumeDrawer
             unmentionedFields={detail.unmentioned_fields}
+            decisionSensitiveFields={detail.decision_sensitive_fields ?? []}
             calculator={calculator}
             submitting={submittingResume}
             error={resumeError}
