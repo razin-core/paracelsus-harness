@@ -71,11 +71,13 @@ jobs:
           rm -rf /tmp/publish_smoke_venv
           uv venv /tmp/publish_smoke_venv
           WHEEL_PATH=$(ls "$PWD"/dist/*.whl)
+          EXPECTED_CALCULATORS=$(python3 -c "import ast, pathlib; print(len({kw.value.value for p in pathlib.Path('paracelsus_harness/calculators').glob('*.py') for n in ast.walk(ast.parse(p.read_text(encoding='utf-8'))) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == 'CalculatorSpec' for kw in n.keywords if kw.arg == 'slug' and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str)}))")
+          export EXPECTED_CALCULATORS
           uv pip install --python /tmp/publish_smoke_venv/bin/python "${WHEEL_PATH}[ui]"
           (cd /tmp && /tmp/publish_smoke_venv/bin/paracelsus doctor | /tmp/publish_smoke_venv/bin/python -c "
-          import json, sys
+          import json, os, sys
           data = json.load(sys.stdin)
-          assert data['calculators_registered'] == 39, data
+          assert data['calculators_registered'] == int(os.environ['EXPECTED_CALCULATORS']), data
           assert all(data['specs_present'].values()), data
           print('Publish doctor smoke OK:', data['paracelsus_version'], data['guard_version'])
           ")
