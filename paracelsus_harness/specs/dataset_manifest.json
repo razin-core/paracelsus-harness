@@ -349,11 +349,11 @@
       "ru"
     ],
     "per_language": {
-      "en": 41,
-      "uk": 40,
-      "ru": 39
+      "en": 49,
+      "uk": 36,
+      "ru": 35
     },
     "n_paired_variants": 16,
-    "file_sha256": "7863c37bddb20dd4c19889b8adb0bca69f5fcf178577cd56dfc772d8dc38dede"
+    "file_sha256": "0e934e2540852f851e01881fb8a83dacc5fe544ef1bfb6b12fc137a5c04bfb0c"
   }
 }

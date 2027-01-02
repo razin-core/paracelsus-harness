@@ -14,12 +14,13 @@ from scripts.build_docs_site import BASE_URL, SAME_AS_URLS, build_site
 def test_build_docs_site_emits_pages_jsonld_sitemap_and_bounds(tmp_path: Path) -> None:
     out_dir = tmp_path / "_site"
     urls = build_site(out_dir, today_iso="2026-12-31")
-    assert len(urls) == 5
+    assert len(urls) == 6
 
     for rel in (
         "index.html",
         "calculators/index.html",
         "physiology-bounds/index.html",
+        "mcp/index.html",
         "android-termux/index.html",
         "local-q4/index.html",
         "assets/style.css",
@@ -109,8 +110,16 @@ def test_build_docs_site_dynamic_version_and_calculator_contract(tmp_path: Path)
     assert software["downloadUrl"] == f"https://pypi.org/project/paracelsus-harness/{__version__}/"
     assert f"across {expected_calc_count} versioned" in software["description"]
 
-    # llms.txt must carry live versions and calculator count in header metadata
+    # llms.txt must carry live versions, calculator count, and /mcp/ documentation link
     assert f"# Paracelsus Harness (`paracelsus-harness` v{__version__})" in llms_txt
     assert f"- Version: `v{__version__}` (`GUARD_VERSION = {GUARD_VERSION}`," in llms_txt
     assert f"`{expected_calc_count}` verified calculators" in llms_txt
     assert f"All {expected_calc_count} Clinical Calculators" in llms_txt
+    assert f"{BASE_URL}/mcp/" in llms_txt
+    assert "paracelsus-harness[mcp]" in llms_txt
+
+    mcp_html = (out_dir / "mcp" / "index.html").read_text(encoding="utf-8")
+    assert "verify_extraction" in mcp_html
+    assert "paracelsus mcp" in mcp_html
+    sitemap = (out_dir / "sitemap.xml").read_text(encoding="utf-8")
+    assert f"<loc>{BASE_URL}/mcp/</loc>" in sitemap

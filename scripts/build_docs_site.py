@@ -45,6 +45,7 @@ NAV_ITEMS: tuple[tuple[str, str, str], ...] = (
     ("Overview", "/", "home"),
     (f"{len(CALCULATOR_SPECS)} Calculators", "/calculators/", "calculators"),
     ("Physiology Bounds", "/physiology-bounds/", "physiology"),
+    ("MCP Server", "/mcp/", "mcp"),
     ("Android / Termux", "/android-termux/", "android"),
     ("Local PC (Q4)", "/local-q4/", "local"),
 )
@@ -542,6 +543,7 @@ def _build_home_body() -> str:
   </p>
   <div class="cta-row">
     <a class="btn btn-primary" href="{_site_href('/calculators/')}">Browse all {n_calcs} Calculators</a>
+    <a class="btn" href="{_site_href('/mcp/')}">MCP Server (Zero-LLM Firewall)</a>
     <a class="btn" href="{_site_href('/physiology-bounds/')}">Gate 3 Physiology Bounds</a>
     <a class="btn" href="{_site_href('/android-termux/')}">Android / Termux Guide</a>
     <a class="btn" href="https://pypi.org/project/paracelsus-harness/" rel="noopener noreferrer">PyPI v{html.escape(__version__)}</a>
@@ -551,6 +553,7 @@ def _build_home_body() -> str:
 <section>
   <h2>Install from PyPI (Python 3.11+)</h2>
   <pre><code class="language-bash">pip install paracelsus-harness                 # Core CLI + {n_calcs} calculators + Gates 1–3
+pip install "paracelsus-harness[mcp]"          # + Optional MCP stdio server (Mode A zero-LLM firewall + Mode B)
 pip install "paracelsus-harness[ui]"           # + Prebuilt Evidence Workbench UI (no Node.js needed)
 pip install "paracelsus-harness[ui,litert]"    # + In-process LiteRT-LM (Plane 1 + Plane 2)
 paracelsus doctor</code></pre>
@@ -1104,6 +1107,7 @@ def build_site(out_dir: Path, *, today_iso: str | None = None) -> list[str]:
 
     android_md = (REPO_ROOT / "docs" / "QUICKSTART_ANDROID_TERMUX.md").read_text(encoding="utf-8")
     local_q4_md = (REPO_ROOT / "docs" / "QUICKSTART_LOCAL_Q4.md").read_text(encoding="utf-8")
+    mcp_md = (REPO_ROOT / "docs" / "QUICKSTART_MCP.md").read_text(encoding="utf-8")
 
     pages: list[tuple[str, str, str, str, str, bool, str | None]] = [
         (
@@ -1136,6 +1140,17 @@ def build_site(out_dir: Path, *, today_iso: str | None = None) -> list[str]:
             _build_physiology_body(),
             False,
             "Gate 3 Physiology Bounds",
+        ),
+        (
+            "/mcp/",
+            "mcp",
+            f"MCP Server Quickstart (paracelsus-mcp) — Paracelsus Harness v{__version__}",
+            "Run Paracelsus Harness as an optional stdio MCP server (paracelsus-harness[mcp]) "
+            "with Mode A zero-LLM verification firewall (< 6 ms) and Mode B local backends.",
+            "<h1>MCP Server Quickstart (<code>paracelsus-harness[mcp]</code>)</h1>\n"
+            + _render_markdown_doc(mcp_md, table_prefix="mcp"),
+            False,
+            "MCP Server Quickstart",
         ),
         (
             "/android-termux/",
@@ -1218,6 +1233,7 @@ def build_site(out_dir: Path, *, today_iso: str | None = None) -> list[str]:
         f"- [Overview]({BASE_URL}/): Architecture, PyPI install, verified benchmarks, and identifiers.\n"
         f"- [All {len(CALCULATOR_SPECS)} Clinical Calculators]({BASE_URL}/calculators/): Complete calculator registry with canonical units.\n"
         f"- [Gate 3 Physiology Bounds (`hard_impossible_bound`)]({BASE_URL}/physiology-bounds/): Adult/pediatric hard impossible bounds and critical clinical flags.\n"
+        f"- [MCP Server Quickstart (`paracelsus-harness[mcp]`)]({BASE_URL}/mcp/): Optional stdio MCP server with Mode A zero-LLM verification firewall (`< 6 ms`, 7 tools) and Mode B local backends.\n"
         f"- [Android / Termux Quickstart]({BASE_URL}/android-termux/): Offline `LiteRT-LM` setup with Adreno OpenCL GPU and CPU XNNPACK.\n"
         f"- [Local 8–16 GB PC Quickstart]({BASE_URL}/local-q4/): 4-bit `llama-server` setup and Evidence Workbench UI.\n",
         encoding="utf-8",

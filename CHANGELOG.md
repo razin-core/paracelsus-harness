@@ -3,6 +3,41 @@
 All notable changes to `paracelsus-harness` are documented in this file.
 Earlier release notes (`v0.4.0`–`v0.4.5`) are published on [GitHub Releases](https://github.com/razin-core/paracelsus-harness/releases).
 
+## [0.6.1] - 2027-01-02
+
+> **Versions:** `__version__ = "0.6.1"` · `workbench = "0.6.1"` · `GUARD_VERSION = "0.4.1"` · `CALCULATOR_VERSION = "0.1.0"` · `PROMPT_VERSION = "0.2.0"` (`prompts.py` & `engine_output.schema.json` `0` bytes diff) · `42` verified calculators · `DERIVATION_RULES_SHA256 = 9722d5b0...`.
+
+### Guard Engine `GUARD_VERSION = "0.4.1"` & Tabular EHR/MIS Guard (PR #57 `ced15b0`, PR #58 `3c8c87e`, PR #59 `54284f7`)
+
+- **ANC Bands Negation & `paco2` Cleanup:** Added `_has_affirmative_bands_mention()` in `paracelsus_harness/guards/physiology.py` so negated and explicit `0%` bands mentions (`No bands`, `0% bands`, `п/я 0%`, `без палочкоядерных`, `паличкоядерних не виявлено`) unlock `ANSWERED` instead of false `ABSTAIN (missing_bands)`, while positive unextracted bands mentions remain fail-closed; removed duplicate `pco2` anchor compilation in `paracelsus_harness/calculators/critical_care.py`.
+- **Deterministic Tabular EHR/MIS Guard (`paracelsus_harness/guards/tabular.py`):** New pure-stdlib parser supporting pipe (`|`), tab (`\t`), and multi-row aligned whitespace (`>= 2` spaces across `2+` rows; `0` false positives on prose with double spaces). Masks reference-range columns strictly by explicit reference header (`col_idx > 0`, preserving true `col_index` across blank columns) or range/inequality syntax, rejects Gate 1 hallucinations pulled from reference cells (`non_patient_target_value`), enforces row-scoped anchor boundaries (`min_left_pos`), and applies compartment/context filters (`Na сыворотки` vs `Na мочи`, `BMP` vs `ABG HCO3`, Cyrillic birth-weight rows `при рождении` / `при народженні` / `новорожден*`), while strictly preserving `multi_value_conflict` on 2-date longitudinal lab tables.
+
+### Optional `paracelsus-mcp` (`[mcp]` Extra, `mcp>=2.0,<3.0`, PR #58 `3c8c87e`, PR #59 `54284f7`)
+
+- **Optional Packaging & Lazy CLI:** Added optional extra `mcp = ["mcp>=2.0,<3.0"]` (`mcp==2.4.1`, official `MCPServer`; core dependencies remain strictly `pydantic`, `httpx`, `typer`) and `paracelsus mcp` CLI (`stdio` JSON-RPC transport, clean `ImportError` guidance when `[mcp]` is not installed).
+- **7 Strictly Scoped MCP Tools over Frozen `EngineOutput` (`answer_bounds`):**
+  - **Mode A (`verify_extraction`):** Zero-LLM Verification Firewall (`< 6 ms`, 100% stateless), rejecting bare numbers without verbatim `raw_quote` spans and returning `verdict_sha256`, `answer_bounds`, `decision_sensitive_fields`, and `repair_feedback`.
+  - **Mode B (`verify_and_calculate`, `run_bundle`):** Server-configured local backend (`llama-server` / `LiteRT-LM`) reusing a single adapter per bundle, server-level locked `LiteRTAdapter` cache, real configured `model_id` propagation, `litert_lm` compatibility profile (`include_max_length=False`, `max_tokens=1024`), and fail-fast `ToolError` on unknown keys in Mode A `extracted_parameters_by_calculator`.
+  - **Discovery & Audit (`suggest_calculators`, `list_calculators`, `get_calculator_spec`, `explain_result`):** Exact `build_extraction_schema(slug, mode="run")` JSON Schema + explicit `Patm = 760.0 mmHg` sea-level assumption for `a_a_gradient`, and `0` LLM deterministic `explain_result` with fail-closed `expected_verdict_sha256` verification.
+- **Security & Privacy:** Zero exposure of `operator_inputs`, `resume*`, `simulate*`, or backend endpoint/path arguments in MCP tool schemas (anti-SSRF loopback-only default, anti-traversal `.litertlm` validation), plus `PARACELSUS_MCP_REDACT_LOG=1` metadata-only `stderr` logging (`0` PHI). Added [docs/QUICKSTART_MCP.md](https://github.com/razin-core/paracelsus-harness/blob/main/docs/QUICKSTART_MCP.md) and published `/mcp/` on GitHub Pages.
+
+### Deterministic `SharedEntityCache` & UI Decision-Sensitivity Sorting (PR #59 `54284f7`, PR #60 `f9f9c8b`)
+
+- **`SharedEntityCache` (Strict Q2 Full-Hit Invariant):** Added `CachedScalarEntity` and `SharedEntityCache` in `paracelsus_harness/bundles.py`, wired into `/api/live/bundle/stream` (additive `cache_reused` in SSE `card_completed` and `bundle_completed.cards`) and MCP Mode B `run_bundle` (`cache_reused_calculators`). Full-hit `0` LLM fast-path (`< 2 ms`, full Gate 1–3 replay via `ReplayAdapter` with automatic live fallback) triggers strictly when 100% of all `spec.fields` (including optional `allow_not_mentioned=True` fields) are verified and non-conflicting in cache (`apri`, `a_a_gradient`, `anc`, `meld_3_0`, `sirs`, `heart_score`, confounded scalars, and cross-card conflicts never fast-path).
+- **UI Sensitivity-Sorting:** Added `is_decision_sensitive` and `threshold_crossing_calculators` to `FollowUpChecklistItem` (`build_bundle_follow_up`), propagated `decision_sensitive_fields` into `CaseDetailResponse`/`ResumeResponse`, and pinned threshold-critical missing fields first in `PartialResumeDrawer.tsx` & `WorkspaceResumeDrawer.tsx` with localized `data-testid="threshold-critical-badge"` (`EN: Threshold-critical`, `UK: Змінює поріг`, `RU: Меняет порог`), hidden on invariant `PARTIAL` cards. Verified `9/9 PASS` via Chrome DevTools (`{360×800, 390×844, 1440×900}` × `{EN, UK, RU}`, `0px` overflow, `0` console/network errors).
+
+### Frozen `0 CU` `Auto-Suggest` Router Benchmark — Arm A Baseline (PR #60 `f9f9c8b` + PR #61 refinements)
+
+- **Frozen Benchmark (`data/eval/suggest_router_benchmark_v1.jsonl`):** `120` synthetic `EN`/`UK`/`RU` vignettes (`100` positive: `42 EN`, `29 UK`, `29 RU`; `20` negative: `7 EN`, `7 UK`, `6 RU`; `0` PHI, `0` overlap with MedCalc-Bench / `uk_ru_027o_holdout_v1.jsonl` / `post_v033_live_smoke.jsonl`) covering `42/42` calculators on both `EN` and Cyrillic, plus `16` paired clinical variants (zero formula-name leaks) across `8` registered confusable pairs (`qtc_bazett/qtc_fridericia`, `meld_na_2016/meld_3_0`, `ckd_epi_2021_cr/cockcroft_gault_crcl`, `pao2_fio2/a_a_gradient`, `wells_pe/wells_dvt`, `qsofa/sirs`, `anion_gap/albumin_corrected_anion_gap`, `bmi/bsa_mosteller`). Frozen SHA-256 `0e934e2540852f851e01881fb8a83dacc5fe544ef1bfb6b12fc137a5c04bfb0c` in `dataset_manifest.json`.
+- **Honest Arm A Baseline (`scripts/run_suggest_benchmark.py`, `0` bytes diff in `ui/suggest.py`):** Full `120`-case run in `578.52 ms` (median `4.464 ms`, p95 `6.036 ms`): **Top-1 `85/100 (85.00%)`** (`EN 85.71%`, `UK 79.31%`, `RU 89.66%`), **Acceptable Top-1 `91/100 (91.00%)`**, **Top-3 `98/100 (98.00%)`**, **Top-5 / Top-8 `100/100 (100.00%)`** (`0` misses), **Auto-Select Precision `70/73 (95.89%)`** at `73.00%` coverage, **Paired-Variant Top-1 `11/16 (68.75%)`** / Top-3 `15/16 (93.75%)` / Peer Confusion `3/16 (18.75%)`, **Negative Auto-Select False Triggers `0/20 (0.00%)`** (Any-Suggestion `2/20 = 10.00%`).
+
+### Validation Summary (`0.00 CU`)
+
+- `uv run pytest`: `1340 passed, 1 skipped` · `ruff`: `0` · `mypy`: `0` (`55` files) · `workbench npm run build`: PASS · Chrome DevTools QA: `9/9 PASS` · `uvx twine check --strict`: PASSED (`0` warnings).
+- `864`-trace archived live-model `ReplayAdapter` Regression Gate (`GUARD_VERSION = "0.4.1"`): `0` regressions (`v4` `139/139 = 100.00%`, `v0.4.0` `139/140 = 99.29%`, `e4b_sft_v3` `138/138 = 100.00%`, `FAR = 0.00%`).
+- `120`-case frozen synthetic `UK/RU` `027/о` holdout (`--mode replay`, deterministic reference extraction): `UK 60/60`, `RU 60/60`, `TOTAL 120/120`, `FAR = 0.00%`, `FDR = 0.00%`, `PARTIAL Bounds 22/22 (100.00%)`.
+- Frozen contract: `0` bytes diff in `paracelsus_harness/specs/engine_output.schema.json`, `paracelsus_harness/models.py`, and `paracelsus_harness/prompts.py`.
+
 ## [0.6.0] - 2027-01-02
 
 > **Versions:** `__version__ = "0.6.0"` · `workbench = "0.6.0"` · `GUARD_VERSION = "0.4.0"` · `CALCULATOR_VERSION = "0.1.0"` · `PROMPT_VERSION = "0.2.0"` (`prompts.py` SHA-256 unchanged) · `42` verified calculators · `DERIVATION_RULES_SHA256 = 9722d5b0...`.
