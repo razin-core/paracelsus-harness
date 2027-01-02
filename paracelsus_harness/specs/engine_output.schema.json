@@ -92,6 +92,76 @@
       "title": "ClinicalFlag",
       "type": "object"
     },
+    "DerivedParameterProvenance": {
+      "additionalProperties": false,
+      "description": "Cryptographically auditable provenance record for a DAG-derived parameter.",
+      "properties": {
+        "derived_from": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Derived From",
+          "type": "array"
+        },
+        "derived_unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Derived Unit"
+        },
+        "derived_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Derived Value"
+        },
+        "field_name": {
+          "title": "Field Name",
+          "type": "string"
+        },
+        "rule_id": {
+          "title": "Rule Id",
+          "type": "string"
+        },
+        "rule_version": {
+          "title": "Rule Version",
+          "type": "string"
+        },
+        "source_quotes": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Source Quotes",
+          "type": "array"
+        }
+      },
+      "required": [
+        "field_name",
+        "rule_id",
+        "rule_version",
+        "derived_from",
+        "derived_value"
+      ],
+      "title": "DerivedParameterProvenance",
+      "type": "object"
+    },
     "GuardResult": {
       "additionalProperties": false,
       "properties": {
@@ -307,6 +377,105 @@
       "title": "GuardViolation",
       "type": "object"
     },
+    "ObservedVsDerivedConflict": {
+      "additionalProperties": false,
+      "description": "Fail-closed conflict record when an observed value disagrees with a derived value.",
+      "properties": {
+        "blocked_downstream_fields": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Blocked Downstream Fields",
+          "type": "array"
+        },
+        "derived_unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Derived Unit"
+        },
+        "derived_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Derived Value"
+        },
+        "field_name": {
+          "title": "Field Name",
+          "type": "string"
+        },
+        "observed_unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Observed Unit"
+        },
+        "observed_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Observed Value"
+        },
+        "rule_id": {
+          "title": "Rule Id",
+          "type": "string"
+        },
+        "tolerance": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tolerance"
+        }
+      },
+      "required": [
+        "field_name",
+        "rule_id",
+        "observed_value",
+        "derived_value"
+      ],
+      "title": "ObservedVsDerivedConflict",
+      "type": "object"
+    },
     "ProvenanceMeta": {
       "additionalProperties": false,
       "description": "Mandatory provenance block in every JSONL trace row.",
@@ -314,6 +483,18 @@
         "calculator_version": {
           "title": "Calculator Version",
           "type": "string"
+        },
+        "derivation_rules_sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Derivation Rules Sha256"
         },
         "gguf_sha256": {
           "anyOf": [
@@ -602,6 +783,20 @@
       "title": "Decision Sensitive Fields",
       "type": "array"
     },
+    "derivation_conflicts": {
+      "items": {
+        "$ref": "#/$defs/ObservedVsDerivedConflict"
+      },
+      "title": "Derivation Conflicts",
+      "type": "array"
+    },
+    "derived_parameters": {
+      "items": {
+        "$ref": "#/$defs/DerivedParameterProvenance"
+      },
+      "title": "Derived Parameters",
+      "type": "array"
+    },
     "missing_criterion_policy": {
       "default": "strict_clinical",
       "enum": [
@@ -625,7 +820,8 @@
         "enum": [
           "extracted",
           "default_zero_fill",
-          "operator_supplied"
+          "operator_supplied",
+          "derived"
         ],
         "type": "string"
       },

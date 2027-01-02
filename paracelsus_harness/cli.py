@@ -30,6 +30,7 @@ from paracelsus_harness.compatibility import (
     load_compatibility_matrix,
     validate_runtime_compatibility,
 )
+from paracelsus_harness.derivation import DERIVATION_RULES_SHA256
 from paracelsus_harness.engine import ParacelsusEngine, append_trace_jsonl
 from paracelsus_harness.eval.dataset import load_dev_cases, load_holdout_cases
 from paracelsus_harness.eval.external_ood import (
@@ -838,6 +839,7 @@ def doctor_cmd(
     report = {
         "paracelsus_version": __version__,
         "guard_version": GUARD_VERSION,
+        "derivation_rules_sha256": DERIVATION_RULES_SHA256,
         "regulatory_disclaimer": REGULATORY_DISCLAIMER,
         "calculators_registered": len(list_calculator_slugs()),
         "ram_gb": round(ram_gb, 2) if ram_gb is not None else None,

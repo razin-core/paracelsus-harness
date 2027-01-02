@@ -23,6 +23,7 @@ from paracelsus_harness.calculators.base import (
 )
 from paracelsus_harness.calculators.dispatch import compute_calculator
 from paracelsus_harness.calculators.registry import CalculatorSpec, get_calculator_spec
+from paracelsus_harness.derivation import DERIVATION_RULES_SHA256
 from paracelsus_harness.guards.physiology import run_physiology_guard
 from paracelsus_harness.guards.pipeline import run_all_guards
 from paracelsus_harness.guards.units import (
@@ -220,6 +221,7 @@ _FLAG_TO_PARTIAL_REASON: dict[str, PartialReason] = {
     "unassessable_airway_or_not_assessed": "unassessable_airway_or_not_assessed",
     "pending_or_unperformed": "pending_or_unperformed",
     "unperformed_or_absent_not_normal": "pending_or_unperformed",
+    "observed_vs_derived": "observed_vs_derived",
 }
 
 
@@ -260,6 +262,8 @@ def _resolve_outcome_reasons(
     for fl in clinical_flags:
         if fl.flag_code == "qualitative_normal_abstains_numeric":
             abstain.add("qualitative_normal")
+        elif fl.flag_code == "observed_vs_derived":
+            abstain.add("observed_vs_derived")
     if not abstain:
         if unmentioned_fields:
             abstain.add("incomplete_criteria")
@@ -952,6 +956,7 @@ class ParacelsusEngine:
                         input_hash=compute_input_hash(spec.slug, patient_note),
                         llama_server_version=last_server_version,
                         gguf_sha256=effective_model_sha256,
+                        derivation_rules_sha256=DERIVATION_RULES_SHA256,
                         research_only=True,
                     ),
                     case_id=case_id,
@@ -1008,6 +1013,7 @@ class ParacelsusEngine:
                 input_hash=compute_input_hash(spec.slug, patient_note),
                 llama_server_version=last_server_version,
                 gguf_sha256=self.gguf_sha256,
+                derivation_rules_sha256=DERIVATION_RULES_SHA256,
                 research_only=True,
             ),
             case_id=case_id,
@@ -1253,7 +1259,14 @@ class ParacelsusEngine:
 
         return EngineOutput(
             regulatory_disclaimer=previous_output.regulatory_disclaimer,
-            provenance=previous_output.provenance,
+            provenance=previous_output.provenance.model_copy(
+                update={
+                    "derivation_rules_sha256": (
+                        previous_output.provenance.derivation_rules_sha256
+                        or DERIVATION_RULES_SHA256
+                    )
+                }
+            ),
             case_id=previous_output.case_id,
             calculator_id=previous_output.calculator_id,
             temporal_mode=previous_output.temporal_mode,
@@ -1295,6 +1308,9 @@ _REDACT_ALLOWLIST_SCALAR_KEYS: frozenset[str] = frozenset(
         "flag_code",
         "canonical_unit",
         "severity",
+        "rule_id",
+        "observed_unit",
+        "derived_unit",
     }
 )
 
@@ -1312,6 +1328,8 @@ _REDACT_ALLOWLIST_STRING_LIST_KEYS: frozenset[str] = frozenset(
         "partial_reasons",
         "abstain_reasons",
         "decision_sensitive_fields",
+        "derived_from",
+        "blocked_downstream_fields",
     }
 )
 

@@ -21,10 +21,37 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from paracelsus_harness.adapters.replay import ReplayAdapter
+from paracelsus_harness.calculators.dispatch import compute_calculator
 from paracelsus_harness.calculators.registry import get_calculator_spec
-from paracelsus_harness.engine import ParacelsusEngine
-from paracelsus_harness.guards.units import resolve_unit_conversion
-from paracelsus_harness.models import AnswerBounds, EngineOutput, TemporalMode
+from paracelsus_harness.derivation import (
+    DERIVATION_RULES,
+    DERIVATION_RULES_BY_ID,
+    DERIVATION_RULES_SHA256,
+    derive_bisap_sirs_from_sirs,
+    derive_bmi,
+    derive_heart_obesity,
+    derive_hr_from_rr_interval,
+    derive_map,
+    derive_qsofa_altered_mentation_from_gcs,
+    downstream_dependents,
+    is_observed_vs_derived_conflict,
+)
+from paracelsus_harness.engine import (
+    ParacelsusEngine,
+    _compute_partial_bounds_and_sensitivity,
+    _has_unfillable_partial_fields,
+    _resolve_outcome_and_completeness,
+    _resolve_outcome_reasons,
+)
+from paracelsus_harness.guards.units import compute_guard_status, resolve_unit_conversion
+from paracelsus_harness.models import (
+    AnswerBounds,
+    ClinicalFlag,
+    DerivedParameterProvenance,
+    EngineOutput,
+    ObservedVsDerivedConflict,
+    TemporalMode,
+)
 
 MAX_BUNDLE_CALCULATORS = 6
 DEFAULT_BUNDLE_STORE_MAX_ENTRIES = 50
@@ -815,7 +842,578 @@ def resume_bundle_with_operator_inputs(
             "No target calculators required the supplied inputs "
             "(pass allow_overwrite_grounded=True to override already grounded values)."
         )
-    return updated_cards
+    return apply_bundle_derivations(updated_cards, patient_note=patient_note)
+
+
+def _collect_card_quotes(output: EngineOutput, field_name: str) -> list[str]:
+    if not output.turns:
+        return []
+    spans = output.turns[-1].guard_result.verified_spans
+    return [sp.raw_quote for sp in spans if sp.field_name == field_name]
+
+
+def apply_bundle_derivations(
+    cards: Mapping[str, EngineOutput],
+    *,
+    patient_note: str | None = None,
+    observed_scalars: Mapping[str, tuple[float, str | None] | float] | None = None,
+) -> dict[str, EngineOutput]:
+    """Deterministically evaluate the Derivation DAG & observed_vs_derived Conflict Guard.
+
+    Pure functional full recomputation (< 1 ms, 0 LLM calls):
+    - Never mutates input ``EngineOutput``, ``GuardResult``, or ``VerifiedEvidenceSpan``.
+    - Never overwrites grounded ``extracted`` or ``operator_supplied`` fields.
+    - Order-independent and idempotent across repeated invocations.
+    """
+    if not cards:
+        return {}
+
+    # 1. Gather primary observed scalars (extracted / operator_supplied only -> idempotent)
+    obs_values: dict[str, float] = {}
+    obs_units: dict[str, str | None] = {}
+    obs_quotes: dict[str, list[str]] = {}
+    confounded_fields: set[str] = set()
+    age_profile: str | None = None
+    age_years: float | None = None
+
+    for calc_id in sorted(cards):
+        out = cards[calc_id]
+        spec = get_calculator_spec(calc_id)
+        for fl in out.clinical_flags:
+            if fl.flag_code == "confounded_by" or fl.flag_code.startswith("confounded_by_"):
+                confounded_fields.add(fl.field_name)
+                if fl.analyte_id:
+                    confounded_fields.add(fl.analyte_id)
+        if not out.turns:
+            continue
+        last_guard = out.turns[-1].guard_result
+        if last_guard.age_profile == "pediatric":
+            age_profile = "pediatric"
+        elif last_guard.age_profile == "adult" and age_profile is None:
+            age_profile = "adult"
+
+        unmentioned_set = set(out.unmentioned_fields)
+        violated_set: set[str] = set()
+        for v in last_guard.violations:
+            violated_set.add(v.field_name)
+            violated_set.update(v.related_fields)
+
+        for fname in sorted(last_guard.normalized_params):
+            if fname in unmentioned_set or fname in violated_set:
+                continue
+            prov = out.parameter_provenance.get(fname, "extracted")
+            if prov not in {"extracted", "operator_supplied"}:
+                continue
+            val = last_guard.normalized_params[fname]
+            if isinstance(val, bool) or not isinstance(val, (int, float)):
+                continue
+            policy = spec.field_map.get(fname)
+            analyte_key = policy.analyte_id if policy and policy.analyte_id else fname
+            unit_val = policy.canonical_unit if policy else None
+            if analyte_key == "age" and age_years is None:
+                age_years = float(val)
+                if age_years < 18.0:
+                    age_profile = "pediatric"
+            if analyte_key not in obs_values:
+                obs_values[analyte_key] = float(val)
+                obs_units[analyte_key] = unit_val
+            quotes_here = _collect_card_quotes(out, fname)
+            if quotes_here:
+                existing_q = obs_quotes.setdefault(analyte_key, [])
+                for q in quotes_here:
+                    if q not in existing_q:
+                        existing_q.append(q)
+
+    # Merge explicit observed_scalars (e.g. directly stated BMI/MAP/HR from clinical note)
+    explicit_observed: dict[str, tuple[float, str | None]] = {}
+    if observed_scalars:
+        for key, raw_entry in sorted(observed_scalars.items()):
+            if isinstance(raw_entry, tuple):
+                val_f, unit_s = float(raw_entry[0]), raw_entry[1]
+            else:
+                val_f, unit_s = float(raw_entry), None
+            explicit_observed[key] = (val_f, unit_s)
+
+    # 2. Evaluate DERIVATION_RULES strictly in topological order
+    derived_scalars: dict[str, tuple[float, str | None, str, str, list[str], list[str]]] = {}
+    target_field_derivations: dict[tuple[str, str], DerivedParameterProvenance] = {}
+    conflicts_by_key: dict[str, ObservedVsDerivedConflict] = {}
+    advisory_flags_by_calc: dict[str, list[ClinicalFlag]] = {}
+
+    for rule in DERIVATION_RULES:
+        if rule.rule_id == "derive_bmi_from_weight_height":
+            if "weight" in obs_values and "height" in obs_values:
+                bmi_val = derive_bmi(obs_values["weight"], obs_values["height"])
+                if bmi_val is not None:
+                    quotes = sorted(
+                        set(obs_quotes.get("weight", []) + obs_quotes.get("height", []))
+                    )
+                    if "bmi" in explicit_observed:
+                        obs_bmi, obs_bmi_u = explicit_observed["bmi"]
+                        is_conf, tol = is_observed_vs_derived_conflict(obs_bmi, bmi_val)
+                        if is_conf:
+                            conflicts_by_key["bmi"] = ObservedVsDerivedConflict(
+                                field_name="bmi",
+                                rule_id=rule.rule_id,
+                                observed_value=obs_bmi,
+                                observed_unit=obs_bmi_u or "kg/m^2",
+                                derived_value=round(bmi_val, 4),
+                                derived_unit=rule.output_unit,
+                                tolerance=round(tol, 4),
+                                blocked_downstream_fields=downstream_dependents("bmi"),
+                            )
+                            continue
+                    derived_scalars["bmi"] = (
+                        bmi_val,
+                        rule.output_unit,
+                        rule.rule_id,
+                        rule.rule_version,
+                        list(rule.inputs),
+                        quotes,
+                    )
+
+        elif rule.rule_id == "derive_heart_obesity_from_bmi":
+            if "bmi" in conflicts_by_key:
+                continue
+            bmi_source_val: float | None = None
+            bmi_quotes: list[str] = []
+            if "bmi" in derived_scalars:
+                bmi_source_val = derived_scalars["bmi"][0]
+                bmi_quotes = list(derived_scalars["bmi"][5])
+            elif "bmi" in explicit_observed:
+                bmi_source_val = explicit_observed["bmi"][0]
+            elif "bmi" in cards and cards["bmi"].outcome == "ANSWERED":
+                ans = cards["bmi"].calculated_answer
+                if isinstance(ans, (int, float)) and not isinstance(ans, bool):
+                    bmi_source_val = float(ans)
+                    bmi_quotes = sorted(
+                        set(
+                            _collect_card_quotes(cards["bmi"], "weight")
+                            + _collect_card_quotes(cards["bmi"], "height")
+                        )
+                    )
+            if bmi_source_val is not None:
+                is_confounded = bool(confounded_fields & {"bmi", "weight", "height"})
+                obese = derive_heart_obesity(
+                    bmi_source_val,
+                    age_profile=age_profile,
+                    age_years=age_years,
+                    confounded=is_confounded,
+                    has_conflict="bmi" in conflicts_by_key,
+                )
+                if obese is not None:
+                    target_field_derivations[("heart_score", "obesity")] = (
+                        DerivedParameterProvenance(
+                            field_name="obesity",
+                            rule_id=rule.rule_id,
+                            rule_version=rule.rule_version,
+                            derived_from=["bmi"],
+                            derived_value=obese,
+                            derived_unit=None,
+                            source_quotes=bmi_quotes,
+                        )
+                    )
+
+        elif rule.rule_id == "derive_map_from_sbp_dbp":
+            if "sbp" in obs_values and "dbp" in obs_values:
+                map_val = derive_map(obs_values["sbp"], obs_values["dbp"])
+                if map_val is not None:
+                    quotes = sorted(
+                        set(obs_quotes.get("sbp", []) + obs_quotes.get("dbp", []))
+                    )
+                    if "map" in explicit_observed:
+                        obs_map, obs_map_u = explicit_observed["map"]
+                        is_conf, tol = is_observed_vs_derived_conflict(obs_map, map_val)
+                        if is_conf:
+                            conflicts_by_key["map"] = ObservedVsDerivedConflict(
+                                field_name="map",
+                                rule_id=rule.rule_id,
+                                observed_value=obs_map,
+                                observed_unit=obs_map_u or "mmHg",
+                                derived_value=round(map_val, 4),
+                                derived_unit=rule.output_unit,
+                                tolerance=round(tol, 4),
+                                blocked_downstream_fields=downstream_dependents("map"),
+                            )
+                            continue
+                    derived_scalars["map"] = (
+                        map_val,
+                        rule.output_unit,
+                        rule.rule_id,
+                        rule.rule_version,
+                        list(rule.inputs),
+                        quotes,
+                    )
+
+        elif rule.rule_id == "derive_hr_from_rr_interval":
+            # Strictly from rr_interval (never respiratory_rate)
+            if "rr_interval" in obs_values:
+                hr_val = derive_hr_from_rr_interval(
+                    obs_values["rr_interval"],
+                    population_scope=age_profile or "all_ages",
+                )
+                if hr_val is not None:
+                    quotes = list(obs_quotes.get("rr_interval", []))
+                    obs_hr = (
+                        explicit_observed["heart_rate"][0]
+                        if "heart_rate" in explicit_observed
+                        else obs_values.get("heart_rate")
+                    )
+                    if obs_hr is not None:
+                        is_conf, tol = is_observed_vs_derived_conflict(obs_hr, hr_val)
+                        if is_conf:
+                            conflicts_by_key["heart_rate"] = ObservedVsDerivedConflict(
+                                field_name="heart_rate",
+                                rule_id=rule.rule_id,
+                                observed_value=obs_hr,
+                                observed_unit="bpm",
+                                derived_value=round(hr_val, 4),
+                                derived_unit=rule.output_unit,
+                                tolerance=round(tol, 4),
+                                blocked_downstream_fields=downstream_dependents("heart_rate"),
+                            )
+                            continue
+                    derived_scalars["heart_rate"] = (
+                        hr_val,
+                        rule.output_unit,
+                        rule.rule_id,
+                        rule.rule_version,
+                        list(rule.inputs),
+                        quotes,
+                    )
+
+        elif rule.rule_id == "derive_qsofa_mentation_from_gcs":
+            gcs_card = cards.get("gcs")
+            if gcs_card is not None:
+                gcs_flags = [fl.flag_code for fl in gcs_card.clinical_flags]
+                gcs_max = gcs_card.answer_bounds.max if gcs_card.answer_bounds else None
+                mentation = derive_qsofa_altered_mentation_from_gcs(
+                    gcs_outcome=gcs_card.outcome,
+                    gcs_answer=gcs_card.calculated_answer,
+                    gcs_bounds_max=gcs_max,
+                    gcs_flag_codes=gcs_flags,
+                    patient_note=patient_note,
+                    age_profile=age_profile,
+                    age_years=age_years,
+                )
+                if mentation is not None:
+                    gcs_quotes = sorted(
+                        {
+                            sp.raw_quote
+                            for sp in (
+                                gcs_card.turns[-1].guard_result.verified_spans
+                                if gcs_card.turns
+                                else []
+                            )
+                        }
+                    )
+                    target_field_derivations[("qsofa", "altered_mentation")] = (
+                        DerivedParameterProvenance(
+                            field_name="altered_mentation",
+                            rule_id=rule.rule_id,
+                            rule_version=rule.rule_version,
+                            derived_from=["gcs"],
+                            derived_value=mentation,
+                            derived_unit=None,
+                            source_quotes=gcs_quotes,
+                        )
+                    )
+                # Prohibited auto-derivation guard for CURB-65 confusion: operator hint only
+                if (
+                    "curb_65" in cards
+                    and "confusion" in cards["curb_65"].unmentioned_fields
+                    and (
+                        (
+                            gcs_card.outcome == "ANSWERED"
+                            and gcs_card.calculated_answer is not None
+                            and float(gcs_card.calculated_answer) < 15.0
+                        )
+                        or (gcs_max is not None and float(gcs_max) < 15.0)
+                    )
+                ):
+                    advisory_flags_by_calc.setdefault("curb_65", []).append(
+                        ClinicalFlag(
+                            field_name="confusion",
+                            analyte_id="confusion",
+                            flag_code="curb65_confusion_requires_new_onset_review",
+                            severity="warning",
+                            message=(
+                                "GCS < 15 observed in bundle; CURB-65 requires confirmed "
+                                "new-onset confusion (left PARTIAL for operator confirmation)."
+                            ),
+                        )
+                    )
+
+        elif rule.rule_id == "derive_bisap_sirs_from_sirs":
+            sirs_card = cards.get("sirs")
+            if sirs_card is not None:
+                sirs_min = sirs_card.answer_bounds.min if sirs_card.answer_bounds else None
+                sirs_max = sirs_card.answer_bounds.max if sirs_card.answer_bounds else None
+                sirs_met = derive_bisap_sirs_from_sirs(
+                    sirs_outcome=sirs_card.outcome,
+                    sirs_answer=sirs_card.calculated_answer,
+                    sirs_bounds_min=sirs_min,
+                    sirs_bounds_max=sirs_max,
+                    age_profile=age_profile,
+                    age_years=age_years,
+                )
+                if sirs_met is not None:
+                    sirs_quotes = sorted(
+                        {
+                            sp.raw_quote
+                            for sp in (
+                                sirs_card.turns[-1].guard_result.verified_spans
+                                if sirs_card.turns
+                                else []
+                            )
+                        }
+                    )
+                    target_field_derivations[("bisap", "sirs_criteria_met")] = (
+                        DerivedParameterProvenance(
+                            field_name="sirs_criteria_met",
+                            rule_id=rule.rule_id,
+                            rule_version=rule.rule_version,
+                            derived_from=["sirs"],
+                            derived_value=sirs_met,
+                            derived_unit=None,
+                            source_quotes=sirs_quotes,
+                        )
+                    )
+
+    # Prohibited auto-derivation guard: SBP > 160 NEVER auto-derives has_bled.hypertension
+    if (
+        "has_bled" in cards
+        and "hypertension" in cards["has_bled"].unmentioned_fields
+        and "sbp" in obs_values
+        and obs_values["sbp"] > 160.0
+    ):
+        advisory_flags_by_calc.setdefault("has_bled", []).append(
+            ClinicalFlag(
+                field_name="hypertension",
+                analyte_id="hypertension",
+                flag_code="has_bled_sbp_hypertension_requires_review",
+                severity="warning",
+                message=(
+                    "Single SBP > 160 mmHg observed in bundle; HAS-BLED requires confirmed "
+                    "uncontrolled hypertension (not auto-derived)."
+                ),
+            )
+        )
+
+    # Propagate derived heart_rate (from rr_interval) to eligible non-QTc cards missing heart_rate
+    if "heart_rate" in derived_scalars:
+        hr_val, hr_unit, hr_rid, hr_rver, hr_from, hr_quotes = derived_scalars["heart_rate"]
+        for calc_id in sorted(cards):
+            if calc_id in {"qtc_bazett", "qtc_fridericia"}:
+                continue
+            spec = get_calculator_spec(calc_id)
+            if "heart_rate" not in spec.field_map:
+                continue
+            out = cards[calc_id]
+            hr_prov = out.parameter_provenance.get("heart_rate")
+            if hr_prov in {"extracted", "operator_supplied"}:
+                continue
+            target_field_derivations[(calc_id, "heart_rate")] = DerivedParameterProvenance(
+                field_name="heart_rate",
+                rule_id=hr_rid,
+                rule_version=hr_rver,
+                derived_from=hr_from,
+                derived_value=round(hr_val, 4),
+                derived_unit=hr_unit,
+                source_quotes=hr_quotes,
+            )
+
+    # 3. Rebuild affected cards purely functionally without mutating inputs
+    result_cards: dict[str, EngineOutput] = {}
+    for calc_id, orig_out in cards.items():
+        spec = get_calculator_spec(calc_id)
+        card_derivations: dict[str, DerivedParameterProvenance] = {
+            fname: prov
+            for (cid, fname), prov in target_field_derivations.items()
+            if cid == calc_id
+        }
+        card_conflicts: list[ObservedVsDerivedConflict] = []
+        orig_norm = (
+            orig_out.turns[-1].guard_result.normalized_params if orig_out.turns else {}
+        )
+        for conf_key, conf in sorted(conflicts_by_key.items()):
+            if (
+                conf_key == "heart_rate"
+                and _is_qtc_alternate_rate_satisfied(spec.field_map, "heart_rate", orig_norm)
+            ):
+                continue
+            affects_direct = conf_key == calc_id or conf_key in spec.field_map
+            affects_downstream = any(
+                blk.startswith(f"{calc_id}.") for blk in conf.blocked_downstream_fields
+            )
+            if affects_direct or affects_downstream:
+                card_conflicts.append(conf)
+
+        card_advisory = advisory_flags_by_calc.get(calc_id, [])
+
+        # Skip heavy recompute if nothing changed and provenance already pinned
+        if (
+            not card_derivations
+            and not card_conflicts
+            and not card_advisory
+            and orig_out.provenance.derivation_rules_sha256 == DERIVATION_RULES_SHA256
+        ):
+            result_cards[calc_id] = orig_out.model_copy(deep=True)
+            continue
+
+        cloned = orig_out.model_copy(deep=True)
+        cloned.provenance = cloned.provenance.model_copy(
+            update={"derivation_rules_sha256": DERIVATION_RULES_SHA256}
+        )
+
+        # Merge advisory flags (deduplicated by (field_name, flag_code))
+        existing_flag_keys = {(fl.field_name, fl.flag_code) for fl in cloned.clinical_flags}
+        for fl in card_advisory:
+            if (fl.field_name, fl.flag_code) not in existing_flag_keys:
+                cloned.clinical_flags.append(fl)
+                existing_flag_keys.add((fl.field_name, fl.flag_code))
+
+        # Attach observed_vs_derived conflicts and flags without mutating existing spans
+        existing_conf_keys = {(c.field_name, c.rule_id) for c in cloned.derivation_conflicts}
+        for conf in card_conflicts:
+            if (conf.field_name, conf.rule_id) not in existing_conf_keys:
+                cloned.derivation_conflicts.append(conf)
+                existing_conf_keys.add((conf.field_name, conf.rule_id))
+            flag_key = (conf.field_name, "observed_vs_derived")
+            if flag_key not in existing_flag_keys:
+                cloned.clinical_flags.append(
+                    ClinicalFlag(
+                        field_name=conf.field_name,
+                        analyte_id=conf.field_name,
+                        flag_code="observed_vs_derived",
+                        severity="warning",
+                        message=(
+                            f"Observed {conf.field_name}={conf.observed_value} disagrees with "
+                            f"derived {conf.derived_value} (tol={conf.tolerance}) via "
+                            f"{conf.rule_id}; downstream fields blocked pending operator choice."
+                        ),
+                    )
+                )
+                existing_flag_keys.add(flag_key)
+
+        # Apply derived fields that do not overwrite extracted/operator_supplied inputs
+        applied_derivations: list[DerivedParameterProvenance] = []
+        card_last_guard = cloned.turns[-1].guard_result if cloned.turns else None
+        norm_params: dict[str, float | int | bool | str] = (
+            dict(card_last_guard.normalized_params) if card_last_guard else {}
+        )
+        unmentioned = list(cloned.unmentioned_fields)
+        violations = list(card_last_guard.violations) if card_last_guard else []
+
+        for fname, dprov in sorted(card_derivations.items()):
+            existing_src = cloned.parameter_provenance.get(fname)
+            if existing_src in {"extracted", "operator_supplied"}:
+                continue
+            # Also skip if blocked by a conflict on this card
+            if any(
+                f"{calc_id}.{fname}" in c.blocked_downstream_fields or c.field_name == fname
+                for c in cloned.derivation_conflicts
+            ):
+                continue
+            norm_params[fname] = dprov.derived_value
+            if fname in unmentioned:
+                unmentioned.remove(fname)
+            violations = [
+                v
+                for v in violations
+                if not (v.field_name == fname and v.code == "missing_required")
+            ]
+            cloned.parameter_provenance[fname] = "derived"
+            applied_derivations.append(dprov)
+
+        if applied_derivations:
+            existing_d_keys = {
+                (d.field_name, d.rule_id) for d in cloned.derived_parameters
+            }
+            for dprov in applied_derivations:
+                if (dprov.field_name, dprov.rule_id) not in existing_d_keys:
+                    cloned.derived_parameters.append(dprov)
+                    existing_d_keys.add((dprov.field_name, dprov.rule_id))
+
+        # Recompute outcome/bounds/reasons cleanly if derivations or conflicts touched this card
+        if applied_derivations or card_conflicts:
+            # Fail-closed: if direct observed_vs_derived conflict exists on a formula card itself
+            has_direct_conflict = any(
+                c.field_name == calc_id or c.field_name in spec.field_map
+                for c in cloned.derivation_conflicts
+            )
+            st, passed = compute_guard_status(violations, bool(cloned.clinical_flags))
+            if has_direct_conflict and spec.category == "formula":
+                passed = False
+            if card_last_guard is not None:
+                # Keep original verified_spans untouched; update normalized_params/unmentioned
+                cloned.turns[-1] = cloned.turns[-1].model_copy(
+                    update={
+                        "guard_result": card_last_guard.model_copy(
+                            update={
+                                "status": st,
+                                "passed": passed,
+                                "normalized_params": norm_params,
+                                "unmentioned_fields": list(unmentioned),
+                                "violations": violations,
+                                "clinical_flags": list(cloned.clinical_flags),
+                            }
+                        )
+                    }
+                )
+
+            unfillable = _has_unfillable_partial_fields(spec, norm_params, unmentioned)
+            outcome, completeness = _resolve_outcome_and_completeness(
+                guard_passed=passed,
+                unmentioned_fields=unmentioned,
+                missing_criterion_policy=cloned.missing_criterion_policy,
+                abstain_on_incomplete=False,
+                has_unfillable_fields=unfillable,
+            )
+
+            calculated_answer: float | int | None = None
+            provisional_answer: float | int | None = None
+            answer_bounds: AnswerBounds | None = None
+            decision_sensitive: list[str] = []
+            all_flags = list(cloned.clinical_flags)
+
+            if outcome == "ANSWERED":
+                calculated_answer, calc_flags = compute_calculator(spec.slug, norm_params)
+                for cf in calc_flags:
+                    if (cf.field_name, cf.flag_code) not in existing_flag_keys:
+                        all_flags.append(cf)
+                        existing_flag_keys.add((cf.field_name, cf.flag_code))
+            elif outcome == "PARTIAL":
+                if not unfillable:
+                    provisional_answer, calc_flags = compute_calculator(spec.slug, norm_params)
+                    for cf in calc_flags:
+                        if (cf.field_name, cf.flag_code) not in existing_flag_keys:
+                            all_flags.append(cf)
+                            existing_flag_keys.add((cf.field_name, cf.flag_code))
+                answer_bounds, decision_sensitive = _compute_partial_bounds_and_sensitivity(
+                    spec, norm_params, unmentioned
+                )
+
+            p_reasons, a_reasons = _resolve_outcome_reasons(
+                spec, outcome, unmentioned, violations, all_flags
+            )
+            cloned.outcome = outcome
+            cloned.result_completeness = completeness
+            cloned.calculated_answer = calculated_answer
+            cloned.provisional_answer = provisional_answer
+            cloned.answer_bounds = answer_bounds
+            cloned.decision_sensitive_fields = decision_sensitive
+            cloned.partial_reasons = p_reasons
+            cloned.abstain_reasons = a_reasons
+            cloned.unmentioned_fields = list(unmentioned)
+            cloned.clinical_flags = all_flags
+
+        result_cards[calc_id] = cloned
+
+    return result_cards
+
+
+_DERIVATION_RULE_IDS_EXPORT = tuple(DERIVATION_RULES_BY_ID.keys())
 
 
 @dataclass

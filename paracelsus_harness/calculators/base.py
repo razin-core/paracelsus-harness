@@ -79,7 +79,7 @@ DISCRETE_NUMERIC_BOUND_PROBES: dict[tuple[str, str], tuple[float, ...]] = {
     ("glasgow_blatchford", "sbp"): (120.0, 105.0, 95.0, 85.0),
     ("glasgow_blatchford", "heart_rate"): (80.0, 110.0),
     ("centor_mcisaac", "temperature"): (37.0, 39.0),
-    ("centor_mcisaac", "age"): (10.0, 30.0, 50.0),
+    ("centor_mcisaac", "age"): (50.0, 30.0, 10.0),
 }
 
 

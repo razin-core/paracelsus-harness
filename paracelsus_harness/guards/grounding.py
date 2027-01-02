@@ -1023,6 +1023,22 @@ def _is_qualitative_normal_numeric_quote(norm_quote: str) -> bool:
     return _QUALITATIVE_NORMAL_PHRASE_RE.search(norm_quote) is not None
 
 
+def _truncate_before_competing_analyte(right_clause: str, target_analyte_id: str) -> str:
+    """Stop qualitative-normal scan before any competing analyte anchor (prevents 'and' leaks)."""
+    earliest = len(right_clause)
+    compatible = (
+        {"sbp", "dbp"} if target_analyte_id in {"sbp", "dbp"} else {target_analyte_id}
+    )
+    for other_id, other_patterns in ANALYTE_ANCHOR_PATTERNS.items():
+        if other_id in compatible:
+            continue
+        for pat in other_patterns:
+            m = pat.search(right_clause)
+            if m is not None and m.start() < earliest:
+                earliest = m.start()
+    return right_clause[:earliest]
+
+
 def _note_has_qualitative_normal_for_analyte(norm_note: str, policy: FieldPolicy) -> bool:
     """Return True if norm_note describes policy's analyte only via a qualitative normal phrase."""
     analyte_id = policy.analyte_id
@@ -1045,6 +1061,7 @@ def _note_has_qualitative_normal_for_analyte(norm_note: str, policy: FieldPolicy
             for match in pat.finditer(sentence):
                 right = sentence[match.end() : match.end() + 45]
                 right_clause = re.split(r"[,;]", right, maxsplit=1)[0]
+                right_clause = _truncate_before_competing_analyte(right_clause, analyte_id)
                 candidate = sentence[match.start() : match.end()] + right_clause
                 if _is_qualitative_normal_numeric_quote(candidate):
                     return True
@@ -1261,6 +1278,18 @@ def _validate_numeric_field(
                     )
                 )
                 if policy.allow_not_mentioned:
+                    clinical_flags.append(
+                        ClinicalFlag(
+                            field_name=policy.name,
+                            analyte_id=policy.analyte_id or policy.name,
+                            flag_code="qualitative_normal_abstains_numeric",
+                            severity="warning",
+                            message=(
+                                f"Optional numeric field '{policy.name}' is qualitatively "
+                                "normal with no number; left unfilled."
+                            ),
+                        )
+                    )
                     return
                 _record_qualitative_normal_numeric(
                     policy,
