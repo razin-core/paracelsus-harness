@@ -601,11 +601,21 @@ def test_canonical_json_and_verdict_sha256_hardware_invariance() -> None:
     assert out_android.verdict_sha256() == out_colab.verdict_sha256()
     assert len(out_android.verdict_sha256()) == 64
 
-    # Token counts and verdict fields remain preserved inside telemetry-excluded JSON
+    # Token counts (prompt/completion) remain preserved; cached_tokens & timings are stripped
     parsed = json.loads(c_android)
     m0 = parsed["turns"][0]["metrics"]
     assert m0["prompt_tokens"] == 120
     assert m0["completion_tokens"] == 48
-    assert m0["cached_tokens"] == 64
-    for stripped in ("prefill_ms", "decode_ms", "total_latency_ms", "decode_tok_s", "peak_ram_mb"):
+    for stripped in (
+        "cached_tokens",
+        "prefill_ms",
+        "decode_ms",
+        "total_latency_ms",
+        "decode_tok_s",
+        "peak_ram_mb",
+    ):
         assert stripped not in m0
+
+    # When exclude_telemetry=False, cached_tokens and latency telemetry remain intact
+    parsed_full = json.loads(out_android.to_canonical_json(exclude_telemetry=False))
+    assert parsed_full["turns"][0]["metrics"]["cached_tokens"] == 64

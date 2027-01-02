@@ -48,7 +48,7 @@ AbstainReason = Literal[
     "subjective_operator_only",
     "grounding_violation",
 ]
-ParameterSource = Literal["extracted", "default_zero_fill", "operator_supplied"]
+ParameterSource = Literal["extracted", "default_zero_fill", "operator_supplied", "derived"]
 TemporalResolution = Literal["resolved", "temporally_unresolved"]
 
 GateName = Literal["grounding_guard", "unit_guard", "physiology_guard"]
@@ -244,7 +244,37 @@ class ProvenanceMeta(BaseModel):
     input_hash: str = Field(description="SHA-256 of calculator_id + Patient Note.")
     llama_server_version: str | None = None
     gguf_sha256: str | None = None
+    derivation_rules_sha256: str | None = None
     research_only: Literal[True] = True
+
+
+class DerivedParameterProvenance(BaseModel):
+    """Cryptographically auditable provenance record for a DAG-derived parameter."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    field_name: str
+    rule_id: str
+    rule_version: str
+    derived_from: list[str]
+    derived_value: float | int | bool | str
+    derived_unit: str | None = None
+    source_quotes: list[str] = Field(default_factory=list)
+
+
+class ObservedVsDerivedConflict(BaseModel):
+    """Fail-closed conflict record when an observed value disagrees with a derived value."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    field_name: str
+    rule_id: str
+    observed_value: float | int | bool | str
+    observed_unit: str | None = None
+    derived_value: float | int | bool | str
+    derived_unit: str | None = None
+    tolerance: float | None = None
+    blocked_downstream_fields: list[str] = Field(default_factory=list)
 
 
 class AnswerBounds(BaseModel):
@@ -277,6 +307,8 @@ class EngineOutput(BaseModel):
     z_model_calculated_answer: float | None = None
     unmentioned_fields: list[str] = Field(default_factory=list)
     parameter_provenance: dict[str, ParameterSource] = Field(default_factory=dict)
+    derived_parameters: list[DerivedParameterProvenance] = Field(default_factory=list)
+    derivation_conflicts: list[ObservedVsDerivedConflict] = Field(default_factory=list)
     clinical_flags: list[ClinicalFlag] = Field(default_factory=list)
     terminal_error_code: str | None = None
     turns: list[TurnTrace]
@@ -289,6 +321,7 @@ class EngineOutput(BaseModel):
                 metrics = turn.get("metrics")
                 if isinstance(metrics, dict):
                     for key in (
+                        "cached_tokens",
                         "prefill_ms",
                         "decode_ms",
                         "total_latency_ms",
