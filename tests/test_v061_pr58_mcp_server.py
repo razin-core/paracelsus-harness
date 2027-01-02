@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import builtins
 import json
+import re
 import time
 import tomllib
 from collections.abc import Iterator
@@ -415,9 +416,10 @@ def test_mcp_cli_help_missing_dep_and_pyproject_core_boundary(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     runner = CliRunner()
-    help_res = runner.invoke(cli_app, ["mcp", "--help"])
+    help_res = runner.invoke(cli_app, ["mcp", "--help"], env={"NO_COLOR": "1", "TERM": "dumb"})
     assert help_res.exit_code == 0
-    assert "--backend" in help_res.stdout
+    clean_help = re.sub(r"\x1b\[[0-9;]*m", "", help_res.stdout)
+    assert "--backend" in clean_help
 
     # Simulate missing optional [mcp] dependency via monkeypatched __import__
     real_import = builtins.__import__
