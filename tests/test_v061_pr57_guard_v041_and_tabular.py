@@ -51,8 +51,8 @@ def _run(calc_id: str, note: str, params: dict[str, Any]) -> EngineOutput:
 
 
 def test_pr57_version_paco2_dedup_and_a_a_gradient_no_info_flag() -> None:
-    assert __version__ == "0.6.0"
-    assert GUARD_VERSION == "0.4.1"
+    assert tuple(int(p) for p in __version__.split(".")) >= (0, 6, 0)
+    assert tuple(int(p) for p in GUARD_VERSION.split(".")) >= (0, 4, 1)
 
     paco2_pats = [p.pattern for p in DOMAIN_ANALYTE_ANCHORS["paco2"]]
     assert len(paco2_pats) == len(set(paco2_pats))

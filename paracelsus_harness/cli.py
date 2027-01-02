@@ -910,5 +910,69 @@ def ui_cmd(
     uvicorn.run(fastapi_app, host=host, port=port)
 
 
+@app.command("mcp")
+def mcp_cmd(
+    backend: Annotated[
+        str | None,
+        typer.Option(
+            "--backend",
+            help="Mode B backend: none (default, Mode A only), openai, or litert.",
+        ),
+    ] = None,
+    endpoint: Annotated[
+        str | None,
+        typer.Option(
+            "--endpoint",
+            help="Loopback OpenAI-compatible base URL for Mode B (or PARACELSUS_MCP_ENDPOINT).",
+        ),
+    ] = None,
+    model: Annotated[
+        str | None,
+        typer.Option(
+            "--model",
+            help="Model name for Mode B openai backend (or PARACELSUS_MCP_MODEL).",
+        ),
+    ] = None,
+    litert_model_path: Annotated[
+        str | None,
+        typer.Option(
+            "--litert-model-path",
+            help="Local .litertlm model path for Mode B (or PARACELSUS_MCP_LITERT_MODEL_PATH).",
+        ),
+    ] = None,
+    litert_device: Annotated[
+        str | None,
+        typer.Option(
+            "--litert-device",
+            help="LiteRT-LM hardware device: cpu (default), gpu, or npu.",
+        ),
+    ] = None,
+) -> None:
+    """Launch the Paracelsus MCP stdio server (requires optional extra [mcp])."""
+    try:
+        from paracelsus_harness.mcp.server import McpServerConfig, run_mcp_stdio
+    except ImportError:
+        typer.echo(
+            'Error: optional [mcp] dependency is not installed. '
+            'Install MCP support: pip install "paracelsus-harness[mcp]"',
+            err=True,
+        )
+        raise typer.Exit(code=1) from None
+
+    try:
+        config = McpServerConfig.from_env(
+            backend=backend,
+            endpoint_url=endpoint,
+            model=model,
+            litert_model_path=litert_model_path,
+            litert_device=litert_device,
+        )
+    except ValueError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=2) from None
+
+    run_mcp_stdio(config)
+
+
 if __name__ == "__main__":
     app()

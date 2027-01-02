@@ -3384,22 +3384,51 @@ def _scan_analyte_candidates(
         if any(p_st <= orig_a_start < p_en for _, p_st, p_en, _, _, _ in ambiguous_panels):
             continue
 
-        # Tabular EHR/MIS row fast-path (GUARD 0.4.1): scan non-reference cells strictly
-        # within the same row, masking reference columns while preserving multi-date conflicts.
+        # Tabular EHR/MIS row fast-path (GUARD 0.4.1): apply compartment/context filters
+        # before scanning non-reference cells strictly within the same row.
         if tabular_info is not None and tabular_info.rows:
             trow = tabular_info.row_for_offset(orig_a_start)
             if trow is not None:
                 if not trow.is_header:
-                    raw_cands.extend(
-                        _scan_tabular_row_candidates(
-                            trow,
-                            orig_a_start,
-                            analyte_id,
-                            canonical_unit,
-                            patient_note,
-                            seen_tabular_orig_spans,
+                    row_ctx = patient_note[trow.start_offset : trow.end_offset].casefold()
+                    skip_row = False
+                    if not analyte_id.startswith("urine_"):
+                        if _CONFLICT_NON_SERUM_RE.search(row_ctx) is not None:
+                            skip_row = True
+                    else:
+                        if (
+                            _CONFLICT_SERUM_RE.search(row_ctx) is not None
+                            and _CONFLICT_NON_SERUM_RE.search(row_ctx) is None
+                        ):
+                            skip_row = True
+                    if (
+                        not skip_row
+                        and analyte_id == "bicarbonate"
+                        and _CONFLICT_BLOOD_GAS_RE.search(row_ctx) is not None
+                    ):
+                        skip_row = True
+                    if not skip_row and analyte_id == "weight":
+                        if (
+                            _CONFLICT_ORGAN_WEIGHT_RE.search(row_ctx) is not None
+                            or re.search(r"\bbirth\b", row_ctx, re.IGNORECASE) is not None
+                        ):
+                            skip_row = True
+                    if not skip_row and (
+                        _CONFLICT_TARGET_RE.search(row_ctx) is not None
+                        or has_family_history_marker(row_ctx)
+                    ):
+                        skip_row = True
+                    if not skip_row:
+                        raw_cands.extend(
+                            _scan_tabular_row_candidates(
+                                trow,
+                                orig_a_start,
+                                analyte_id,
+                                canonical_unit,
+                                patient_note,
+                                seen_tabular_orig_spans,
+                            )
                         )
-                    )
                 continue
 
         # Compartment filter around anchor
