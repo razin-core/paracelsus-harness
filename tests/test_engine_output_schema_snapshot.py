@@ -11,6 +11,7 @@ from paracelsus_harness.models import (
     GuardResult,
     PartialReason,
     ProvenanceMeta,
+    ResolutionReason,
     TurnMetrics,
     TurnTrace,
 )
@@ -42,6 +43,7 @@ def test_frozen_schema_contains_pr52_contract_fields_and_enums() -> None:
         "decision_sensitive_fields",
         "derived_parameters",
         "derivation_conflicts",
+        "multi_value_conflicts",
     ):
         assert key in props, f"Missing contract property {key!r} in schema"
 
@@ -49,6 +51,18 @@ def test_frozen_schema_contains_pr52_contract_fields_and_enums() -> None:
     abstain_enum = set(props["abstain_reasons"]["items"]["enum"])
     assert partial_enum == set(get_args(PartialReason))
     assert abstain_enum == set(get_args(AbstainReason))
+
+    assert "MultiValueConflict" in schema["$defs"]
+    assert "MultiValueCandidate" in schema["$defs"]
+    mv_props = schema["$defs"]["MultiValueConflict"]["properties"]
+    res_reason_anyof = mv_props["resolution_reason"]["anyOf"]
+    res_enum = {
+        val
+        for branch in res_reason_anyof
+        if isinstance(branch, dict) and "enum" in branch
+        for val in branch["enum"]
+    }
+    assert res_enum == set(get_args(ResolutionReason))
 
     prov_props = schema["$defs"]["ProvenanceMeta"]["properties"]
     assert "derivation_rules_sha256" in prov_props
@@ -94,4 +108,5 @@ def test_engine_output_deserializes_legacy_payload_without_pr52_fields() -> None
     assert parsed.decision_sensitive_fields == []
     assert parsed.derived_parameters == []
     assert parsed.derivation_conflicts == []
+    assert parsed.multi_value_conflicts == []
     assert parsed.provenance.derivation_rules_sha256 is None

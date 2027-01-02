@@ -62,6 +62,7 @@ from paracelsus_harness.bundles import (
     FollowUpChecklistItem,
     InMemoryBundleStore,
     SharedMissingScalarItem,
+    apply_bundle_derivations,
     build_bundle_follow_up,
     detect_cross_card_scalar_conflicts,
     resolve_bundle_calculators,
@@ -1910,15 +1911,51 @@ def create_app(
                 )
 
             final_rec = active_bundle_store.get(bundle_run_id)
-            cards_map = final_rec.cards if final_rec is not None else {}
+            raw_cards_map = dict(final_rec.cards) if final_rec is not None else {}
+            cards_map = apply_bundle_derivations(
+                raw_cards_map, patient_note=payload.patient_note
+            )
+            if final_rec is not None:
+                active_bundle_store.update_cards(bundle_run_id, cards_map)
+            for idx, cid in enumerate(calc_ids):
+                raw_out = raw_cards_map.get(cid)
+                derived_out = cards_map.get(cid)
+                if (
+                    raw_out is not None
+                    and derived_out is not None
+                    and derived_out.verdict_sha256() != raw_out.verdict_sha256()
+                ):
+                    updated_detail = _output_to_live_case_detail(
+                        derived_out,
+                        patient_note=payload.patient_note,
+                        run_id=bundle_run_id,
+                    )
+                    yield _format_sse(
+                        "card_completed",
+                        {
+                            "calculator_id": cid,
+                            "index": idx,
+                            "detail": updated_detail.model_dump(mode="json"),
+                        },
+                    )
             conflicts = detect_cross_card_scalar_conflicts(cards_map)
             shared_missing, checklist = build_bundle_follow_up(cards_map)
             elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            final_cards_details = [
+                _output_to_live_case_detail(
+                    cards_map[cid],
+                    patient_note=payload.patient_note,
+                    run_id=bundle_run_id,
+                ).model_dump(mode="json")
+                for cid in calc_ids
+                if cid in cards_map
+            ]
             yield _format_sse(
                 "bundle_completed",
                 {
                     "bundle_run_id": bundle_run_id,
                     "bundle_id": resolved_bundle_id,
+                    "cards": final_cards_details,
                     "conflicts": [c.model_dump(mode="json") for c in conflicts],
                     "shared_missing_scalars": [
                         s.model_dump(mode="json") for s in shared_missing

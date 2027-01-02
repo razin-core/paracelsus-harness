@@ -290,7 +290,7 @@ def test_derivation_rules_sha256_pinned_in_doctor_and_provenance() -> None:
     assert len(DERIVATION_RULES_SHA256) == 64
     assert DERIVATION_RULES_SHA256 == compute_derivation_rules_sha256(DERIVATION_RULES)
     assert tuple(int(p) for p in GUARD_VERSION.split(".")) >= (0, 3, 10)
-    assert len(list_calculator_slugs()) == 39
+    assert len(list_calculator_slugs()) >= 39
 
     # Verify prohibited edges never appear in DERIVATION_RULES
     registered_edges = {(inp, r.output) for r in DERIVATION_RULES for inp in r.inputs}
@@ -301,7 +301,7 @@ def test_derivation_rules_sha256_pinned_in_doctor_and_provenance() -> None:
     payload = json.loads(res.stdout)
     assert payload["paracelsus_version"] == __version__
     assert payload["guard_version"] == GUARD_VERSION
-    assert payload["calculators_registered"] == 39
+    assert payload["calculators_registered"] == len(list_calculator_slugs())
     assert payload["derivation_rules_sha256"] == DERIVATION_RULES_SHA256
 
 

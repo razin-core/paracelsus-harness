@@ -50,6 +50,13 @@ AbstainReason = Literal[
 ]
 ParameterSource = Literal["extracted", "default_zero_fill", "operator_supplied", "derived"]
 TemporalResolution = Literal["resolved", "temporally_unresolved"]
+ResolutionReason = Literal[
+    "admission_value",
+    "latest_explicit_time",
+    "lab_sheet",
+    "implausible_artifact",
+    "clinical_confirmation",
+]
 
 GateName = Literal["grounding_guard", "unit_guard", "physiology_guard"]
 ViolationCode = Literal[
@@ -277,6 +284,45 @@ class ObservedVsDerivedConflict(BaseModel):
     blocked_downstream_fields: list[str] = Field(default_factory=list)
 
 
+class MultiValueCandidate(BaseModel):
+    """Single canonicalized intra-note candidate measurement for conflict resolution."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    candidate_id: str
+    value: float
+    unit: str | None = None
+    canonical_value: float
+    canonical_unit: str
+    raw_quote: str
+    start_offset: int
+    end_offset: int
+    temporal_hint: Literal["admission", "latest", "unspecified"] = "unspecified"
+
+
+class MultiValueConflict(BaseModel):
+    """Fail-closed record of conflicting intra-note measurements for one numeric field."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    field_name: str
+    analyte_id: str
+    candidates: list[MultiValueCandidate]
+    risk_class_invariant: bool = False
+    resolved_candidate_id: str | None = None
+    resolution_reason: ResolutionReason | None = None
+
+
+class ConflictResolution(BaseModel):
+    """Structured operator resolution strictly by candidate_id and closed ResolutionReason."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    field_name: str
+    candidate_id: str
+    reason: ResolutionReason
+
+
 class AnswerBounds(BaseModel):
     """Deterministic [min, max] score interval over unmentioned boolean criteria (S-05)."""
 
@@ -309,6 +355,7 @@ class EngineOutput(BaseModel):
     parameter_provenance: dict[str, ParameterSource] = Field(default_factory=dict)
     derived_parameters: list[DerivedParameterProvenance] = Field(default_factory=list)
     derivation_conflicts: list[ObservedVsDerivedConflict] = Field(default_factory=list)
+    multi_value_conflicts: list[MultiValueConflict] = Field(default_factory=list)
     clinical_flags: list[ClinicalFlag] = Field(default_factory=list)
     terminal_error_code: str | None = None
     turns: list[TurnTrace]

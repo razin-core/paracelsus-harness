@@ -7,7 +7,7 @@ import itertools
 import json
 import math
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +24,11 @@ from paracelsus_harness.calculators.base import (
 from paracelsus_harness.calculators.dispatch import compute_calculator
 from paracelsus_harness.calculators.registry import CalculatorSpec, get_calculator_spec
 from paracelsus_harness.derivation import DERIVATION_RULES_SHA256
+from paracelsus_harness.guards.confounders import evaluate_confounders
+from paracelsus_harness.guards.grounding import (
+    detect_multi_value_conflicts,
+    detect_panel_alignment_ambiguous,
+)
 from paracelsus_harness.guards.physiology import run_physiology_guard
 from paracelsus_harness.guards.pipeline import run_all_guards
 from paracelsus_harness.guards.units import (
@@ -35,10 +40,12 @@ from paracelsus_harness.models import (
     AbstainReason,
     AnswerBounds,
     ClinicalFlag,
+    ConflictResolution,
     EngineOutput,
     GuardResult,
     GuardViolation,
     MissingCriterionPolicy,
+    MultiValueConflict,
     OutcomeType,
     ParameterSource,
     PartialReason,
@@ -222,7 +229,32 @@ _FLAG_TO_PARTIAL_REASON: dict[str, PartialReason] = {
     "pending_or_unperformed": "pending_or_unperformed",
     "unperformed_or_absent_not_normal": "pending_or_unperformed",
     "observed_vs_derived": "observed_vs_derived",
+    "multi_value_conflict": "multi_value_conflict",
+    "panel_alignment_ambiguous": "panel_alignment_ambiguous",
+    "confounded_by": "confounded_by",
+    "subjective_operator_only": "subjective_operator_only",
 }
+
+_FLAG_TO_ABSTAIN_REASON: dict[str, AbstainReason] = {
+    "qualitative_normal_abstains_numeric": "qualitative_normal",
+    "observed_vs_derived": "observed_vs_derived",
+    "multi_value_conflict": "multi_value_conflict",
+    "panel_alignment_ambiguous": "panel_alignment_ambiguous",
+    "confounded_by": "confounded_by",
+    "subjective_operator_only": "subjective_operator_only",
+}
+
+# Explicit opt-in allowlist for operator_only_subjective=True (PR #54).
+# Objective bedside/exam scales (gcs, centor_mcisaac) are intentionally excluded.
+SUBJECTIVE_OPERATOR_ONLY_FIELDS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("heart_score", "suspicion_history"),
+        ("wells_pe", "pe_most_likely"),
+        ("wells_dvt", "alternative_dx_as_likely"),
+        ("child_pugh", "ascites"),
+        ("child_pugh", "encephalopathy"),
+    }
+)
 
 
 def _resolve_outcome_reasons(
@@ -260,10 +292,9 @@ def _resolve_outcome_reasons(
     for v in violations:
         abstain.add(_VIOLATION_TO_ABSTAIN_REASON.get(v.code, "grounding_violation"))
     for fl in clinical_flags:
-        if fl.flag_code == "qualitative_normal_abstains_numeric":
-            abstain.add("qualitative_normal")
-        elif fl.flag_code == "observed_vs_derived":
-            abstain.add("observed_vs_derived")
+        mapped_abstain = _FLAG_TO_ABSTAIN_REASON.get(fl.flag_code)
+        if mapped_abstain is not None:
+            abstain.add(mapped_abstain)
     if not abstain:
         if unmentioned_fields:
             abstain.add("incomplete_criteria")
@@ -465,6 +496,48 @@ def _compute_partial_bounds(
     return bounds
 
 
+def _compute_conflict_risk_class_invariant(
+    spec: CalculatorSpec,
+    conflict: MultiValueConflict,
+    normalized_params: dict[str, float | int | bool | str],
+    unmentioned_fields: list[str],
+) -> bool:
+    """Return True iff every candidate in ``conflict`` gives the same risk-threshold vector."""
+    if not spec.decision_thresholds or not conflict.candidates:
+        return False
+    other_unmentioned = [f for f in unmentioned_fields if f != conflict.field_name]
+    vectors: set[tuple[bool, ...]] = set()
+    for cand in conflict.candidates:
+        cand_params = dict(normalized_params)
+        cand_params[conflict.field_name] = cand.canonical_value
+        if not other_unmentioned:
+            try:
+                score = float(compute_calculator(spec.slug, cand_params)[0])
+            except (KeyError, ValueError, TypeError):
+                return False
+            sex_key = _resolve_sex_key(cand_params)
+            applicable = [
+                t for t in spec.decision_thresholds if t.sex is None or t.sex == sex_key
+            ]
+            vectors.add(tuple(_meets_threshold(score, t) for t in applicable))
+        else:
+            bounds, _ = _compute_partial_bounds_and_sensitivity(
+                spec, cand_params, other_unmentioned
+            )
+            if bounds is None:
+                return False
+            sex_key = _resolve_sex_key(cand_params)
+            applicable = [
+                t for t in spec.decision_thresholds if t.sex is None or t.sex == sex_key
+            ]
+            vec_min = tuple(_meets_threshold(bounds.min, t) for t in applicable)
+            vec_max = tuple(_meets_threshold(bounds.max, t) for t in applicable)
+            if vec_min != vec_max:
+                return False
+            vectors.add(vec_min)
+    return len(vectors) == 1
+
+
 _GATE1_FLAG_CODES: frozenset[str] = frozenset(
     {
         "documented_assumption",
@@ -475,6 +548,9 @@ _GATE1_FLAG_CODES: frozenset[str] = frozenset(
         "pending_or_unperformed",
         "unperformed_or_absent_not_normal",
         "qualitative_normal_abstains_numeric",
+        "multi_value_conflict",
+        "panel_alignment_ambiguous",
+        "subjective_operator_only",
     }
 )
 
@@ -662,6 +738,8 @@ class ParacelsusEngine:
         mode: SchemaMode = "run",
         max_tokens: int = 2048,
         abstain_on_incomplete: bool | None = None,
+        strict_confounders: bool = False,
+        operator_only_subjective: bool = False,
         on_turn_progress: Callable[[dict[str, Any]], None] | None = None,
     ) -> EngineOutput:
         """Execute Turn 0 -> Verify -> Targeted Repair (K=2) -> ANSWERED / ABSTAIN."""
@@ -682,6 +760,7 @@ class ParacelsusEngine:
 
         turns: list[TurnTrace] = []
         last_guard: GuardResult | None = None
+        last_multi_value_conflicts: list[MultiValueConflict] = []
         last_server_version: str | None = None
         effective_model_sha256: str | None = self.gguf_sha256
         terminal_error_code: str | None = None
@@ -786,7 +865,164 @@ class ParacelsusEngine:
                     missing_criterion_policy=missing_criterion_policy,
                 )
 
+            # PR #54: Narrow panel_alignment_ambiguous check (k != m explicit slash panels)
+            turn_panel_flags = detect_panel_alignment_ambiguous(
+                spec,
+                patient_note,
+                guard_result.normalized_params,
+                guard_result.verified_spans,
+            )
+            panel_terminal_abstain = False
+            if turn_panel_flags:
+                p_norm = dict(guard_result.normalized_params)
+                p_unm = list(guard_result.unmentioned_fields)
+                p_flags = list(guard_result.clinical_flags)
+                p_viols = list(guard_result.violations)
+                existing_pf = {(fl.field_name, fl.flag_code) for fl in p_flags}
+                for pf in turn_panel_flags:
+                    if (pf.field_name, pf.flag_code) not in existing_pf:
+                        p_flags.append(pf)
+                        existing_pf.add((pf.field_name, pf.flag_code))
+                    p_norm.pop(pf.field_name, None)
+                    if (spec.slug, pf.field_name) in DISCRETE_NUMERIC_BOUND_PROBES:
+                        if pf.field_name not in p_unm:
+                            p_unm.append(pf.field_name)
+                        p_viols = [
+                            v
+                            for v in p_viols
+                            if v.field_name != pf.field_name
+                        ]
+                    else:
+                        panel_terminal_abstain = True
+                p_st, p_passed = compute_guard_status(p_viols, bool(p_flags))
+                if panel_terminal_abstain:
+                    p_passed = False
+                    p_st = "ABSTAIN_MISSING"
+                guard_result = guard_result.model_copy(
+                    update={
+                        "status": p_st,
+                        "passed": p_passed,
+                        "normalized_params": p_norm,
+                        "unmentioned_fields": p_unm,
+                        "violations": p_viols,
+                        "clinical_flags": p_flags,
+                    }
+                )
+
+            # PR #54: Intra-note multi_value_conflict check (canonical post-Gate-2)
+            turn_mv_conflicts: list[MultiValueConflict] = []
+            mv_terminal_abstain = False
+            if guard_result.passed:
+                raw_conflicts = detect_multi_value_conflicts(
+                    spec,
+                    patient_note,
+                    guard_result.normalized_params,
+                    guard_result.verified_spans,
+                    temporal_mode=temporal_mode,
+                    raw_parameters=effective_parameters,
+                )
+                if raw_conflicts:
+                    c_norm = dict(guard_result.normalized_params)
+                    c_unm = list(guard_result.unmentioned_fields)
+                    c_flags = list(guard_result.clinical_flags)
+                    existing_cf = {(fl.field_name, fl.flag_code) for fl in c_flags}
+                    for conf in raw_conflicts:
+                        c_norm.pop(conf.field_name, None)
+                        if conf.field_name not in c_unm:
+                            c_unm.append(conf.field_name)
+                    for conf in raw_conflicts:
+                        rci = _compute_conflict_risk_class_invariant(
+                            spec, conf, c_norm, c_unm
+                        )
+                        enriched_conf = conf.model_copy(
+                            update={"risk_class_invariant": rci}
+                        )
+                        turn_mv_conflicts.append(enriched_conf)
+                        if (conf.field_name, "multi_value_conflict") not in existing_cf:
+                            c_flags.append(
+                                ClinicalFlag(
+                                    field_name=conf.field_name,
+                                    analyte_id=conf.analyte_id,
+                                    flag_code="multi_value_conflict",
+                                    severity="warning",
+                                    message=(
+                                        f"Conflicting intra-note values detected for "
+                                        f"'{conf.field_name}' ({len(conf.candidates)} candidates); "
+                                        "requires structured operator resolution."
+                                    ),
+                                )
+                            )
+                            existing_cf.add((conf.field_name, "multi_value_conflict"))
+                    can_partial = False
+                    if spec.category == "score":
+                        probe_b, _ = _compute_partial_bounds_and_sensitivity(
+                            spec, c_norm, c_unm
+                        )
+                        can_partial = probe_b is not None
+                    if not can_partial:
+                        mv_terminal_abstain = True
+                    c_st, c_passed = compute_guard_status(
+                        guard_result.violations, bool(c_flags)
+                    )
+                    if mv_terminal_abstain:
+                        c_passed = False
+                        c_st = "ABSTAIN_MISSING"
+                    guard_result = guard_result.model_copy(
+                        update={
+                            "status": c_st,
+                            "passed": c_passed,
+                            "normalized_params": c_norm,
+                            "unmentioned_fields": c_unm,
+                            "clinical_flags": c_flags,
+                        }
+                    )
+
+            # PR #54: Opt-in operator_only_subjective policy
+            if operator_only_subjective and guard_result.passed:
+                s_norm = dict(guard_result.normalized_params)
+                s_unm = list(guard_result.unmentioned_fields)
+                s_flags = list(guard_result.clinical_flags)
+                existing_sf = {(fl.field_name, fl.flag_code) for fl in s_flags}
+                subj_changed = False
+                for policy in spec.fields:
+                    if (spec.slug, policy.name) in SUBJECTIVE_OPERATOR_ONLY_FIELDS:
+                        if policy.name in s_norm:
+                            s_norm.pop(policy.name, None)
+                            subj_changed = True
+                        if policy.name not in s_unm:
+                            s_unm.append(policy.name)
+                            subj_changed = True
+                        if (policy.name, "subjective_operator_only") not in existing_sf:
+                            s_flags.append(
+                                ClinicalFlag(
+                                    field_name=policy.name,
+                                    analyte_id=policy.analyte_id or policy.name,
+                                    flag_code="subjective_operator_only",
+                                    severity="warning",
+                                    message=(
+                                        f"Subjective field '{policy.name}' withheld for "
+                                        "clinician confirmation (operator_only_subjective=True)."
+                                    ),
+                                )
+                            )
+                            existing_sf.add((policy.name, "subjective_operator_only"))
+                            subj_changed = True
+                if subj_changed:
+                    s_st, s_passed = compute_guard_status(
+                        guard_result.violations, bool(s_flags)
+                    )
+                    guard_result = guard_result.model_copy(
+                        update={
+                            "status": s_st,
+                            "passed": s_passed,
+                            "normalized_params": s_norm,
+                            "unmentioned_fields": s_unm,
+                            "clinical_flags": s_flags,
+                        }
+                    )
+
             last_guard = guard_result
+            last_multi_value_conflicts = turn_mv_conflicts
 
             # Freeze every field that passed Gates 1-3 with zero violations on this turn.
             # S-06: also exclude cross-field related_fields (e.g. 'dbp' for 'sbp <= dbp')
@@ -862,6 +1098,8 @@ class ParacelsusEngine:
                 and not is_terminal_adapter_error
                 and not is_confirmed_missing
                 and not is_terminal_applicability
+                and not panel_terminal_abstain
+                and not mv_terminal_abstain
                 and not is_stalled_repeat
                 and not is_repeated_violation
                 and turn_index < self.max_repair_turns
@@ -912,6 +1150,27 @@ class ParacelsusEngine:
                     has_unfillable_fields=unfillable_fields,
                 )
                 all_flags: list[ClinicalFlag] = list(guard_result.clinical_flags)
+                existing_flag_keys = {(fl.field_name, fl.flag_code) for fl in all_flags}
+                confounder_flags = evaluate_confounders(
+                    spec, patient_note, guard_result.normalized_params
+                )
+                for cfl in confounder_flags:
+                    if (cfl.field_name, cfl.flag_code) not in existing_flag_keys:
+                        all_flags.append(cfl)
+                        existing_flag_keys.add((cfl.field_name, cfl.flag_code))
+
+                if strict_confounders and confounder_flags:
+                    if spec.category == "score":
+                        probe_cb, _ = _compute_partial_bounds_and_sensitivity(
+                            spec,
+                            guard_result.normalized_params,
+                            guard_result.unmentioned_fields,
+                        )
+                        outcome = "PARTIAL" if probe_cb is not None else "ABSTAIN"
+                    else:
+                        outcome = "ABSTAIN"
+                    completeness = "incomplete"
+
                 calculated_answer: float | int | None = None
                 provisional_answer: float | int | None = None
                 answer_bounds: AnswerBounds | None = None
@@ -975,6 +1234,7 @@ class ParacelsusEngine:
                     z_model_calculated_answer=turn0_z_answer,
                     unmentioned_fields=list(guard_result.unmentioned_fields),
                     parameter_provenance=param_prov,
+                    multi_value_conflicts=list(turn_mv_conflicts),
                     clinical_flags=all_flags,
                     turns=turns,
                 )
@@ -982,6 +1242,8 @@ class ParacelsusEngine:
             if (
                 is_terminal_adapter_error
                 or is_confirmed_missing
+                or panel_terminal_abstain
+                or mv_terminal_abstain
                 or is_stalled_repeat
                 or is_repeated_violation
                 or feedback is None
@@ -1033,6 +1295,7 @@ class ParacelsusEngine:
                 last_guard.normalized_params if last_guard else {},
                 final_unmentioned,
             ),
+            multi_value_conflicts=list(last_multi_value_conflicts),
             clinical_flags=final_flags,
             terminal_error_code=terminal_error_code,
             turns=turns,
@@ -1047,6 +1310,8 @@ class ParacelsusEngine:
         abstain_on_incomplete: bool | None = None,
         assume_canonical_units: bool = False,
         patient_note: str | None = None,
+        conflict_resolutions: Sequence[ConflictResolution] | None = None,
+        strict_confounders: bool = False,
     ) -> EngineOutput:
         """Deterministically complete a PARTIAL or ABSTAIN output using clinician-supplied values.
 
@@ -1059,6 +1324,75 @@ class ParacelsusEngine:
         last_turn = previous_output.turns[-1]
         base_guard = last_turn.guard_result
 
+        effective_op_inputs: dict[str, Any] = dict(operator_inputs)
+        updated_mv_conflicts: list[MultiValueConflict] = [
+            c.model_copy(deep=True) for c in previous_output.multi_value_conflicts
+        ]
+        resolved_conflict_fields: set[str] = set()
+
+        for raw_res in conflict_resolutions or ():
+            res = (
+                raw_res
+                if isinstance(raw_res, ConflictResolution)
+                else ConflictResolution.model_validate(raw_res)
+            )
+            if res.field_name not in spec.field_map:
+                raise ValueError(
+                    f"Unknown field {res.field_name!r} in conflict_resolutions "
+                    f"for calculator '{spec.slug}'."
+                )
+            matched = False
+            for mv_conf in updated_mv_conflicts:
+                if mv_conf.field_name != res.field_name:
+                    continue
+                for cand in mv_conf.candidates:
+                    if cand.candidate_id == res.candidate_id:
+                        mv_conf.resolved_candidate_id = res.candidate_id
+                        mv_conf.resolution_reason = res.reason
+                        effective_op_inputs[res.field_name] = {
+                            "value": cand.canonical_value,
+                            "unit": cand.canonical_unit,
+                        }
+                        resolved_conflict_fields.add(res.field_name)
+                        matched = True
+                        break
+                if matched:
+                    break
+
+            if not matched:
+                for d_conf in previous_output.derivation_conflicts:
+                    if d_conf.field_name != res.field_name:
+                        continue
+                    policy = spec.field_map[res.field_name]
+                    if res.candidate_id in {"observed", f"{d_conf.field_name}:observed"}:
+                        if policy.field_kind == "numeric_measurement":
+                            effective_op_inputs[res.field_name] = {
+                                "value": d_conf.observed_value,
+                                "unit": d_conf.observed_unit or policy.canonical_unit,
+                            }
+                        else:
+                            effective_op_inputs[res.field_name] = d_conf.observed_value
+                        resolved_conflict_fields.add(res.field_name)
+                        matched = True
+                        break
+                    if res.candidate_id in {"derived", f"{d_conf.field_name}:derived"}:
+                        if policy.field_kind == "numeric_measurement":
+                            effective_op_inputs[res.field_name] = {
+                                "value": d_conf.derived_value,
+                                "unit": d_conf.derived_unit or policy.canonical_unit,
+                            }
+                        else:
+                            effective_op_inputs[res.field_name] = d_conf.derived_value
+                        resolved_conflict_fields.add(res.field_name)
+                        matched = True
+                        break
+
+            if not matched:
+                raise ValueError(
+                    f"Unknown candidate_id {res.candidate_id!r} for conflict on field "
+                    f"{res.field_name!r} in calculator '{spec.slug}'."
+                )
+
         base_params = dict(base_guard.normalized_params)
         base_unmentioned = list(base_guard.unmentioned_fields)
         unmentioned_set = set(base_unmentioned)
@@ -1070,9 +1404,10 @@ class ParacelsusEngine:
             unmentioned_set
             | {f.name for f in spec.fields if f.name not in base_params}
             | violated_fields
+            | resolved_conflict_fields
         )
 
-        for field_name in operator_inputs:
+        for field_name in effective_op_inputs:
             if field_name not in spec.field_map:
                 raise ValueError(f"Unknown field {field_name!r} for calculator '{spec.slug}'.")
             if field_name not in missing_or_unmentioned and not allow_overwrite_grounded:
@@ -1081,7 +1416,7 @@ class ParacelsusEngine:
                     "pass allow_overwrite_grounded=True to override."
                 )
 
-        superseded_fields = set(operator_inputs.keys())
+        superseded_fields = set(effective_op_inputs.keys())
         violations: list[GuardViolation] = [
             v
             for v in base_guard.violations
@@ -1091,7 +1426,7 @@ class ParacelsusEngine:
         ]
 
         op_numeric_raw: dict[str, Any] = {}
-        for field_name, raw_val in operator_inputs.items():
+        for field_name, raw_val in effective_op_inputs.items():
             num_payload, direct_val, err = _normalize_operator_entry(
                 spec,
                 field_name,
@@ -1174,7 +1509,11 @@ class ParacelsusEngine:
                         related_fields=["rr_interval"],
                     )
                 )
+        unresolved_mv = [c for c in updated_mv_conflicts if c.resolved_candidate_id is None]
         final_status, final_passed = compute_guard_status(final_violations, bool(g3.clinical_flags))
+        if unresolved_mv and spec.category == "formula":
+            final_passed = False
+            final_status = "ABSTAIN_MISSING"
         final_guard = GuardResult(
             status=final_status,
             passed=final_passed,
@@ -1186,12 +1525,24 @@ class ParacelsusEngine:
             age_profile=g3.age_profile,
         )
 
+        resume_payload: dict[str, Any] = {
+            "operator_inputs": _sanitize_json_payload(dict(effective_op_inputs))
+        }
+        if conflict_resolutions:
+            resume_payload["conflict_resolutions"] = [
+                (
+                    r.model_dump(mode="json")
+                    if isinstance(r, ConflictResolution)
+                    else ConflictResolution.model_validate(r).model_dump(mode="json")
+                )
+                for r in conflict_resolutions
+            ]
         resume_trace = TurnTrace(
             turn_index=len(previous_output.turns),
             prompt_sha256_prefix=last_turn.prompt_sha256_prefix,
             raw_response_text="[operator_resume]",
             valid_json=True,
-            parsed_payload={"operator_inputs": _sanitize_json_payload(dict(operator_inputs))},
+            parsed_payload=resume_payload,
             guard_result=final_guard,
             repair_feedback_sent=None,
             metrics=_zero_turn_metrics(),
@@ -1201,7 +1552,7 @@ class ParacelsusEngine:
         param_prov: dict[str, ParameterSource] = dict(previous_output.parameter_provenance)
         if not param_prov:
             param_prov = _build_initial_provenance(base_guard.normalized_params, base_unmentioned)
-        for field_name in operator_inputs:
+        for field_name in effective_op_inputs:
             if field_name in final_guard.normalized_params:
                 param_prov[field_name] = "operator_supplied"
 
@@ -1224,6 +1575,17 @@ class ParacelsusEngine:
         )
 
         all_flags = list(final_guard.clinical_flags)
+        if patient_note is not None and final_guard.passed:
+            existing_fkeys = {(fl.field_name, fl.flag_code) for fl in all_flags}
+            conf_flags = evaluate_confounders(spec, patient_note, final_guard.normalized_params)
+            for cfl in conf_flags:
+                if (cfl.field_name, cfl.flag_code) not in existing_fkeys:
+                    all_flags.append(cfl)
+                    existing_fkeys.add((cfl.field_name, cfl.flag_code))
+            if strict_confounders and conf_flags:
+                outcome = "ABSTAIN" if spec.category == "formula" else "PARTIAL"
+                completeness = "incomplete"
+
         calculated_answer: float | int | None = None
         provisional_answer: float | int | None = None
         answer_bounds: AnswerBounds | None = None
@@ -1282,6 +1644,7 @@ class ParacelsusEngine:
             z_model_calculated_answer=previous_output.z_model_calculated_answer,
             unmentioned_fields=list(final_guard.unmentioned_fields),
             parameter_provenance=param_prov,
+            multi_value_conflicts=updated_mv_conflicts,
             clinical_flags=all_flags,
             turns=all_turns,
         )
@@ -1311,6 +1674,10 @@ _REDACT_ALLOWLIST_SCALAR_KEYS: frozenset[str] = frozenset(
         "rule_id",
         "observed_unit",
         "derived_unit",
+        "candidate_id",
+        "temporal_hint",
+        "resolved_candidate_id",
+        "resolution_reason",
     }
 )
 
