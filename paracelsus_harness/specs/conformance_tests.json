@@ -3254,5 +3254,272 @@
     ],
     "expected_flag_codes": [],
     "expected_answer": null
+  },
+  {
+    "id": "meld_3_0_01_female_happy_si",
+    "calculator_id": "meld_3_0",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "benchmark_zero_fill",
+    "note_excerpt": "54-year-old female with cirrhosis. Total bilirubin 3.5 mg/dL, sodium 130 mEq/L, INR 1.8, serum creatinine 2.2 mg/dL, albumin 2.6 g/dL.",
+    "mock_extraction": {
+      "sex": {
+        "status": "present",
+        "raw_quote": "female",
+        "value": "Female"
+      },
+      "bilirubin": {
+        "status": "present",
+        "raw_quote": "bilirubin 3.5 mg/dL",
+        "value": 3.5,
+        "unit": "mg/dL"
+      },
+      "sodium": {
+        "status": "present",
+        "raw_quote": "sodium 130 mEq/L",
+        "value": 130.0,
+        "unit": "mEq/L"
+      },
+      "inr": {
+        "status": "present",
+        "raw_quote": "INR 1.8",
+        "value": 1.8,
+        "unit": null
+      },
+      "creatinine": {
+        "status": "present",
+        "raw_quote": "creatinine 2.2 mg/dL",
+        "value": 2.2,
+        "unit": "mg/dL"
+      },
+      "albumin": {
+        "status": "present",
+        "raw_quote": "albumin 2.6 g/dL",
+        "value": 2.6,
+        "unit": "g/dL"
+      },
+      "dialysis_twice_past_week": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "cvvhd_24h_past_week": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      }
+    },
+    "expected_gate_status": "PASS_WITH_FLAGS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [
+      "documented_assumption"
+    ],
+    "expected_answer": 31
+  },
+  {
+    "id": "meld_3_0_02_male_dialysis_cr_cap_3",
+    "calculator_id": "meld_3_0",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "strict_clinical",
+    "note_excerpt": "60-year-old male on hemodialysis twice in the past week (no CVVHD). Bilirubin 2.0 mg/dL, sodium 134 mEq/L, INR 1.5, creatinine 1.4 mg/dL, albumin 3.0 g/dL.",
+    "mock_extraction": {
+      "sex": {
+        "status": "present",
+        "raw_quote": "male",
+        "value": "Male"
+      },
+      "bilirubin": {
+        "status": "present",
+        "raw_quote": "Bilirubin 2.0 mg/dL",
+        "value": 2.0,
+        "unit": "mg/dL"
+      },
+      "sodium": {
+        "status": "present",
+        "raw_quote": "sodium 134 mEq/L",
+        "value": 134.0,
+        "unit": "mEq/L"
+      },
+      "inr": {
+        "status": "present",
+        "raw_quote": "INR 1.5",
+        "value": 1.5,
+        "unit": null
+      },
+      "creatinine": {
+        "status": "present",
+        "raw_quote": "creatinine 1.4 mg/dL",
+        "value": 1.4,
+        "unit": "mg/dL"
+      },
+      "albumin": {
+        "status": "present",
+        "raw_quote": "albumin 3.0 g/dL",
+        "value": 3.0,
+        "unit": "g/dL"
+      },
+      "dialysis_twice_past_week": {
+        "status": "present",
+        "raw_quote": "hemodialysis twice in the past week",
+        "value": true
+      },
+      "cvvhd_24h_past_week": {
+        "status": "absent",
+        "raw_quote": "no CVVHD",
+        "value": false
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 27
+  },
+  {
+    "id": "a_a_gradient_01_room_air_happy",
+    "calculator_id": "a_a_gradient",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "strict_clinical",
+    "note_excerpt": "Patient on room air. ABG: PaO2 85 mmHg, PaCO2 40 mmHg.",
+    "mock_extraction": {
+      "fio2": {
+        "status": "present",
+        "raw_quote": "room air",
+        "value": 21.0,
+        "unit": "%"
+      },
+      "pao2": {
+        "status": "present",
+        "raw_quote": "PaO2 85 mmHg",
+        "value": 85.0,
+        "unit": "mmHg"
+      },
+      "paco2": {
+        "status": "present",
+        "raw_quote": "PaCO2 40 mmHg",
+        "value": 40.0,
+        "unit": "mmHg"
+      },
+      "atmospheric_pressure": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 14.73
+  },
+  {
+    "id": "a_a_gradient_02_reject_o2_flow_rate",
+    "calculator_id": "a_a_gradient",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "strict_clinical",
+    "note_excerpt": "Patient on 2 L/min NC. ABG: PaO2 85 mmHg, PaCO2 40 mmHg.",
+    "mock_extraction": {
+      "fio2": {
+        "status": "present",
+        "raw_quote": "2 L/min NC",
+        "value": 28.0,
+        "unit": "%"
+      },
+      "pao2": {
+        "status": "present",
+        "raw_quote": "PaO2 85 mmHg",
+        "value": 85.0,
+        "unit": "mmHg"
+      },
+      "paco2": {
+        "status": "present",
+        "raw_quote": "PaCO2 40 mmHg",
+        "value": 40.0,
+        "unit": "mmHg"
+      },
+      "atmospheric_pressure": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      }
+    },
+    "expected_gate_status": "REJECT_REPAIRABLE",
+    "expected_violation_codes": [
+      "unknown_or_incompatible_unit"
+    ],
+    "expected_flag_codes": [],
+    "expected_answer": null
+  },
+  {
+    "id": "anc_01_segs_plus_bands_happy",
+    "calculator_id": "anc",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "strict_clinical",
+    "note_excerpt": "CBC: WBC 4.0 10^9/L, segmented neutrophils 40%, bands 10%.",
+    "mock_extraction": {
+      "wbc": {
+        "status": "present",
+        "raw_quote": "WBC 4.0 10^9/L",
+        "value": 4.0,
+        "unit": "10^9/L"
+      },
+      "neutrophils_percent": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "segmented_neutrophils_percent": {
+        "status": "present",
+        "raw_quote": "segmented neutrophils 40%",
+        "value": 40.0,
+        "unit": "%"
+      },
+      "bands_percent": {
+        "status": "present",
+        "raw_quote": "bands 10%",
+        "value": 10.0,
+        "unit": "%"
+      }
+    },
+    "expected_gate_status": "PASS",
+    "expected_violation_codes": [],
+    "expected_flag_codes": [],
+    "expected_answer": 2.0
+  },
+  {
+    "id": "anc_02_missing_bands_fail_closed",
+    "calculator_id": "anc",
+    "temporal_mode": "admission_baseline",
+    "missing_criterion_policy": "strict_clinical",
+    "note_excerpt": "ОАК: лейкоциты 3.0 x10^9/L, сегментоядерные 30%, палочкоядерные 12%.",
+    "mock_extraction": {
+      "wbc": {
+        "status": "present",
+        "raw_quote": "лейкоциты 3.0 x10^9/L",
+        "value": 3.0,
+        "unit": "10^9/L"
+      },
+      "neutrophils_percent": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      },
+      "segmented_neutrophils_percent": {
+        "status": "present",
+        "raw_quote": "сегментоядерные 30%",
+        "value": 30.0,
+        "unit": "%"
+      },
+      "bands_percent": {
+        "status": "not_mentioned",
+        "raw_quote": null,
+        "value": null
+      }
+    },
+    "expected_gate_status": "ABSTAIN_MISSING",
+    "expected_violation_codes": [
+      "missing_required"
+    ],
+    "expected_flag_codes": [
+      "missing_bands"
+    ],
+    "expected_answer": null
   }
 ]

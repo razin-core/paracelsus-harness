@@ -1509,6 +1509,28 @@ class ParacelsusEngine:
                         related_fields=["rr_interval"],
                     )
                 )
+        if spec.slug == "anc":
+            if (
+                "neutrophils_percent" not in g3.normalized_params
+                and "segmented_neutrophils_percent" not in g3.normalized_params
+                and not any(
+                    v.field_name
+                    in {"neutrophils_percent", "segmented_neutrophils_percent"}
+                    for v in final_violations
+                )
+            ):
+                final_violations.append(
+                    GuardViolation(
+                        gate="grounding_guard",
+                        field_name="neutrophils_percent",
+                        code="missing_required",
+                        message=(
+                            "Calculator 'anc' requires either 'neutrophils_percent' or "
+                            "'segmented_neutrophils_percent' (both are missing)."
+                        ),
+                        related_fields=["segmented_neutrophils_percent"],
+                    )
+                )
         unresolved_mv = [c for c in updated_mv_conflicts if c.resolved_candidate_id is None]
         final_status, final_passed = compute_guard_status(final_violations, bool(g3.clinical_flags))
         if unresolved_mv and spec.category == "formula":
@@ -1583,7 +1605,15 @@ class ParacelsusEngine:
                     all_flags.append(cfl)
                     existing_fkeys.add((cfl.field_name, cfl.flag_code))
             if strict_confounders and conf_flags:
-                outcome = "ABSTAIN" if spec.category == "formula" else "PARTIAL"
+                if spec.category == "score":
+                    probe_cb, _ = _compute_partial_bounds_and_sensitivity(
+                        spec,
+                        final_guard.normalized_params,
+                        final_guard.unmentioned_fields,
+                    )
+                    outcome = "PARTIAL" if probe_cb is not None else "ABSTAIN"
+                else:
+                    outcome = "ABSTAIN"
                 completeness = "incomplete"
 
         calculated_answer: float | int | None = None
@@ -1619,6 +1649,18 @@ class ParacelsusEngine:
             all_flags,
         )
 
+        kept_derived_params = [
+            dp.model_copy(deep=True)
+            for dp in previous_output.derived_parameters
+            if dp.field_name not in effective_op_inputs
+        ]
+        kept_deriv_conflicts = [
+            dc.model_copy(deep=True)
+            for dc in previous_output.derivation_conflicts
+            if dc.field_name not in resolved_conflict_fields
+            and dc.field_name not in effective_op_inputs
+        ]
+
         return EngineOutput(
             regulatory_disclaimer=previous_output.regulatory_disclaimer,
             provenance=previous_output.provenance.model_copy(
@@ -1644,6 +1686,8 @@ class ParacelsusEngine:
             z_model_calculated_answer=previous_output.z_model_calculated_answer,
             unmentioned_fields=list(final_guard.unmentioned_fields),
             parameter_provenance=param_prov,
+            derived_parameters=kept_derived_params,
+            derivation_conflicts=kept_deriv_conflicts,
             multi_value_conflicts=updated_mv_conflicts,
             clinical_flags=all_flags,
             turns=all_turns,

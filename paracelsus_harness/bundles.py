@@ -178,6 +178,7 @@ CANONICAL_SCALAR_CONCEPTS: tuple[CanonicalScalarConcept, ...] = (
             ("cockcroft_gault_crcl", "sex"),
             ("free_water_deficit", "sex"),
             ("glasgow_blatchford", "sex"),
+            ("meld_3_0", "sex"),
         ),
     ),
     CanonicalScalarConcept(
@@ -273,6 +274,7 @@ CANONICAL_SCALAR_CONCEPTS: tuple[CanonicalScalarConcept, ...] = (
             ("ckd_epi_2021_cr", "creatinine"),
             ("cockcroft_gault_crcl", "creatinine"),
             ("fena", "creatinine"),
+            ("meld_3_0", "creatinine"),
             ("meld_na_2016", "creatinine"),
         ),
     ),
@@ -289,6 +291,7 @@ CANONICAL_SCALAR_CONCEPTS: tuple[CanonicalScalarConcept, ...] = (
             ("delta_gap", "sodium"),
             ("fena", "sodium"),
             ("free_water_deficit", "sodium"),
+            ("meld_3_0", "sodium"),
             ("meld_na_2016", "sodium"),
             ("serum_osmolality", "sodium"),
         ),
@@ -325,6 +328,7 @@ CANONICAL_SCALAR_CONCEPTS: tuple[CanonicalScalarConcept, ...] = (
             ("albumin_corrected_anion_gap", "albumin"),
             ("child_pugh", "albumin"),
             ("corrected_calcium", "albumin"),
+            ("meld_3_0", "albumin"),
         ),
     ),
     CanonicalScalarConcept(
@@ -332,7 +336,11 @@ CANONICAL_SCALAR_CONCEPTS: tuple[CanonicalScalarConcept, ...] = (
         value_type="float",
         canonical_unit="mg/dL",
         analyte_id="bilirubin",
-        mappings=(("child_pugh", "bilirubin"), ("meld_na_2016", "bilirubin")),
+        mappings=(
+            ("child_pugh", "bilirubin"),
+            ("meld_3_0", "bilirubin"),
+            ("meld_na_2016", "bilirubin"),
+        ),
     ),
     CanonicalScalarConcept(
         concept_id="platelets",
@@ -350,7 +358,11 @@ CANONICAL_SCALAR_CONCEPTS: tuple[CanonicalScalarConcept, ...] = (
         value_type="float",
         canonical_unit="dimensionless",
         analyte_id="inr",
-        mappings=(("child_pugh", "inr"), ("meld_na_2016", "inr")),
+        mappings=(
+            ("child_pugh", "inr"),
+            ("meld_3_0", "inr"),
+            ("meld_na_2016", "inr"),
+        ),
     ),
     CanonicalScalarConcept(
         concept_id="bun",
@@ -394,6 +406,41 @@ CANONICAL_SCALAR_CONCEPTS: tuple[CanonicalScalarConcept, ...] = (
         canonical_unit="s",
         analyte_id="rr_interval",
         mappings=(("qtc_bazett", "rr_interval"), ("qtc_fridericia", "rr_interval")),
+    ),
+    CanonicalScalarConcept(
+        concept_id="pao2",
+        value_type="float",
+        canonical_unit="mmHg",
+        analyte_id="pao2",
+        mappings=(("a_a_gradient", "pao2"), ("pao2_fio2", "pao2")),
+    ),
+    CanonicalScalarConcept(
+        concept_id="fio2",
+        value_type="float",
+        canonical_unit="fraction",
+        analyte_id="fio2",
+        mappings=(("a_a_gradient", "fio2"), ("pao2_fio2", "fio2")),
+    ),
+    CanonicalScalarConcept(
+        concept_id="paco2",
+        value_type="float",
+        canonical_unit="mmHg",
+        analyte_id="paco2",
+        mappings=(("a_a_gradient", "paco2"), ("sirs", "paco2")),
+    ),
+    CanonicalScalarConcept(
+        concept_id="wbc",
+        value_type="float",
+        canonical_unit="10^9/L",
+        analyte_id="wbc",
+        mappings=(("anc", "wbc"), ("sirs", "wbc")),
+    ),
+    CanonicalScalarConcept(
+        concept_id="bands_percent",
+        value_type="float",
+        canonical_unit="%",
+        analyte_id="bands_percent",
+        mappings=(("anc", "bands_percent"), ("sirs", "bands_percent")),
     ),
 )
 
@@ -1032,7 +1079,7 @@ def apply_bundle_derivations(
                     quotes = sorted(
                         set(obs_quotes.get("weight", []) + obs_quotes.get("height", []))
                     )
-                    if "bmi" in explicit_observed:
+                    if "bmi" in explicit_observed and "bmi" not in resolved_deriv_set:
                         obs_bmi, obs_bmi_u = explicit_observed["bmi"]
                         is_conf, tol = is_observed_vs_derived_conflict(obs_bmi, bmi_val)
                         if is_conf:
@@ -1105,7 +1152,7 @@ def apply_bundle_derivations(
                     quotes = sorted(
                         set(obs_quotes.get("sbp", []) + obs_quotes.get("dbp", []))
                     )
-                    if "map" in explicit_observed:
+                    if "map" in explicit_observed and "map" not in resolved_deriv_set:
                         obs_map, obs_map_u = explicit_observed["map"]
                         is_conf, tol = is_observed_vs_derived_conflict(obs_map, map_val)
                         if is_conf:

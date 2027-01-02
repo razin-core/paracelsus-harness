@@ -1010,5 +1010,5 @@ def test_metamorphic_gate_matrix_under_one_second() -> None:
 
 
 def test_pr54_version_pins() -> None:
-    assert __version__ == "0.5.4"
-    assert GUARD_VERSION == "0.4.0"
+    assert tuple(int(p) for p in __version__.split(".")[:3]) >= (0, 5, 4)
+    assert tuple(int(p) for p in GUARD_VERSION.split(".")[:3]) >= (0, 4, 0)

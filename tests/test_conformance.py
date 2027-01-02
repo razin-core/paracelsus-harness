@@ -16,7 +16,7 @@ VECTORS: list[dict[str, Any]] = load_spec_json("conformance_tests.json")
 
 def test_calculator_dispatch_matches_registry_one_to_one() -> None:
     assert set(CALCULATOR_DISPATCH.keys()) == set(list_calculator_slugs())
-    assert len(CALCULATOR_DISPATCH) == 39
+    assert len(CALCULATOR_DISPATCH) == 42
 
 
 def test_conformance_suite_has_minimum_60_vectors() -> None:
@@ -25,7 +25,7 @@ def test_conformance_suite_has_minimum_60_vectors() -> None:
     for vec in VECTORS:
         cid = vec["calculator_id"]
         by_calc[cid] = by_calc.get(cid, 0) + 1
-    assert len(by_calc) == 20
+    assert len(by_calc) == 23
     assert all(count >= 1 for count in by_calc.values())
 
 

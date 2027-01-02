@@ -149,7 +149,21 @@ _EXTRA_MED_NEG_RIGHT_RE = re.compile(
 )
 
 
-def _has_affirmative_term(text: str, pattern: re.Pattern[str]) -> str | None:
+_BMI_BIRTH_HISTORY_RE = re.compile(
+    r"(?<![a-zа-яёіїєґ])(?:"
+    r"born\s+(?:at|prematurely)|birth\s+at|history\s+of\s+premature|"
+    r"народив\w*[^.;!?\n]{0,30}тижн\w*|родил\w*[^.;!?\n]{0,30}недел\w*"
+    r")(?![a-zа-яёіїєґ])",
+    re.IGNORECASE,
+)
+
+
+def _has_affirmative_term(
+    text: str,
+    pattern: re.Pattern[str],
+    *,
+    exclude_left_pattern: re.Pattern[str] | None = None,
+) -> str | None:
     """Return first matched non-negated confounder term in text, or None."""
     if not text:
         return None
@@ -160,6 +174,11 @@ def _has_affirmative_term(text: str, pattern: re.Pattern[str]) -> str | None:
         right = right_sentence_window(low, match.end(), max_chars=50)
         left_clause = re.split(r"[,;]", left)[-1]
         right_clause = re.split(r"[,;]", right)[0]
+
+        if exclude_left_pattern is not None and exclude_left_pattern.search(
+            f"{left}{term}"
+        ):
+            continue
 
         if has_negation_without_override(
             f"{left}{term}", norm_quote=term, right_window=right
@@ -238,7 +257,11 @@ def evaluate_confounders(
             )
 
     elif spec.slug == "bmi":
-        hit = _has_affirmative_term(patient_note, _BMI_CONFOUNDER_RE)
+        hit = _has_affirmative_term(
+            patient_note,
+            _BMI_CONFOUNDER_RE,
+            exclude_left_pattern=_BMI_BIRTH_HISTORY_RE,
+        )
         if hit is not None:
             flags.append(
                 ClinicalFlag(

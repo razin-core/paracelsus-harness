@@ -370,6 +370,7 @@
             "років",
             "рік",
             "роки",
+            "року",
             "р."
           ],
           "scale": 1.0,
@@ -1070,9 +1071,79 @@
           "aliases": [
             "%",
             "percent",
-            "pct"
+            "pct",
+            "відсотків",
+            "відсотки",
+            "процентов",
+            "процента"
           ],
           "scale": 1.0,
+          "offset": 0.0
+        }
+      }
+    },
+    "neutrophils_percent": {
+      "canonical_unit": "%",
+      "conversions": {
+        "%": {
+          "aliases": [
+            "%",
+            "percent",
+            "pct",
+            "відсотків",
+            "відсотки",
+            "процентов",
+            "процента"
+          ],
+          "scale": 1.0,
+          "offset": 0.0
+        }
+      }
+    },
+    "segmented_neutrophils_percent": {
+      "canonical_unit": "%",
+      "conversions": {
+        "%": {
+          "aliases": [
+            "%",
+            "percent",
+            "pct",
+            "відсотків",
+            "відсотки",
+            "процентов",
+            "процента"
+          ],
+          "scale": 1.0,
+          "offset": 0.0
+        }
+      }
+    },
+    "atmospheric_pressure": {
+      "canonical_unit": "mmHg",
+      "conversions": {
+        "mmHg": {
+          "aliases": [
+            "mmHg",
+            "mmhg",
+            "mm Hg",
+            "mm hg",
+            "torr",
+            "мм рт. ст.",
+            "мм рт.ст.",
+            "мм.рт.ст.",
+            "мм рт ст"
+          ],
+          "scale": 1.0,
+          "offset": 0.0
+        },
+        "kPa": {
+          "aliases": [
+            "kPa",
+            "kpa",
+            "кПа",
+            "кпа"
+          ],
+          "scale": 7.50062,
           "offset": 0.0
         }
       }

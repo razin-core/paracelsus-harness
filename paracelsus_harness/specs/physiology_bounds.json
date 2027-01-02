@@ -423,6 +423,36 @@
         }
       }
     },
+    "neutrophils_percent": {
+      "unit": "%",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [0.0, 100.0],
+          "critical_low": null,
+          "critical_high": null
+        }
+      }
+    },
+    "segmented_neutrophils_percent": {
+      "unit": "%",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [0.0, 100.0],
+          "critical_low": null,
+          "critical_high": null
+        }
+      }
+    },
+    "atmospheric_pressure": {
+      "unit": "mmHg",
+      "profiles": {
+        "all_ages": {
+          "hard_impossible_bounds": [350.0, 820.0],
+          "critical_low": null,
+          "critical_high": null
+        }
+      }
+    },
     "pt_prolongation": {
       "unit": "sec",
       "profiles": {

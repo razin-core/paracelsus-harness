@@ -192,6 +192,43 @@ def _run_shock_index(params: Mapping[str, ParamValue]) -> CalculationResult:
     )
 
 
+def a_a_gradient(
+    *,
+    fio2_fraction: float,
+    pao2_mmhg: float,
+    paco2_mmhg: float,
+    atmospheric_pressure_mmhg: float = 760.0,
+) -> float:
+    """Compute Alveolar-arterial (A-a) oxygen gradient in mmHg (sea-level default Patm=760)."""
+    fio2_fraction = require_finite(fio2_fraction, "fio2_fraction")
+    pao2_mmhg = require_finite(pao2_mmhg, "pao2_mmhg")
+    paco2_mmhg = require_finite(paco2_mmhg, "paco2_mmhg")
+    atmospheric_pressure_mmhg = require_finite(
+        atmospheric_pressure_mmhg, "atmospheric_pressure_mmhg"
+    )
+    if fio2_fraction <= 0.0:
+        raise ValueError(f"fio2_fraction must be positive, got {fio2_fraction}")
+    p_a_o2 = fio2_fraction * (atmospheric_pressure_mmhg - 47.0) - (paco2_mmhg / 0.8)
+    return p_a_o2 - pao2_mmhg
+
+
+def _run_a_a_gradient(params: Mapping[str, ParamValue]) -> CalculationResult:
+    patm = (
+        req_float(params, "atmospheric_pressure")
+        if "atmospheric_pressure" in params
+        else 760.0
+    )
+    return (
+        a_a_gradient(
+            fio2_fraction=req_float(params, "fio2"),
+            pao2_mmhg=req_float(params, "pao2"),
+            paco2_mmhg=req_float(params, "paco2"),
+            atmospheric_pressure_mmhg=patm,
+        ),
+        [],
+    )
+
+
 def _run_pao2_fio2(params: Mapping[str, ParamValue]) -> CalculationResult:
     return (
         pao2_fio2(
@@ -396,6 +433,7 @@ DOMAIN_ANALYTE_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
     "pao2": (
         re.compile(r"\bpao2\b"),
         re.compile(r"\bpa\s*o2\b"),
+        re.compile(r"\bpo2\b"),
         re.compile(r"\bpartial\s+pressure\s+of\s+oxygen\b"),
         re.compile(r"\barterial\s+(?:oxygen|o2)\b"),
     ),
@@ -404,6 +442,13 @@ DOMAIN_ANALYTE_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r"\bfi\s*o2\b"),
         re.compile(r"\bfraction\s+of\s+inspired\s+oxygen\b"),
         re.compile(r"\binspired\s+oxygen\b"),
+        re.compile(r"\b(?:on\s+)?room\s+air\b"),
+        re.compile(r"\bon\s+ra\b"),
+    ),
+    "atmospheric_pressure": (
+        re.compile(r"\b(?:atmospheric|barometric)\s+pressure\b"),
+        re.compile(r"\bpatm\b"),
+        re.compile(r"\bpb\b(?=\s*(?:[:=\d]|$))"),
     ),
     "tbsa": (
         re.compile(r"\btbsa\b"),
@@ -418,6 +463,7 @@ DOMAIN_ANALYTE_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
     "paco2": (
         re.compile(r"\bpaco2\b"),
         re.compile(r"\bpa\s*co2\b"),
+        re.compile(r"\bpco2\b"),
         re.compile(r"\bpco2\b"),
     ),
     "wbc": (
@@ -621,6 +667,45 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
             ),
         ),
         handler=_run_pao2_fio2,
+    ),
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="a_a_gradient",
+            medcalc_id=0,
+            display_name="A-a (Alveolar-arterial) Oxygen Gradient",
+            category="formula",
+            adult_validated=False,
+            age_group_default="all_ages",
+            fields=(
+                make_num(
+                    "fio2",
+                    "fio2",
+                    "fraction",
+                    "Fraction of inspired oxygen (FiO2: 0.21-1.0, %, or explicit room air = 21%). "
+                    "Never estimate FiO2 from O2 flow rate (L/min).",
+                ),
+                make_num("pao2", "pao2", "mmHg", "Arterial partial pressure of oxygen (PaO2)."),
+                make_num(
+                    "paco2",
+                    "paco2",
+                    "mmHg",
+                    "Arterial partial pressure of carbon dioxide (PaCO2).",
+                ),
+                FieldPolicy(
+                    name="atmospheric_pressure",
+                    field_kind="numeric_measurement",
+                    value_type="float",
+                    description=(
+                        "Optional barometric/atmospheric pressure (mmHg or kPa; "
+                        "defaults to sea-level 760 mmHg when omitted)."
+                    ),
+                    analyte_id="atmospheric_pressure",
+                    canonical_unit="mmHg",
+                    allow_not_mentioned=True,
+                ),
+            ),
+        ),
+        handler=_run_a_a_gradient,
     ),
     DomainCalculator(
         spec=CalculatorSpec(

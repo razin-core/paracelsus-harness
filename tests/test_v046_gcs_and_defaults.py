@@ -387,7 +387,7 @@ def test_registry_default_value_invariant_all_39_calculators() -> None:
     """Enforce audited default_value allowlist across all 39 registered calculators."""
     assert tuple(int(p) for p in __version__.split(".")) >= (0, 4, 6)
     assert tuple(int(p) for p in GUARD_VERSION.split(".")) >= (0, 3, 6)
-    assert len(CALCULATOR_SPECS) == 39
+    assert len(CALCULATOR_SPECS) == 42
 
     # Explicit documented allowlist of non-bool clinical_judgment 0-point/normal enum defaults
     # (used only for benchmark_zero_fill & explicit status='absent'; strict_clinical skips them).
@@ -423,7 +423,7 @@ def test_registry_default_value_invariant_all_39_calculators() -> None:
                     f"Non-judgment field {spec.slug}.{field.name} must not define default_value"
                 )
 
-    assert bool_defaults_count == 53
+    assert bool_defaults_count == 55
     assert found_enum_defaults == allowed_enum_defaults
 
 

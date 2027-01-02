@@ -8,6 +8,7 @@ import re
 from typing import Any
 
 from paracelsus_harness.calculators.registry import CalculatorSpec
+from paracelsus_harness.derivation import _BANDS_MENTION_RE
 from paracelsus_harness.guards.units import compute_guard_status
 from paracelsus_harness.models import (
     AgeGroup,
@@ -488,6 +489,72 @@ def run_physiology_guard(
                     ),
                     extracted_value=na_val,
                     extracted_unit="mEq/L",
+                )
+            )
+
+    if spec.slug == "anc":
+        seg_raw = normalized_params.get("segmented_neutrophils_percent")
+        bands_raw = normalized_params.get("bands_percent")
+        tot_raw = normalized_params.get("neutrophils_percent")
+        seg_val = (
+            float(seg_raw)
+            if isinstance(seg_raw, (int, float)) and not isinstance(seg_raw, bool)
+            else None
+        )
+        bands_val = (
+            float(bands_raw)
+            if isinstance(bands_raw, (int, float)) and not isinstance(bands_raw, bool)
+            else None
+        )
+        tot_val = (
+            float(tot_raw)
+            if isinstance(tot_raw, (int, float)) and not isinstance(tot_raw, bool)
+            else None
+        )
+        if seg_val is not None and bands_val is not None and (seg_val + bands_val > 100.0):
+            violations.append(
+                GuardViolation(
+                    gate="physiology_guard",
+                    field_name="segmented_neutrophils_percent",
+                    code="cross_field_inconsistency",
+                    message=(
+                        f"Segmented neutrophils ({seg_val:g}%) + bands "
+                        f"({bands_val:g}%) exceeds 100%."
+                    ),
+                    extracted_value=seg_val,
+                    extracted_unit="%",
+                    related_fields=["bands_percent"],
+                )
+            )
+        if (
+            tot_val is None
+            and seg_val is not None
+            and bands_val is None
+            and patient_note
+            and _BANDS_MENTION_RE.search(patient_note) is not None
+        ):
+            clinical_flags.append(
+                ClinicalFlag(
+                    field_name="bands_percent",
+                    analyte_id="bands_percent",
+                    flag_code="missing_bands",
+                    severity="warning",
+                    message=(
+                        "Patient note mentions band neutrophils (bands/п/я), but bands_percent "
+                        "was not extracted; abstaining fail-closed rather than undercounting ANC."
+                    ),
+                )
+            )
+            violations.append(
+                GuardViolation(
+                    gate="physiology_guard",
+                    field_name="bands_percent",
+                    code="missing_required",
+                    message=(
+                        "Patient note mentions band neutrophils (bands/п/я), but bands_percent "
+                        "is missing; cannot silently omit bands from ANC."
+                    ),
+                    related_fields=["segmented_neutrophils_percent"],
                 )
             )
 
