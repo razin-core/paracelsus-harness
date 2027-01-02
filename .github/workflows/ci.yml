@@ -134,14 +134,15 @@ jobs:
           WHEEL_PATH=$(ls "$PWD"/dist/*.whl)
           EXPECTED_VERSION=$(python3 -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
           EXPECTED_GUARD_VERSION=$(python3 -c "import re; print(re.search(r'GUARD_VERSION\s*=\s*\"([^\"]+)\"', open('paracelsus_harness/__init__.py').read()).group(1))")
-          export EXPECTED_VERSION EXPECTED_GUARD_VERSION
+          EXPECTED_CALCULATORS=$(python3 -c "import ast, pathlib; print(len({kw.value.value for p in pathlib.Path('paracelsus_harness/calculators').glob('*.py') for n in ast.walk(ast.parse(p.read_text(encoding='utf-8'))) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == 'CalculatorSpec' for kw in n.keywords if kw.arg == 'slug' and isinstance(kw.value, ast.Constant) and isinstance(kw.value.value, str)}))")
+          export EXPECTED_VERSION EXPECTED_GUARD_VERSION EXPECTED_CALCULATORS
           uv pip install --python /tmp/pkg_smoke_venv/bin/python "${WHEEL_PATH}[ui]"
           (cd /tmp && /tmp/pkg_smoke_venv/bin/paracelsus doctor | /tmp/pkg_smoke_venv/bin/python -c "
           import json, os, sys
           data = json.load(sys.stdin)
           assert data['paracelsus_version'] == os.environ['EXPECTED_VERSION'], data
           assert data['guard_version'] == os.environ['EXPECTED_GUARD_VERSION'], data
-          assert data['calculators_registered'] == 42, data
+          assert data['calculators_registered'] == int(os.environ['EXPECTED_CALCULATORS']), data
           assert all(data['specs_present'].values()), data
           print('Isolated doctor OK:', data['paracelsus_version'], data['guard_version'])
           ")

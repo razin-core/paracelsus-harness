@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__version__ = "0.5.4"
+__version__ = "0.6.0"
 CALCULATOR_VERSION = "0.1.0"
 GUARD_VERSION = "0.4.0"
 PROMPT_VERSION = "0.2.0"

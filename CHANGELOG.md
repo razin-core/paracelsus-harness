@@ -3,6 +3,50 @@
 All notable changes to `paracelsus-harness` are documented in this file.
 Earlier release notes (`v0.4.0`–`v0.4.5`) are published on [GitHub Releases](https://github.com/razin-core/paracelsus-harness/releases).
 
+## [0.6.0] - 2027-01-02
+
+> **Versions:** `__version__ = "0.6.0"` · `workbench = "0.6.0"` · `GUARD_VERSION = "0.4.0"` · `CALCULATOR_VERSION = "0.1.0"` · `PROMPT_VERSION = "0.2.0"` (`prompts.py` SHA-256 unchanged) · `42` verified calculators · `DERIVATION_RULES_SHA256 = 9722d5b0...`.
+
+### Core Contract Freeze & Canonical Serialization (PR #52 `ff359d9` + PR #53–#55 refinements)
+
+- **Closed Reason Enums & `qualitative_normal`:** Added closed `PartialReason` (`10` codes) and `AbstainReason` (`15` codes) enums on `EngineOutput` with mutual exclusion and full backward compatibility for legacy traces, plus fail-closed `qualitative_normal` handling on numeric fields (`EN`/`UK`/`RU`: `within normal limits`, `WNL`, `в норме`, `в межах норми`, `: N`) without midpoint substitution or `default_value` fallback (protected against false positives on numeric values annotated with `(норма)` and enum/boolean fields).
+- **`decision_sensitive_fields` on `PARTIAL`:** Computed missing fields that can cross a clinical `DecisionThreshold` across all `14` scoring calculators (including sex-aware `CHA2DS2-VASc` and strict `Wells PE > 4.0`) inside the single `2^k` `answer_bounds` pass (`[]` for continuous formulas). Across the `v4` cohort (`93` `PARTIAL` outputs), `55` cases are proven invariant to clinical thresholds while `38` surface threshold-crossing missing fields.
+- **Canonical Serialization & CI Schema Snapshot:** Added deterministic `EngineOutput.to_canonical_json(exclude_telemetry=...)` (excluding hardware timings and `cached_tokens` when `exclude_telemetry=True`), hardware-independent `verdict_sha256()`, and the frozen canonical (`sort_keys=True`) JSON Schema snapshot `paracelsus_harness/specs/engine_output.schema.json` enforced in CI (`tests/test_engine_output_schema_snapshot.py`).
+
+### Functional Derivation DAG & `observed_vs_derived` Conflict Guard (PR #53 `d926c1b` + PR #54 `e806444`)
+
+- **Acyclic Functional Derivation Engine (`paracelsus_harness/derivation.py`):** Added pure-functional `< 1 ms` `DerivationRule` registry with Kahn topological sorting, fail-closed cycle/unit/duplicate checks, and cryptographically pinned `DERIVATION_RULES_SHA256` (`9722d5b0adf0da7ad4d794124e6a0a54a78a7dfa88fe95c752bd0255bf8b33ca`) emitted in `ProvenanceMeta` and `paracelsus doctor`.
+- **Six Clinical Rules & Explicit Prohibitions:** Implemented `weight + height -> bmi`, adult-only `bmi -> heart_score.obesity` (blocked on `confounded_by` or conflict), `sbp + dbp -> map`, strictly one-way `rr_interval -> heart_rate`, `GCS hi < 15 -> qsofa.altered_mentation` (only without intubation/active sedation), and interval-based `sirs -> bisap.sirs_criteria_met`, alongside explicit `PROHIBITED_DERIVATIONS` (`heart_rate -> rr_interval`, `respiratory_rate -> heart_rate`, `gcs -> curb_65.confusion`, `sbp > 160 -> has_bled.hypertension`).
+- **Derived Provenance & `observed_vs_derived` Conflict Guard:** Extended `ParameterSource` with `"derived"` (`DerivedParameterProvenance` with `source_quotes` redacted under `--redact-traces`), added `ObservedVsDerivedConflict` with rounding tolerance (`max(0.2, 0.02 * abs(derived))`) and fail-closed blocking across formula and score cards, and wired pure-functional `apply_bundle_derivations()` into both `/api/live/bundle/stream` and `resume_bundle_with_operator_inputs()`.
+
+### Guard Engine `GUARD_VERSION = "0.4.0"` — Conflicts, Panel Alignment, Confounders & Hygiene (PR #51 `3317826`, PR #54 `e806444`, PR #55 `4812b54`)
+
+- **Hygiene, Anchor Linter & Android `8 GB` LMKD Guidance (`PR #51`):** Guarded `10^n/` prefixes (`10^3/uL`, `10⁹/л`) in `_alias_in_quote` against `1000×` scale errors, added static CI anchor linter (`tests/test_boolean_anchors_lint.py`), surfaced `boolean_anchors.json` (`5/5` specs) and low-RAM LiteRT GPU warnings (`PARACELSUS_LITERT_MAX_TOKENS=2048` on `<= 8.5 GB` RAM while preserving default `8192`) in `paracelsus doctor`, and neutralized `export.py` phrasing to `"not computed"`.
+- **Canonical `multi_value_conflict` & `panel_alignment_ambiguous` (`PR #54`, `PR #55`):** Added post-Gate-2 canonical-unit duplicate/conflicting value detection with noise filters (reference ranges, therapeutic targets, foreign compartments, deltas, doses), explicit `TemporalMode` resolution (with narrowed `після`/`после` clinical-intervention matching), `risk_class_invariant` evaluation, DAG blocking, and structured operator resolution strictly via `(candidate_id, ResolutionReason)` (zero free-text PHI). Added narrow `panel_alignment_ambiguous` detection for mismatched `k != m` slash panels (`0` false positives on `BP`, `GCS`, dates, and fractions).
+- **Declarative `confounded_by` & Opt-In `operator_only_subjective` (`PR #54`, `PR #55`):** Added declarative confounder flags (`fena`, `qtc_bazett` recommending `qtc_fridericia`, `bmi` with birth-history anti-FP, `winter_formula`; `ANSWERED` with warning flag by default, fail-closed `PARTIAL`/`ABSTAIN` under opt-in `strict_confounders=True`), opt-in `operator_only_subjective` (`5` subjective fields on `heart_score`/`wells_pe`/`wells_dvt`/`child_pugh`, excluding `gcs` and `centor_mcisaac`), and a `< 1 s` metamorphic + adversarial Conflict Guard test matrix.
+
+### 3 New Calculators (`39 → 42`) & Frozen Synthetic `UK/RU` `027/о` Holdout (PR #55 `4812b54`)
+
+- **New Calculators:**
+  - **`meld_3_0`** (Kim et al. 2021 / OPTN: female `+1.33`, creatinine upper cap strictly `3.0 mg/dL` including dialysis/CVVHD, `Na [125, 137]`, `Alb [1.5, 3.5]`, integer `[6, 40]`, full SI `umol/L`/`g/L` support);
+  - **`a_a_gradient`** (sea-level `Patm = 760 mmHg` default when atmospheric pressure is omitted, explicit `room air` / `кімнатне повітря` / `комнатный воздух` = `21%`, strict Gate 1/2 rejection of `FiO2` inference from O₂ flow rates `L/min`/`л/мин`/`л/хв`);
+  - **`anc`** (`10^9/L`, `segmented% + bands%` or `total_neutrophils%`, fail-closed `missing_bands` when `bands`/`п/я`/`паличкоядерні` appear without `bands_percent`, Gate 3 `seg% + bands% > 100%` rejection, neutropenia thresholds `< 1.5 / < 1.0 / < 0.5`).
+- **Frozen Synthetic `UK/RU` `027/о` Holdout:** Added `data/eval/uk_ru_027o_holdout_v1.jsonl` (`60 UK` + `60 RU` = `120` synthetic discharge notes, `0` PHI, SHA-256 `91307f50649fd8e2119da0ab11ea4eb5cec5f355e787253bd4650bb370b3fa86` frozen in `dataset_manifest.json`) and runner `scripts/run_uk_ru_holdout.py` (`--mode replay` / `--mode live`).
+
+### Docs Site, Android Termux Updates & Dynamic CI Verification (PR #49 `1564d42`, PR #50 `e0481a2`, PR #51 `3317826`, PR #56)
+
+- Added static GitHub Pages documentation site (`scripts/build_docs_site.py`, Schema.org JSON-LD, `sitemap.xml`, `llms.txt`) verified by dynamic contract tests (`tests/test_docs_site_build.py`, `42` calculators).
+- Updated `docs/QUICKSTART_ANDROID_TERMUX.md` (`PARACELSUS_LITERT_MAX_TOKENS=2048` for `8 GB` Android + Adreno OpenCL, `v0.5.4` benchmarks, safe upgrade instructions) and switched `.github/workflows/ci.yml` + `.github/workflows/publish.yml` isolated smoke checks to dynamic `EXPECTED_CALCULATORS`.
+
+### Validation Summary (`0.00 CU`)
+
+- **Offline Unit, Static, Build & Packaging Checks:** `pytest` (`1303 passed, 1 skipped`), `ruff check .` (`0` errors), `mypy paracelsus_harness` (`0` issues across `52` files), `workbench npm run build` (`paracelsus-workbench@0.6.0`, `0` `package.json` leaks), `paracelsus doctor` (`0.6.0` / `0.4.0` / `42`, `5/5` specs), `run_llama_eval_pipeline.py --dry-run` PASS, `uvx twine check --strict` (`PASSED`, `0` warnings).
+- **`864`-Trace Live-Model `ReplayAdapter` Gate (`GUARD_VERSION = "0.4.0"`):**
+  - `288` `v4` (`e4b_q8_0`) traces (`runs/v0.4.5_stage3/e4b_q8_0/`): **`0` regressions**, **`139 / 139 = 100.00%`** selective accuracy, **`FAR = 0.00%`**, **`FDR = 0.00%`**, `confounded_by = 1` (`holdout_92` pregnancy).
+  - `288` `v0.4.0` (`e4b_raw`) traces (`runs/v0.4.0_stage3/e4b_raw/`): **`0` regressions**, **`139 / 140 = 99.29%`** selective accuracy, **`FAR = 0.00%`**, **`FDR = 0.71%`**.
+  - `288` `v0.4.0` (`e4b_sft_v3`) traces (`runs/v0.4.0_stage3/e4b_sft_v3/`): improved from `138 / 139 (FDR 0.72%)` to **`138 / 138 = 100.00%`** selective accuracy, **`FAR = 0.00%`**, **`FDR = 0.00%`** (intercepted discordant ABG bicarbonate on `holdout_529` via `multi_value_conflict`).
+- **Deterministic `--mode replay` Verification on Synthetic `UK/RU` `027/о` Holdout (`reference_extraction`, not a live LLM benchmark):** **`UK 60/60`**, **`RU 60/60`**, **`TOTAL 120/120`**, selective accuracy `70 / 70 (100.00%)`, `FAR = 0 / 28 (0.00%)`, `FDR = 0 / 70 (0.00%)`, `PARTIAL` bounds coverage `22 / 22 (100.00%)`, `confounded_by = 6`.
+
 ## [0.5.4] - 2026-12-31
 
 > **Versions:** `__version__ = "0.5.4"` · `workbench = "0.5.4"` · `GUARD_VERSION = "0.3.8"` · `CALCULATOR_VERSION = "0.1.0"` · `PROMPT_VERSION = "0.2.0"` (`prompts.py` SHA-256 unchanged) · `39` verified calculators.
