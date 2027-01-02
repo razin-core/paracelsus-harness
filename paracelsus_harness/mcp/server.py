@@ -21,10 +21,11 @@ import ipaddress
 import json
 import os
 import sys
+import threading
 import time
 import urllib.parse
-from collections.abc import Callable
-from contextlib import AbstractContextManager
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, cast
@@ -43,6 +44,7 @@ from paracelsus_harness.adapters.litert_lm import LiteRTAdapter
 from paracelsus_harness.adapters.openai_compat import OpenAICompatibleAdapter
 from paracelsus_harness.adapters.replay import ReplayAdapter
 from paracelsus_harness.bundles import (
+    SharedEntityCache,
     apply_bundle_derivations,
     build_bundle_follow_up,
     detect_cross_card_scalar_conflicts,
@@ -55,6 +57,7 @@ from paracelsus_harness.calculators.registry import (
 from paracelsus_harness.calculators.registry import (
     get_calculator_spec as _get_calculator_spec,
 )
+from paracelsus_harness.compatibility import get_compatibility_profile
 from paracelsus_harness.derivation import DERIVATION_RULES_SHA256
 from paracelsus_harness.engine import ParacelsusEngine
 from paracelsus_harness.models import (
@@ -257,6 +260,22 @@ def _accepted_units_by_analyte() -> dict[str, list[str]]:
                         units.append(u)
             out[str(analyte_id)] = units
     return out
+
+
+def _resolve_mode_b_model_label(config: McpServerConfig) -> str:
+    if config.model and config.model.strip():
+        return config.model.strip()
+    if config.litert_model_path and config.litert_model_path.strip():
+        return Path(config.litert_model_path.strip()).name
+    return "mcp-mode-b"
+
+
+def _resolve_mode_b_engine_params(config: McpServerConfig) -> tuple[bool, int]:
+    """Return ``(include_max_length, max_tokens)`` matching compatibility profiles."""
+    if config.backend == "litert":
+        profile = get_compatibility_profile("litert_lm")
+        return profile.default_include_max_length, profile.default_max_tokens
+    return True, 2048
 
 
 def _build_mode_b_adapter(config: McpServerConfig) -> AbstractContextManager[ModelAdapter]:
@@ -500,10 +519,33 @@ def create_mcp_server(
         log_level="WARNING",
     )
 
-    def _acquire_adapter(calc_id: str) -> AbstractContextManager[ModelAdapter]:
+    litert_lock = threading.Lock()
+    cached_litert_box: list[LiteRTAdapter | None] = [None]
+
+    @contextmanager
+    def _acquire_cached_litert() -> Iterator[ModelAdapter]:
+        assert resolved_config.litert_model_path is not None
+        with litert_lock:
+            adapter = cached_litert_box[0]
+            if adapter is None:
+                resolved_path = _validate_litert_model_path(resolved_config.litert_model_path)
+                adapter = LiteRTAdapter(
+                    model_path=str(resolved_path),
+                    backend=resolved_config.litert_device,
+                    compute_sha256=False,
+                )
+                cached_litert_box[0] = adapter
+            yield adapter
+
+    def _acquire_adapter(scope_id: str) -> AbstractContextManager[ModelAdapter]:
         if adapter_factory is not None:
-            return adapter_factory(resolved_config, calc_id)
+            return adapter_factory(resolved_config, scope_id)
+        if resolved_config.backend == "litert":
+            return _acquire_cached_litert()
         return _build_mode_b_adapter(resolved_config)
+
+    mode_b_include_max_length, mode_b_max_tokens = _resolve_mode_b_engine_params(resolved_config)
+    mode_b_model_label = _resolve_mode_b_model_label(resolved_config)
 
     @server.tool(
         name="verify_extraction",
@@ -582,18 +624,11 @@ def create_mcp_server(
         t0 = time.perf_counter()
         try:
             with _acquire_adapter(calculator_id) as adapter:
-                model_label = (
-                    resolved_config.model
-                    or (
-                        Path(resolved_config.litert_model_path).name
-                        if resolved_config.litert_model_path
-                        else "mcp-mode-b"
-                    )
-                )
                 eng = ParacelsusEngine(
                     adapter=adapter,
-                    model_id=model_label,
+                    model_id=mode_b_model_label,
                     max_repair_turns=2,
+                    include_max_length=mode_b_include_max_length,
                 )
                 out = eng.run_case(
                     case_id=f"mcp_calc_{calculator_id}",
@@ -601,6 +636,7 @@ def create_mcp_server(
                     patient_note=patient_note,
                     temporal_mode=temporal_mode,
                     missing_criterion_policy=missing_criterion_policy,
+                    max_tokens=mode_b_max_tokens,
                     strict_confounders=strict_confounders,
                     operator_only_subjective=operator_only_subjective,
                 )
@@ -649,7 +685,14 @@ def create_mcp_server(
                 bundle_id=bundle_id, calculator_ids=calculator_ids
             )
             raw_cards: dict[str, EngineOutput] = {}
+            cache_reused_calculators: list[str] = []
             if extracted_parameters_by_calculator is not None:
+                unknown_keys = sorted(set(extracted_parameters_by_calculator) - set(calc_slugs))
+                if unknown_keys:
+                    raise ValueError(
+                        f"Unknown calculator keys in extracted_parameters_by_calculator: "
+                        f"{unknown_keys} (expected subset of {calc_slugs})"
+                    )
                 for cid in calc_slugs:
                     params = extracted_parameters_by_calculator.get(cid, {})
                     payload = {
@@ -671,22 +714,41 @@ def create_mcp_server(
                         operator_only_subjective=operator_only_subjective,
                     )
             else:
-                for cid in calc_slugs:
-                    with _acquire_adapter(cid) as adapter:
-                        eng = ParacelsusEngine(
-                            adapter=adapter,
-                            model_id=resolved_config.model or "mcp-mode-b",
-                            max_repair_turns=2,
-                        )
-                        raw_cards[cid] = eng.run_case(
+                entity_cache = SharedEntityCache()
+                with _acquire_adapter(resolved_bid) as adapter:
+                    eng = ParacelsusEngine(
+                        adapter=adapter,
+                        model_id=mode_b_model_label,
+                        max_repair_turns=2,
+                        include_max_length=mode_b_include_max_length,
+                    )
+                    for cid in calc_slugs:
+                        cached_out = entity_cache.try_run_cached_card(
                             case_id=f"mcp_bundle_{cid}",
                             calculator_id=cid,
                             patient_note=patient_note,
+                            model_id=mode_b_model_label,
                             temporal_mode=temporal_mode,
                             missing_criterion_policy=missing_criterion_policy,
                             strict_confounders=strict_confounders,
                             operator_only_subjective=operator_only_subjective,
                         )
+                        if cached_out is not None:
+                            raw_cards[cid] = cached_out
+                            cache_reused_calculators.append(cid)
+                        else:
+                            out_card = eng.run_case(
+                                case_id=f"mcp_bundle_{cid}",
+                                calculator_id=cid,
+                                patient_note=patient_note,
+                                temporal_mode=temporal_mode,
+                                missing_criterion_policy=missing_criterion_policy,
+                                max_tokens=mode_b_max_tokens,
+                                strict_confounders=strict_confounders,
+                                operator_only_subjective=operator_only_subjective,
+                            )
+                            raw_cards[cid] = out_card
+                            entity_cache.record_from_output(out_card)
 
             derived_cards = apply_bundle_derivations(raw_cards, patient_note=patient_note)
             cross_conflicts = detect_cross_card_scalar_conflicts(derived_cards)
@@ -722,6 +784,7 @@ def create_mcp_server(
             "cross_card_conflicts": [c.model_dump(mode="json") for c in cross_conflicts],
             "shared_missing_scalars": [s.model_dump(mode="json") for s in shared_missing],
             "follow_up_checklist": [f.model_dump(mode="json") for f in checklist],
+            "cache_reused_calculators": cache_reused_calculators,
             "derivation_rules_sha256": DERIVATION_RULES_SHA256,
         }
 

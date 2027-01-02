@@ -342,6 +342,7 @@ export function LiveModeWorkspace({
                 provisional_answer: res.provisional_answer,
                 answer_bounds: res.answer_bounds,
                 unmentioned_fields: res.unmentioned_fields,
+                decision_sensitive_fields: res.decision_sensitive_fields,
                 parameter_provenance: res.parameter_provenance,
                 effective_criterion_status: res.effective_criterion_status,
                 normalized_params: res.normalized_params,

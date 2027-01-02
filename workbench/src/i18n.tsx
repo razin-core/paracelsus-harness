@@ -319,6 +319,8 @@ const TRANSLATIONS = {
     // Partial Resume Drawer
     resumeTitle: "Complete Unmentioned Criteria",
     resumeBadge: "0 ms · 0 LLM calls · Gates 2–3",
+    thresholdCriticalBadge: "Threshold-critical",
+    thresholdCriticalHint: "May cross a clinical decision threshold",
     absentFalse: "Absent (False)",
     presentTrue: "Present (True)",
     valuePlaceholder: "Value",
@@ -624,6 +626,8 @@ const TRANSLATIONS = {
 
     resumeTitle: "Дозаповнити незгадані критерії",
     resumeBadge: "0 мс · 0 викликів LLM · Гейти 2–3",
+    thresholdCriticalBadge: "Змінює поріг",
+    thresholdCriticalHint: "Може змінити клінічний поріг ризику",
     absentFalse: "Відсутній (Ні)",
     presentTrue: "Наявний (Так)",
     valuePlaceholder: "Значення",
@@ -926,6 +930,8 @@ const TRANSLATIONS = {
 
     resumeTitle: "Дозаполнить неупомянутые критерии",
     resumeBadge: "0 мс · 0 вызовов LLM · Гейты 2–3",
+    thresholdCriticalBadge: "Меняет порог",
+    thresholdCriticalHint: "Может изменить клинический порог риска",
     absentFalse: "Отсутствует (Нет)",
     presentTrue: "Присутствует (Да)",
     valuePlaceholder: "Значение",

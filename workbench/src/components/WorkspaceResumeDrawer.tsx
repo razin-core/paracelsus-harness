@@ -31,6 +31,11 @@ export function WorkspaceResumeDrawer({
     return null;
   }
 
+  const orderedBoolItems = [
+    ...missingBoolItems.filter((item) => item.is_decision_sensitive === true),
+    ...missingBoolItems.filter((item) => item.is_decision_sensitive !== true),
+  ];
+
   return (
     <div className="cb-resume-drawer" data-testid="workspace-resume-drawer">
       <header className="cb-drawer-header">
@@ -110,15 +115,36 @@ export function WorkspaceResumeDrawer({
           );
         })}
 
-        {missingBoolItems.map((item) => {
+        {orderedBoolItems.map((item) => {
           const calcId = item.calculator_ids[0];
           const val = perCalcBoolDrafts[calcId]?.[item.field_name];
           const triState = val === undefined ? "unset" : val ? "true" : "false";
+          const isCritical = item.is_decision_sensitive === true;
+          const crossingCalcs = item.threshold_crossing_calculators ?? [];
+          const badgeTitle =
+            crossingCalcs.length > 0
+              ? `${t("thresholdCriticalHint")} (${crossingCalcs.join(", ")})`
+              : t("thresholdCriticalHint");
           return (
-            <div key={`${calcId}:${item.field_name}`} className="cb-resume-field">
-              <span className="mono cb-resume-field-label">
-                <strong>{item.field_name}</strong> <span className="muted">[{calcId}]</span>
-              </span>
+            <div
+              key={`${calcId}:${item.field_name}`}
+              className={`cb-resume-field${isCritical ? " is-threshold-critical" : ""}`}
+              data-workspace-resume-field={`${calcId}:${item.field_name}`}
+            >
+              <div className="resume-field-header-row">
+                <span className="mono cb-resume-field-label">
+                  <strong>{item.field_name}</strong> <span className="muted">[{calcId}]</span>
+                </span>
+                {isCritical && (
+                  <span
+                    className="threshold-critical-badge"
+                    data-testid="threshold-critical-badge"
+                    title={badgeTitle}
+                  >
+                    {t("thresholdCriticalBadge")}
+                  </span>
+                )}
+              </div>
               <div
                 className="segmented-toggle tri-bool-toggle"
                 role="group"

@@ -185,6 +185,8 @@ export interface CaseDetailResponse {
   upper_limit: number | null;
   is_correct: boolean | null;
   unmentioned_fields: string[];
+  decision_sensitive_fields?: string[];
+  cache_reused?: boolean;
   parameter_provenance: Record<string, ParameterSource>;
   effective_criterion_status?: Record<string, EffectiveCriterionStatus>;
   normalized_params: Record<string, number | boolean | string>;
@@ -211,6 +213,7 @@ export interface ResumeResponse {
   provisional_answer: number | null;
   answer_bounds: AnswerBounds | null;
   unmentioned_fields: string[];
+  decision_sensitive_fields?: string[];
   parameter_provenance: Record<string, ParameterSource>;
   effective_criterion_status?: Record<string, EffectiveCriterionStatus>;
   normalized_params: Record<string, number | boolean | string>;
@@ -386,6 +389,8 @@ export interface FollowUpChecklistItem {
   accepted_units: string[];
   enum_values: string[];
   impacted_bounds: Record<string, AnswerBounds>;
+  is_decision_sensitive?: boolean;
+  threshold_crossing_calculators?: string[];
 }
 
 export interface BundleStreamRequestPayload {

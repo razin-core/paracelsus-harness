@@ -3410,7 +3410,13 @@ def _scan_analyte_candidates(
                     if not skip_row and analyte_id == "weight":
                         if (
                             _CONFLICT_ORGAN_WEIGHT_RE.search(row_ctx) is not None
-                            or re.search(r"\bbirth\b", row_ctx, re.IGNORECASE) is not None
+                            or re.search(
+                                r"(?:\bbirth\b|при\s+рождени\w*|при\s+народженн\w*|"
+                                r"новорожден\w*|новонароджен\w*)",
+                                row_ctx,
+                                re.IGNORECASE,
+                            )
+                            is not None
                         ):
                             skip_row = True
                     if not skip_row and (
