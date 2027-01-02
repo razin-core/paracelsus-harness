@@ -4,12 +4,12 @@
       "additionalProperties": false,
       "description": "Deterministic [min, max] score interval over unmentioned boolean criteria (S-05).",
       "properties": {
-        "min": {
-          "title": "Min",
-          "type": "number"
-        },
         "max": {
           "title": "Max",
+          "type": "number"
+        },
+        "min": {
+          "title": "Min",
           "type": "number"
         }
       },
@@ -23,17 +23,21 @@
     "ClinicalFlag": {
       "additionalProperties": false,
       "properties": {
-        "field_name": {
-          "title": "Field Name",
-          "type": "string"
-        },
         "analyte_id": {
           "title": "Analyte Id",
           "type": "string"
         },
-        "flag_code": {
-          "title": "Flag Code",
-          "type": "string"
+        "canonical_unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Canonical Unit"
         },
         "canonical_value": {
           "anyOf": [
@@ -50,24 +54,12 @@
           "default": null,
           "title": "Canonical Value"
         },
-        "canonical_unit": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Canonical Unit"
+        "field_name": {
+          "title": "Field Name",
+          "type": "string"
         },
-        "severity": {
-          "enum": [
-            "warning",
-            "critical_clinical"
-          ],
-          "title": "Severity",
+        "flag_code": {
+          "title": "Flag Code",
           "type": "string"
         },
         "message": {
@@ -81,6 +73,14 @@
           ],
           "default": null,
           "title": "Message"
+        },
+        "severity": {
+          "enum": [
+            "warning",
+            "critical_clinical"
+          ],
+          "title": "Severity",
+          "type": "string"
         }
       },
       "required": [
@@ -96,24 +96,24 @@
       "additionalProperties": false,
       "description": "Cryptographically auditable provenance record for a DAG-derived parameter.",
       "properties": {
-        "field_name": {
-          "title": "Field Name",
-          "type": "string"
-        },
-        "rule_id": {
-          "title": "Rule Id",
-          "type": "string"
-        },
-        "rule_version": {
-          "title": "Rule Version",
-          "type": "string"
-        },
         "derived_from": {
           "items": {
             "type": "string"
           },
           "title": "Derived From",
           "type": "array"
+        },
+        "derived_unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Derived Unit"
         },
         "derived_value": {
           "anyOf": [
@@ -132,17 +132,17 @@
           ],
           "title": "Derived Value"
         },
-        "derived_unit": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Derived Unit"
+        "field_name": {
+          "title": "Field Name",
+          "type": "string"
+        },
+        "rule_id": {
+          "title": "Rule Id",
+          "type": "string"
+        },
+        "rule_version": {
+          "title": "Rule Version",
+          "type": "string"
         },
         "source_quotes": {
           "items": {
@@ -165,19 +165,39 @@
     "GuardResult": {
       "additionalProperties": false,
       "properties": {
-        "status": {
-          "enum": [
-            "PASS",
-            "PASS_WITH_FLAGS",
-            "REJECT_REPAIRABLE",
-            "ABSTAIN_MISSING"
+        "age_profile": {
+          "anyOf": [
+            {
+              "enum": [
+                "adult",
+                "pediatric",
+                "all_ages"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
           ],
-          "title": "Status",
-          "type": "string"
+          "default": null,
+          "title": "Age Profile"
         },
-        "passed": {
-          "title": "Passed",
-          "type": "boolean"
+        "anchor_checks_total": {
+          "default": 0,
+          "title": "Anchor Checks Total",
+          "type": "integer"
+        },
+        "anchor_checks_vacuous": {
+          "default": 0,
+          "title": "Anchor Checks Vacuous",
+          "type": "integer"
+        },
+        "clinical_flags": {
+          "items": {
+            "$ref": "#/$defs/ClinicalFlag"
+          },
+          "title": "Clinical Flags",
+          "type": "array"
         },
         "normalized_params": {
           "additionalProperties": {
@@ -199,33 +219,19 @@
           "title": "Normalized Params",
           "type": "object"
         },
-        "verified_spans": {
-          "items": {
-            "$ref": "#/$defs/VerifiedEvidenceSpan"
-          },
-          "title": "Verified Spans",
-          "type": "array"
+        "passed": {
+          "title": "Passed",
+          "type": "boolean"
         },
-        "unmentioned_fields": {
-          "items": {
-            "type": "string"
-          },
-          "title": "Unmentioned Fields",
-          "type": "array"
-        },
-        "violations": {
-          "items": {
-            "$ref": "#/$defs/GuardViolation"
-          },
-          "title": "Violations",
-          "type": "array"
-        },
-        "clinical_flags": {
-          "items": {
-            "$ref": "#/$defs/ClinicalFlag"
-          },
-          "title": "Clinical Flags",
-          "type": "array"
+        "status": {
+          "enum": [
+            "PASS",
+            "PASS_WITH_FLAGS",
+            "REJECT_REPAIRABLE",
+            "ABSTAIN_MISSING"
+          ],
+          "title": "Status",
+          "type": "string"
         },
         "temporal_resolution": {
           "default": "resolved",
@@ -236,32 +242,26 @@
           "title": "Temporal Resolution",
           "type": "string"
         },
-        "anchor_checks_total": {
-          "default": 0,
-          "title": "Anchor Checks Total",
-          "type": "integer"
+        "unmentioned_fields": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Unmentioned Fields",
+          "type": "array"
         },
-        "anchor_checks_vacuous": {
-          "default": 0,
-          "title": "Anchor Checks Vacuous",
-          "type": "integer"
+        "verified_spans": {
+          "items": {
+            "$ref": "#/$defs/VerifiedEvidenceSpan"
+          },
+          "title": "Verified Spans",
+          "type": "array"
         },
-        "age_profile": {
-          "anyOf": [
-            {
-              "enum": [
-                "adult",
-                "pediatric",
-                "all_ages"
-              ],
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Age Profile"
+        "violations": {
+          "items": {
+            "$ref": "#/$defs/GuardViolation"
+          },
+          "title": "Violations",
+          "type": "array"
         }
       },
       "required": [
@@ -274,19 +274,6 @@
     "GuardViolation": {
       "additionalProperties": false,
       "properties": {
-        "gate": {
-          "enum": [
-            "grounding_guard",
-            "unit_guard",
-            "physiology_guard"
-          ],
-          "title": "Gate",
-          "type": "string"
-        },
-        "field_name": {
-          "title": "Field Name",
-          "type": "string"
-        },
         "code": {
           "enum": [
             "invalid_json",
@@ -314,9 +301,17 @@
           "title": "Code",
           "type": "string"
         },
-        "message": {
-          "title": "Message",
-          "type": "string"
+        "extracted_unit": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Extracted Unit"
         },
         "extracted_value": {
           "anyOf": [
@@ -336,17 +331,22 @@
           "default": null,
           "title": "Extracted Value"
         },
-        "extracted_unit": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
+        "field_name": {
+          "title": "Field Name",
+          "type": "string"
+        },
+        "gate": {
+          "enum": [
+            "grounding_guard",
+            "unit_guard",
+            "physiology_guard"
           ],
-          "default": null,
-          "title": "Extracted Unit"
+          "title": "Gate",
+          "type": "string"
+        },
+        "message": {
+          "title": "Message",
+          "type": "string"
         },
         "raw_quote": {
           "anyOf": [
@@ -385,9 +385,35 @@
           "title": "Candidate Id",
           "type": "string"
         },
-        "value": {
-          "title": "Value",
+        "canonical_unit": {
+          "title": "Canonical Unit",
+          "type": "string"
+        },
+        "canonical_value": {
+          "title": "Canonical Value",
           "type": "number"
+        },
+        "end_offset": {
+          "title": "End Offset",
+          "type": "integer"
+        },
+        "raw_quote": {
+          "title": "Raw Quote",
+          "type": "string"
+        },
+        "start_offset": {
+          "title": "Start Offset",
+          "type": "integer"
+        },
+        "temporal_hint": {
+          "default": "unspecified",
+          "enum": [
+            "admission",
+            "latest",
+            "unspecified"
+          ],
+          "title": "Temporal Hint",
+          "type": "string"
         },
         "unit": {
           "anyOf": [
@@ -401,35 +427,9 @@
           "default": null,
           "title": "Unit"
         },
-        "canonical_value": {
-          "title": "Canonical Value",
+        "value": {
+          "title": "Value",
           "type": "number"
-        },
-        "canonical_unit": {
-          "title": "Canonical Unit",
-          "type": "string"
-        },
-        "raw_quote": {
-          "title": "Raw Quote",
-          "type": "string"
-        },
-        "start_offset": {
-          "title": "Start Offset",
-          "type": "integer"
-        },
-        "end_offset": {
-          "title": "End Offset",
-          "type": "integer"
-        },
-        "temporal_hint": {
-          "default": "unspecified",
-          "enum": [
-            "admission",
-            "latest",
-            "unspecified"
-          ],
-          "title": "Temporal Hint",
-          "type": "string"
         }
       },
       "required": [
@@ -448,10 +448,6 @@
       "additionalProperties": false,
       "description": "Fail-closed record of conflicting intra-note measurements for one numeric field.",
       "properties": {
-        "field_name": {
-          "title": "Field Name",
-          "type": "string"
-        },
         "analyte_id": {
           "title": "Analyte Id",
           "type": "string"
@@ -463,22 +459,9 @@
           "title": "Candidates",
           "type": "array"
         },
-        "risk_class_invariant": {
-          "default": false,
-          "title": "Risk Class Invariant",
-          "type": "boolean"
-        },
-        "resolved_candidate_id": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Resolved Candidate Id"
+        "field_name": {
+          "title": "Field Name",
+          "type": "string"
         },
         "resolution_reason": {
           "anyOf": [
@@ -498,6 +481,23 @@
           ],
           "default": null,
           "title": "Resolution Reason"
+        },
+        "resolved_candidate_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Resolved Candidate Id"
+        },
+        "risk_class_invariant": {
+          "default": false,
+          "title": "Risk Class Invariant",
+          "type": "boolean"
         }
       },
       "required": [
@@ -512,32 +512,14 @@
       "additionalProperties": false,
       "description": "Fail-closed conflict record when an observed value disagrees with a derived value.",
       "properties": {
-        "field_name": {
-          "title": "Field Name",
-          "type": "string"
+        "blocked_downstream_fields": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Blocked Downstream Fields",
+          "type": "array"
         },
-        "rule_id": {
-          "title": "Rule Id",
-          "type": "string"
-        },
-        "observed_value": {
-          "anyOf": [
-            {
-              "type": "number"
-            },
-            {
-              "type": "integer"
-            },
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "string"
-            }
-          ],
-          "title": "Observed Value"
-        },
-        "observed_unit": {
+        "derived_unit": {
           "anyOf": [
             {
               "type": "string"
@@ -547,7 +529,7 @@
             }
           ],
           "default": null,
-          "title": "Observed Unit"
+          "title": "Derived Unit"
         },
         "derived_value": {
           "anyOf": [
@@ -566,7 +548,11 @@
           ],
           "title": "Derived Value"
         },
-        "derived_unit": {
+        "field_name": {
+          "title": "Field Name",
+          "type": "string"
+        },
+        "observed_unit": {
           "anyOf": [
             {
               "type": "string"
@@ -576,7 +562,28 @@
             }
           ],
           "default": null,
-          "title": "Derived Unit"
+          "title": "Observed Unit"
+        },
+        "observed_value": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "integer"
+            },
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "string"
+            }
+          ],
+          "title": "Observed Value"
+        },
+        "rule_id": {
+          "title": "Rule Id",
+          "type": "string"
         },
         "tolerance": {
           "anyOf": [
@@ -589,13 +596,6 @@
           ],
           "default": null,
           "title": "Tolerance"
-        },
-        "blocked_downstream_fields": {
-          "items": {
-            "type": "string"
-          },
-          "title": "Blocked Downstream Fields",
-          "type": "array"
         }
       },
       "required": [
@@ -611,17 +611,33 @@
       "additionalProperties": false,
       "description": "Mandatory provenance block in every JSONL trace row.",
       "properties": {
-        "model_id": {
-          "title": "Model Id",
-          "type": "string"
-        },
-        "prompt_version": {
-          "title": "Prompt Version",
-          "type": "string"
-        },
         "calculator_version": {
           "title": "Calculator Version",
           "type": "string"
+        },
+        "derivation_rules_sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Derivation Rules Sha256"
+        },
+        "gguf_sha256": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Gguf Sha256"
         },
         "guard_version": {
           "title": "Guard Version",
@@ -644,29 +660,13 @@
           "default": null,
           "title": "Llama Server Version"
         },
-        "gguf_sha256": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Gguf Sha256"
+        "model_id": {
+          "title": "Model Id",
+          "type": "string"
         },
-        "derivation_rules_sha256": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Derivation Rules Sha256"
+        "prompt_version": {
+          "title": "Prompt Version",
+          "type": "string"
         },
         "research_only": {
           "const": true,
@@ -688,29 +688,17 @@
     "TurnMetrics": {
       "additionalProperties": false,
       "properties": {
-        "prompt_tokens": {
-          "title": "Prompt Tokens",
+        "cached_tokens": {
+          "default": 0,
+          "title": "Cached Tokens",
           "type": "integer"
         },
         "completion_tokens": {
           "title": "Completion Tokens",
           "type": "integer"
         },
-        "cached_tokens": {
-          "default": 0,
-          "title": "Cached Tokens",
-          "type": "integer"
-        },
-        "prefill_ms": {
-          "title": "Prefill Ms",
-          "type": "number"
-        },
         "decode_ms": {
           "title": "Decode Ms",
-          "type": "number"
-        },
-        "total_latency_ms": {
-          "title": "Total Latency Ms",
           "type": "number"
         },
         "decode_tok_s": {
@@ -728,6 +716,18 @@
           ],
           "default": null,
           "title": "Peak Ram Mb"
+        },
+        "prefill_ms": {
+          "title": "Prefill Ms",
+          "type": "number"
+        },
+        "prompt_tokens": {
+          "title": "Prompt Tokens",
+          "type": "integer"
+        },
+        "total_latency_ms": {
+          "title": "Total Latency Ms",
+          "type": "number"
         }
       },
       "required": [
@@ -744,22 +744,16 @@
     "TurnTrace": {
       "additionalProperties": false,
       "properties": {
-        "turn_index": {
-          "title": "Turn Index",
+        "frozen_field_overwrites_blocked": {
+          "default": 0,
+          "title": "Frozen Field Overwrites Blocked",
           "type": "integer"
         },
-        "prompt_sha256_prefix": {
-          "description": "SHA-256 of system prefix + schema for cache_prompt audit.",
-          "title": "Prompt Sha256 Prefix",
-          "type": "string"
+        "guard_result": {
+          "$ref": "#/$defs/GuardResult"
         },
-        "raw_response_text": {
-          "title": "Raw Response Text",
-          "type": "string"
-        },
-        "valid_json": {
-          "title": "Valid Json",
-          "type": "boolean"
+        "metrics": {
+          "$ref": "#/$defs/TurnMetrics"
         },
         "parsed_payload": {
           "anyOf": [
@@ -774,8 +768,14 @@
           "default": null,
           "title": "Parsed Payload"
         },
-        "guard_result": {
-          "$ref": "#/$defs/GuardResult"
+        "prompt_sha256_prefix": {
+          "description": "SHA-256 of system prefix + schema for cache_prompt audit.",
+          "title": "Prompt Sha256 Prefix",
+          "type": "string"
+        },
+        "raw_response_text": {
+          "title": "Raw Response Text",
+          "type": "string"
         },
         "repair_feedback_sent": {
           "anyOf": [
@@ -789,13 +789,13 @@
           "default": null,
           "title": "Repair Feedback Sent"
         },
-        "frozen_field_overwrites_blocked": {
-          "default": 0,
-          "title": "Frozen Field Overwrites Blocked",
+        "turn_index": {
+          "title": "Turn Index",
           "type": "integer"
         },
-        "metrics": {
-          "$ref": "#/$defs/TurnMetrics"
+        "valid_json": {
+          "title": "Valid Json",
+          "type": "boolean"
         }
       },
       "required": [
@@ -813,6 +813,10 @@
       "additionalProperties": false,
       "description": "Offsets are computed deterministically by Gate 1 in Python (never by LLM).",
       "properties": {
+        "end_offset": {
+          "title": "End Offset",
+          "type": "integer"
+        },
         "field_name": {
           "title": "Field Name",
           "type": "string"
@@ -823,10 +827,6 @@
         },
         "start_offset": {
           "title": "Start Offset",
-          "type": "integer"
-        },
-        "end_offset": {
-          "title": "End Offset",
           "type": "integer"
         }
       },
@@ -842,86 +842,6 @@
   },
   "additionalProperties": false,
   "properties": {
-    "regulatory_disclaimer": {
-      "default": "NON-DIAGNOSTIC / RESEARCH-ONLY (HAI-DEF): Not for clinical decision-making; outputs may be interpreted only by a qualified, trained clinician-operator.",
-      "title": "Regulatory Disclaimer",
-      "type": "string"
-    },
-    "provenance": {
-      "$ref": "#/$defs/ProvenanceMeta"
-    },
-    "case_id": {
-      "title": "Case Id",
-      "type": "string"
-    },
-    "calculator_id": {
-      "title": "Calculator Id",
-      "type": "string"
-    },
-    "temporal_mode": {
-      "enum": [
-        "admission_baseline",
-        "latest_current"
-      ],
-      "title": "Temporal Mode",
-      "type": "string"
-    },
-    "temporal_resolution": {
-      "default": "resolved",
-      "enum": [
-        "resolved",
-        "temporally_unresolved"
-      ],
-      "title": "Temporal Resolution",
-      "type": "string"
-    },
-    "missing_criterion_policy": {
-      "default": "strict_clinical",
-      "enum": [
-        "benchmark_zero_fill",
-        "strict_clinical"
-      ],
-      "title": "Missing Criterion Policy",
-      "type": "string"
-    },
-    "result_completeness": {
-      "default": "complete",
-      "enum": [
-        "complete",
-        "zero_filled",
-        "incomplete"
-      ],
-      "title": "Result Completeness",
-      "type": "string"
-    },
-    "outcome": {
-      "enum": [
-        "ANSWERED",
-        "PARTIAL",
-        "ABSTAIN"
-      ],
-      "title": "Outcome",
-      "type": "string"
-    },
-    "partial_reasons": {
-      "items": {
-        "enum": [
-          "missing_required",
-          "incomplete_criteria",
-          "qualitative_normal",
-          "unassessable_airway_or_not_assessed",
-          "pending_or_unperformed",
-          "multi_value_conflict",
-          "observed_vs_derived",
-          "panel_alignment_ambiguous",
-          "confounded_by",
-          "subjective_operator_only"
-        ],
-        "type": "string"
-      },
-      "title": "Partial Reasons",
-      "type": "array"
-    },
     "abstain_reasons": {
       "items": {
         "enum": [
@@ -946,12 +866,16 @@
       "title": "Abstain Reasons",
       "type": "array"
     },
-    "decision_sensitive_fields": {
-      "items": {
-        "type": "string"
-      },
-      "title": "Decision Sensitive Fields",
-      "type": "array"
+    "answer_bounds": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/AnswerBounds"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "calculated_answer": {
       "anyOf": [
@@ -968,6 +892,102 @@
       "default": null,
       "title": "Calculated Answer"
     },
+    "calculator_id": {
+      "title": "Calculator Id",
+      "type": "string"
+    },
+    "case_id": {
+      "title": "Case Id",
+      "type": "string"
+    },
+    "clinical_flags": {
+      "items": {
+        "$ref": "#/$defs/ClinicalFlag"
+      },
+      "title": "Clinical Flags",
+      "type": "array"
+    },
+    "decision_sensitive_fields": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Decision Sensitive Fields",
+      "type": "array"
+    },
+    "derivation_conflicts": {
+      "items": {
+        "$ref": "#/$defs/ObservedVsDerivedConflict"
+      },
+      "title": "Derivation Conflicts",
+      "type": "array"
+    },
+    "derived_parameters": {
+      "items": {
+        "$ref": "#/$defs/DerivedParameterProvenance"
+      },
+      "title": "Derived Parameters",
+      "type": "array"
+    },
+    "missing_criterion_policy": {
+      "default": "strict_clinical",
+      "enum": [
+        "benchmark_zero_fill",
+        "strict_clinical"
+      ],
+      "title": "Missing Criterion Policy",
+      "type": "string"
+    },
+    "multi_value_conflicts": {
+      "items": {
+        "$ref": "#/$defs/MultiValueConflict"
+      },
+      "title": "Multi Value Conflicts",
+      "type": "array"
+    },
+    "outcome": {
+      "enum": [
+        "ANSWERED",
+        "PARTIAL",
+        "ABSTAIN"
+      ],
+      "title": "Outcome",
+      "type": "string"
+    },
+    "parameter_provenance": {
+      "additionalProperties": {
+        "enum": [
+          "extracted",
+          "default_zero_fill",
+          "operator_supplied",
+          "derived"
+        ],
+        "type": "string"
+      },
+      "title": "Parameter Provenance",
+      "type": "object"
+    },
+    "partial_reasons": {
+      "items": {
+        "enum": [
+          "missing_required",
+          "incomplete_criteria",
+          "qualitative_normal",
+          "unassessable_airway_or_not_assessed",
+          "pending_or_unperformed",
+          "multi_value_conflict",
+          "observed_vs_derived",
+          "panel_alignment_ambiguous",
+          "confounded_by",
+          "subjective_operator_only"
+        ],
+        "type": "string"
+      },
+      "title": "Partial Reasons",
+      "type": "array"
+    },
+    "provenance": {
+      "$ref": "#/$defs/ProvenanceMeta"
+    },
     "provisional_answer": {
       "anyOf": [
         {
@@ -983,76 +1003,37 @@
       "default": null,
       "title": "Provisional Answer"
     },
-    "answer_bounds": {
-      "anyOf": [
-        {
-          "$ref": "#/$defs/AnswerBounds"
-        },
-        {
-          "type": "null"
-        }
+    "regulatory_disclaimer": {
+      "default": "NON-DIAGNOSTIC / RESEARCH-ONLY (HAI-DEF): Not for clinical decision-making; outputs may be interpreted only by a qualified, trained clinician-operator.",
+      "title": "Regulatory Disclaimer",
+      "type": "string"
+    },
+    "result_completeness": {
+      "default": "complete",
+      "enum": [
+        "complete",
+        "zero_filled",
+        "incomplete"
       ],
-      "default": null
+      "title": "Result Completeness",
+      "type": "string"
     },
-    "z_model_calculated_answer": {
-      "anyOf": [
-        {
-          "type": "number"
-        },
-        {
-          "type": "null"
-        }
+    "temporal_mode": {
+      "enum": [
+        "admission_baseline",
+        "latest_current"
       ],
-      "default": null,
-      "title": "Z Model Calculated Answer"
+      "title": "Temporal Mode",
+      "type": "string"
     },
-    "unmentioned_fields": {
-      "items": {
-        "type": "string"
-      },
-      "title": "Unmentioned Fields",
-      "type": "array"
-    },
-    "parameter_provenance": {
-      "additionalProperties": {
-        "enum": [
-          "extracted",
-          "default_zero_fill",
-          "operator_supplied",
-          "derived"
-        ],
-        "type": "string"
-      },
-      "title": "Parameter Provenance",
-      "type": "object"
-    },
-    "derived_parameters": {
-      "items": {
-        "$ref": "#/$defs/DerivedParameterProvenance"
-      },
-      "title": "Derived Parameters",
-      "type": "array"
-    },
-    "derivation_conflicts": {
-      "items": {
-        "$ref": "#/$defs/ObservedVsDerivedConflict"
-      },
-      "title": "Derivation Conflicts",
-      "type": "array"
-    },
-    "multi_value_conflicts": {
-      "items": {
-        "$ref": "#/$defs/MultiValueConflict"
-      },
-      "title": "Multi Value Conflicts",
-      "type": "array"
-    },
-    "clinical_flags": {
-      "items": {
-        "$ref": "#/$defs/ClinicalFlag"
-      },
-      "title": "Clinical Flags",
-      "type": "array"
+    "temporal_resolution": {
+      "default": "resolved",
+      "enum": [
+        "resolved",
+        "temporally_unresolved"
+      ],
+      "title": "Temporal Resolution",
+      "type": "string"
     },
     "terminal_error_code": {
       "anyOf": [
@@ -1072,6 +1053,25 @@
       },
       "title": "Turns",
       "type": "array"
+    },
+    "unmentioned_fields": {
+      "items": {
+        "type": "string"
+      },
+      "title": "Unmentioned Fields",
+      "type": "array"
+    },
+    "z_model_calculated_answer": {
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Z Model Calculated Answer"
     }
   },
   "required": [

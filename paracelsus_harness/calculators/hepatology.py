@@ -59,6 +59,45 @@ def meld_na_2016(
     return int(min(40, max(6, round(meld_na))))
 
 
+def meld_3_0(
+    *,
+    sex: SexLiteral,
+    bilirubin_mgdl: float,
+    sodium_meq: float,
+    inr: float,
+    creatinine_mgdl: float,
+    albumin_gdl: float,
+    dialysis_twice_past_week: bool = False,
+    cvvhd_24h_past_week: bool = False,
+) -> int:
+    """Compute MELD 3.0 score (Kim et al., Gastroenterology 2021; OPTN), int in [6, 40]."""
+    if sex not in ("Male", "Female"):
+        raise ValueError(f"Invalid sex for MELD 3.0: {sex!r}")
+    bili = max(1.0, require_finite(bilirubin_mgdl, "bilirubin_mgdl"))
+    na = min(137.0, max(125.0, require_finite(sodium_meq, "sodium_meq")))
+    inr_c = max(1.0, require_finite(inr, "inr"))
+    cr_raw = require_finite(creatinine_mgdl, "creatinine_mgdl")
+    if dialysis_twice_past_week or cvvhd_24h_past_week:
+        cr = 3.0
+    else:
+        cr = min(3.0, max(1.0, cr_raw))
+    alb = min(3.5, max(1.5, require_finite(albumin_gdl, "albumin_gdl")))
+    female = 1.0 if sex == "Female" else 0.0
+
+    raw = (
+        1.33 * female
+        + 4.56 * math.log(bili)
+        + 0.82 * (137.0 - na)
+        - 0.24 * (137.0 - na) * math.log(bili)
+        + 9.09 * math.log(inr_c)
+        + 11.14 * math.log(cr)
+        + 1.85 * (3.5 - alb)
+        - 1.83 * (3.5 - alb) * math.log(cr)
+        + 6.0
+    )
+    return int(min(40, max(6, round(raw))))
+
+
 def fib_4(
     *,
     age_years: float,
@@ -312,6 +351,22 @@ def _run_meld_na(params: Mapping[str, ParamValue]) -> CalculationResult:
     )
 
 
+def _run_meld_3_0(params: Mapping[str, ParamValue]) -> CalculationResult:
+    return (
+        meld_3_0(
+            sex=req_sex(params, "sex"),
+            bilirubin_mgdl=req_float(params, "bilirubin"),
+            sodium_meq=req_float(params, "sodium"),
+            inr=req_float(params, "inr"),
+            creatinine_mgdl=req_float(params, "creatinine"),
+            albumin_gdl=req_float(params, "albumin"),
+            dialysis_twice_past_week=opt_bool(params, "dialysis_twice_past_week"),
+            cvvhd_24h_past_week=opt_bool(params, "cvvhd_24h_past_week"),
+        ),
+        [],
+    )
+
+
 DOMAIN_ANALYTE_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
     "bilirubin": (
         re.compile(r"\bbilirubin\b"),
@@ -374,6 +429,35 @@ DOMAIN_CALCULATORS: tuple[DomainCalculator, ...] = (
             ),
         ),
         handler=_run_meld_na,
+    ),
+    DomainCalculator(
+        spec=CalculatorSpec(
+            slug="meld_3_0",
+            medcalc_id=0,
+            display_name="MELD 3.0 (OPTN 2023)",
+            category="formula",
+            adult_validated=False,
+            age_group_default="all_ages",
+            fields=(
+                make_sex(),
+                make_num("bilirubin", "bilirubin", "mg/dL", "Total serum bilirubin."),
+                make_num("sodium", "sodium", "mEq/L", "Serum sodium."),
+                make_num("inr", "inr", "dimensionless", "International Normalized Ratio (INR)."),
+                make_num("creatinine", "creatinine", "mg/dL", "Serum creatinine."),
+                make_num("albumin", "albumin", "g/dL", "Serum albumin."),
+                make_crit(
+                    "dialysis_twice_past_week",
+                    "Dialysis at least twice in the past week.",
+                    require_explicit_negation_for_absent=False,
+                ),
+                make_crit(
+                    "cvvhd_24h_past_week",
+                    "Continuous veno-venous hemodialysis for >=24 hours in the past week.",
+                    require_explicit_negation_for_absent=False,
+                ),
+            ),
+        ),
+        handler=_run_meld_3_0,
     ),
     DomainCalculator(
         spec=CalculatorSpec(

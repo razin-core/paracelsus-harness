@@ -141,7 +141,7 @@ jobs:
           data = json.load(sys.stdin)
           assert data['paracelsus_version'] == os.environ['EXPECTED_VERSION'], data
           assert data['guard_version'] == os.environ['EXPECTED_GUARD_VERSION'], data
-          assert data['calculators_registered'] == 39, data
+          assert data['calculators_registered'] == 42, data
           assert all(data['specs_present'].values()), data
           print('Isolated doctor OK:', data['paracelsus_version'], data['guard_version'])
           ")

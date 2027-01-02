@@ -23,12 +23,18 @@ def test_engine_output_schema_matches_frozen_snapshot() -> None:
     assert snapshot_res.is_file(), (
         "Missing frozen schema snapshot paracelsus_harness/specs/engine_output.schema.json"
     )
-    expected = json.loads(snapshot_res.read_text(encoding="utf-8"))
+    raw_text = snapshot_res.read_text(encoding="utf-8")
+    expected = json.loads(raw_text)
     actual = EngineOutput.model_json_schema()
     assert actual == expected, (
         "EngineOutput JSON Schema drifted from paracelsus_harness/specs/engine_output.schema.json. "
         "If this contract change is intentional, review backward compatibility and regenerate "
         "paracelsus_harness/specs/engine_output.schema.json."
+    )
+    canonical_text = json.dumps(actual, indent=2, sort_keys=True) + "\n"
+    assert raw_text == canonical_text, (
+        "paracelsus_harness/specs/engine_output.schema.json must be serialized with "
+        "json.dumps(schema, indent=2, sort_keys=True) + '\\n' to prevent noisy key-order diffs."
     )
 
 

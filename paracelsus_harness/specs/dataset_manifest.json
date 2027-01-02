@@ -320,5 +320,20 @@
       760
     ],
     "slice_sha256": "cb3b3bd2cdd61f934d27c8d3afd8a40478113b65e9612cb003e222cf6ea2c56a"
+  },
+  "uk_ru_027o_holdout_v1": {
+    "status": "frozen_synthetic_027o_holdout",
+    "path": "data/eval/uk_ru_027o_holdout_v1.jsonl",
+    "count": 120,
+    "per_language": {
+      "uk": 60,
+      "ru": 60
+    },
+    "per_category": {
+      "answerable": 70,
+      "partial": 22,
+      "unanswerable": 28
+    },
+    "file_sha256": "91307f50649fd8e2119da0ab11ea4eb5cec5f355e787253bd4650bb370b3fa86"
   }
 }

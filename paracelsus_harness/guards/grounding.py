@@ -120,6 +120,42 @@ _AGE_RELATIVE_RIGHT_RE = re.compile(
 _UREA_WORD_RE = re.compile(r"\b(?:urea|уреа|сечовин\w*|мочевин\w*)\b", re.IGNORECASE)
 _UREA_NITROGEN_OR_BUN_RE = re.compile(r"\b(?:nitrogen|азот\w*|bun)\b", re.IGNORECASE)
 _FIO2_PCT_RE = re.compile(r"(?:%|\b(?:pct|percent|відсот\w*|процент\w*)\b)", re.IGNORECASE)
+_ROOM_AIR_FIO2_RE = re.compile(
+    r"(?<![a-zа-яёіїєґ])(?:"
+    r"(?:on\s+)?room\s+air|on\s+ra\b|"
+    r"комнатн\w*\s+воздух\w*|атмосферн\w*\s+воздух\w*|"
+    r"кімнатн\w*\s+повітр\w*|атмосферн\w*\s+повітр\w*"
+    r")(?![a-zа-яёіїєґ])",
+    re.IGNORECASE,
+)
+_O2_FLOW_RATE_RE = re.compile(
+    r"\d+(?:[.,]\d+)?\s*(?:l\s*/\s*min|lpm|liters?\s*(?:/|per)\s*min(?:ute)?|"
+    r"л\s*/\s*(?:мин|хв)\.?)(?![a-zа-яёіїєґ])",
+    re.IGNORECASE,
+)
+_EXPLICIT_FIO2_TOKEN_RE = re.compile(r"\bfi\s*o2\b", re.IGNORECASE)
+
+
+def _is_valid_room_air_fio2(
+    policy: FieldPolicy,
+    norm_quote: str,
+    numeric_val: float | None,
+    raw_unit: str | None,
+) -> bool:
+    """Allow explicit room-air phrases for FiO2 strictly when value converts to 0.21 (21%)."""
+    if policy.analyte_id != "fio2" or numeric_val is None:
+        return False
+    if _ROOM_AIR_FIO2_RE.search(norm_quote) is None:
+        return False
+    if _O2_FLOW_RATE_RE.search(norm_quote) is not None:
+        return False
+    if has_negation_without_override(norm_quote, norm_quote=norm_quote):
+        return False
+    rule = resolve_unit_conversion("fio2", raw_unit)
+    if rule is None or rule.scale is None:
+        return False
+    canon = numeric_val * rule.scale + rule.offset
+    return abs(canon - 0.21) <= 1e-4
 _ULN_MARKER_RE = re.compile(
     r"(?:\b(?:uln|upper\s+limit(?:\s+of\s+normal)?|normal\s+limit|ref(?:erence)?|"
     r"норма|норми|нормы|вмн|верхн(?:я|яя)\s+(?:межа|граница)|cut-?off)\b|<=|<)",
@@ -1424,6 +1460,7 @@ def _validate_numeric_field(
     )
 
     numeric_val: float | None = None
+    is_room_air_fio2 = False
 
     if is_compound_height:
         if extract_compound_height_parts(norm_quote) is None:
@@ -1469,7 +1506,33 @@ def _validate_numeric_field(
             )
             return
         numeric_val = float(raw_value)
-        if not _value_present_in_quote(
+        is_room_air_fio2 = _is_valid_room_air_fio2(
+            policy,
+            norm_quote,
+            numeric_val,
+            raw_unit if isinstance(raw_unit, str) else None,
+        )
+        if (
+            policy.analyte_id == "fio2"
+            and _O2_FLOW_RATE_RE.search(norm_quote) is not None
+            and _EXPLICIT_FIO2_TOKEN_RE.search(norm_quote) is None
+        ):
+            violations.append(
+                GuardViolation(
+                    gate="grounding_guard",
+                    field_name=policy.name,
+                    code="unknown_or_incompatible_unit",
+                    message=(
+                        "Cannot infer FiO2 from oxygen flow rate (L/min / л/мин / л/хв); "
+                        "an explicit FiO2 value or room air is required."
+                    ),
+                    extracted_value=raw_value,
+                    extracted_unit=raw_unit,
+                    raw_quote=raw_quote,
+                )
+            )
+            return
+        if not is_room_air_fio2 and not _value_present_in_quote(
             norm_quote,
             numeric_val,
             analyte_id=policy.analyte_id,
@@ -1568,7 +1631,7 @@ def _validate_numeric_field(
                 return
 
     orig_trailing = orig_note[orig_end : orig_end + 16] if orig_note is not None else None
-    if not _check_numeric_unit_in_quote(
+    if not is_room_air_fio2 and not _check_numeric_unit_in_quote(
         policy,
         norm_quote,
         raw_unit,
@@ -2566,6 +2629,27 @@ def run_grounding_guard(
                 )
             )
 
+    if spec.slug == "anc":
+        has_total_neut = "neutrophils_percent" in normalized_params
+        has_seg_neut = "segmented_neutrophils_percent" in normalized_params
+        has_neut_violation = any(
+            v.field_name in {"neutrophils_percent", "segmented_neutrophils_percent"}
+            for v in violations
+        )
+        if not has_total_neut and not has_seg_neut and not has_neut_violation:
+            violations.append(
+                GuardViolation(
+                    gate="grounding_guard",
+                    field_name="neutrophils_percent",
+                    code="missing_required",
+                    message=(
+                        "Calculator 'anc' requires either 'neutrophils_percent' or "
+                        "'segmented_neutrophils_percent' (both are not mentioned)."
+                    ),
+                    related_fields=["segmented_neutrophils_percent"],
+                )
+            )
+
     status, passed = compute_guard_status(violations, bool(clinical_flags))
     return GuardResult(
         status=status,
@@ -2915,7 +2999,12 @@ _TEMPORAL_LATEST_RE = re.compile(
     r"transferred\s+to|over\s+the\s+course\s+of|latest|most\s+recent|"
     r"сегодня|сьогодні|повторн\w*|в\s+динамике|в\s+динаміці|"
     r"на\s+момент\s+(?:огляду|осмотра)|наразі|сейчас|"
-    r"при\s+(?:выписке|виписці)|через\s+\d+|після\s+\w+|после\s+\w+"
+    r"при\s+(?:выписке|виписці)|через\s+\d+|"
+    r"(?:після|после)\s+(?:\d+|лікування|лечени\w*|діаліз\w*|диализ\w*|"
+    r"терап\w*|інфуз\w*|инфуз\w*|операц\w*|виписк\w*|выписк\w*|"
+    r"введен\w*|назнач\w*|признач\w*|переливан\w*|трансфуз\w*|"
+    r"хіміотерап\w*|химиотерап\w*|антибіотик\w*|антибиотик\w*|"
+    r"стероїд\w*|стероид\w*|корекц\w*|коррекц\w*)"
     r")(?![a-zа-яёіїєґ])",
     re.IGNORECASE,
 )

@@ -75,9 +75,20 @@ _CYRILLIC_ANALYTE_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
     "heart_rate": (re.compile(r"\b(?:чсс|пульс)\b"),),
     "tbsa": (re.compile(r"\b(?:опік\w*|ожог\w*|tbsa)\b"),),
     "potassium": (re.compile(r"\bкал[іи][йюя]\b"),),
-    "pao2": (re.compile(r"\bpao2\b"),),
-    "fio2": (re.compile(r"\bfio2\b"),),
-    "paco2": (re.compile(r"\bpaco2\b"),),
+    "pao2": (
+        re.compile(r"\b(?:pao2|po2)\b"),
+        re.compile(r"\bпарц[іи]альн\w*\s+(?:тиск\w*|давлен\w*)\s+(?:кисн\w*|кислород\w*)\b"),
+    ),
+    "fio2": (
+        re.compile(r"\bfio2\b"),
+        re.compile(r"\b(?:кімнатн\w*|атмосферн\w*)\s+повітр\w*\b"),
+        re.compile(r"\b(?:комнатн\w*|атмосферн\w*)\s+воздух\w*\b"),
+        re.compile(r"\b(?:on\s+)?room\s+air\b"),
+    ),
+    "paco2": (
+        re.compile(r"\b(?:paco2|pco2)\b"),
+        re.compile(r"\bпарц[іи]альн\w*\s+(?:тиск\w*|давлен\w*)\s+(?:вуглекисл\w*|углекисл\w*)\b"),
+    ),
     "total_cholesterol": (
         re.compile(r"\b(?:загальн\w*\s+|общ\w*\s+)?холестерин\w*\b"),
         re.compile(r"\b(?:зхс?|охс?)(?=\s*(?:[:=\d]|$))"),
@@ -112,6 +123,14 @@ _CYRILLIC_ANALYTE_PATTERNS: dict[str, tuple[re.Pattern[str], ...]] = {
     ),
     "bands_percent": (
         re.compile(r"\bпал(?:ичко|очко)ядерн\w*\b"),
+        re.compile(r"(?<![а-яёіїєґa-z])п\s*/\s*я(?![а-яёіїєґa-z])"),
+    ),
+    "neutrophils_percent": (
+        re.compile(r"\bнейтроф[іи]л\w*\b"),
+    ),
+    "segmented_neutrophils_percent": (
+        re.compile(r"\bсегментоядерн\w*\b"),
+        re.compile(r"(?<![а-яёіїєґa-z])с\s*/\s*я(?![а-яёіїєґa-z])"),
     ),
 }
 
@@ -290,6 +309,13 @@ def _detect_numeric_analytes(norm_note: str) -> set[str]:
         detected.add("dbp")
     if _TEMP_SELF_RE.search(norm_note):
         detected.add("temperature")
+    if re.search(
+        r"\b(?:(?:on\s+)?room\s+air|on\s+ra|(?:кімнатн\w*|атмосферн\w*)\s+повітр\w*|"
+        r"(?:комнатн\w*|атмосферн\w*)\s+воздух\w*)\b",
+        norm_note,
+        re.IGNORECASE,
+    ):
+        detected.add("fio2")
 
     # Cyrillic (UK/RU) analyte keyword detection with nearby number
     for sentence in re.split(r"[.;!?\n]+", norm_note):
@@ -353,6 +379,16 @@ def _score_calculator(
         total_required = 2
         matched_required = (1 if "qt_interval" in matched_set else 0) + (
             1 if ("heart_rate" in matched_set or "rr_interval" in matched_set) else 0
+        )
+    elif spec.slug == "anc":
+        total_required = 2
+        matched_required = (1 if "wbc" in matched_set else 0) + (
+            1
+            if (
+                "neutrophils_percent" in matched_set
+                or "segmented_neutrophils_percent" in matched_set
+            )
+            else 0
         )
     else:
         required_fields = [f.name for f in spec.fields if not f.allow_not_mentioned]

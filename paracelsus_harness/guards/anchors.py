@@ -229,9 +229,32 @@ _CYRILLIC_ANALYTE_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
     ),
     "bands_percent": (
         re.compile(r"\bпал(?:ичко|очко)ядерн\w*\b"),
+        re.compile(r"(?<![а-яёіїєґa-z])п\s*/\s*я(?![а-яёіїєґa-z])"),
+    ),
+    "neutrophils_percent": (
+        re.compile(r"\bнейтроф[іи]л\w*\b"),
+    ),
+    "segmented_neutrophils_percent": (
+        re.compile(r"\bсегментоядерн\w*\b"),
+        re.compile(r"(?<![а-яёіїєґa-z])с\s*/\s*я(?![а-яёіїєґa-z])"),
+    ),
+    "pao2": (
+        re.compile(r"\bпарц[іи]альн\w*\s+(?:тиск\w*|давлен\w*)\s+(?:кисн\w*|кислород\w*)\b"),
+    ),
+    "paco2": (
+        re.compile(r"\bпарц[іи]альн\w*\s+(?:тиск\w*|давлен\w*)\s+(?:вуглекисл\w*|углекисл\w*)\b"),
+    ),
+    "fio2": (
+        re.compile(r"\bфракц[іи]\w*\s+(?:кисн\w*|кислород\w*)\b"),
+        re.compile(r"\b(?:кімнатн\w*|атмосферн\w*)\s+повітр\w*\b"),
+        re.compile(r"\b(?:комнатн\w*|атмосферн\w*)\s+воздух\w*\b"),
+    ),
+    "atmospheric_pressure": (
+        re.compile(r"\bатмосферн\w*\s+(?:тиск\w*|давлен\w*)\b"),
+        re.compile(r"\bбарометрич\w*\s+(?:тиск\w*|давлен\w*)\b"),
     ),
     "tbsa": (
-        re.compile(r"\bплощ[аі]\s+(?:опік\w*|ожог\w*)\b"),
+        re.compile(r"\bплощ(?:а|і|ад[ьи])\s+(?:опік\w*|ожог\w*)\b"),
     ),
 }
 
@@ -275,6 +298,8 @@ SPECIFIC_ANCHOR_PAIRS: tuple[dict[str, str], ...] = (
     {"general": "creatinine", "specific": "urine_creatinine"},
     {"general": "sodium", "specific": "urine_sodium"},
     {"general": "total_cholesterol", "specific": "hdl_cholesterol"},
+    {"general": "neutrophils_percent", "specific": "segmented_neutrophils_percent"},
+    {"general": "neutrophils_percent", "specific": "bands_percent"},
 )
 
 # Slash-paired and conjunctive lab shorthand (e.g. "BUN/Cr 28/1.8", "Na/K 138/4.2",
