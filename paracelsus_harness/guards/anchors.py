@@ -436,6 +436,7 @@ def check_analyte_anchor_detail(
     *,
     extra_anchors: tuple[str, ...] = (),
     left_window_chars: int = 60,
+    min_left_pos: int = 0,
 ) -> tuple[bool, bool]:
     """Return ``(passed, is_vacuous)`` for nearest-preceding analyte-anchor check (S-03).
 
@@ -514,8 +515,14 @@ def check_analyte_anchor_detail(
     if self_unit_re is not None and self_unit_re.search(norm_quote) is not None:
         return (True, False)
 
-    # 4. Left sentence window before the value in norm_note (longest-match wins, S-09)
-    left_ctx = left_sentence_window(norm_note, val_abs, max_chars=left_window_chars)
+    # 4. Left sentence window before the value in norm_note (longest-match wins, S-09).
+    # Bound strictly by min_left_pos when inside a structured tabular lab row (GUARD 0.4.1).
+    effective_max_chars = (
+        min(left_window_chars, max(0, val_abs - min_left_pos))
+        if min_left_pos > 0
+        else left_window_chars
+    )
+    left_ctx = left_sentence_window(norm_note, val_abs, max_chars=effective_max_chars)
     nearest_end, nearest_analytes = _resolve_nearest_preceding_anchors(
         left_ctx, analyte_id, extra_anchors
     )
@@ -536,6 +543,7 @@ def check_analyte_anchor(
     *,
     extra_anchors: tuple[str, ...] = (),
     left_window_chars: int = 60,
+    min_left_pos: int = 0,
 ) -> bool:
     """Verify the nearest preceding analyte anchor matches target analyte_id."""
     passed, _vacuous = check_analyte_anchor_detail(
@@ -546,6 +554,7 @@ def check_analyte_anchor(
         value,
         extra_anchors=extra_anchors,
         left_window_chars=left_window_chars,
+        min_left_pos=min_left_pos,
     )
     return passed
 

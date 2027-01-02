@@ -9,6 +9,12 @@ from typing import Any
 
 from paracelsus_harness.calculators.registry import CalculatorSpec
 from paracelsus_harness.derivation import _BANDS_MENTION_RE
+from paracelsus_harness.guards.negation import (
+    has_negation_without_override,
+    has_post_negation,
+    left_sentence_window,
+    right_sentence_window,
+)
 from paracelsus_harness.guards.units import compute_guard_status
 from paracelsus_harness.models import (
     AgeGroup,
@@ -161,6 +167,59 @@ def _select_age_profile(
         if inferred is None and fallback_age_profile == "adult":
             return "adult", None
     return spec.age_group_default, None
+
+
+_BANDS_LEFT_NEG_RE = re.compile(
+    r"(?<![a-zа-яёіїєґ])(?:"
+    r"no|without|absent|negative(?:\s+for)?|"
+    r"без|не|нет|немає|нема|отсутств\w*|відсутн\w*"
+    r")\s+$",
+    re.IGNORECASE,
+)
+_BANDS_RIGHT_NEG_RE = re.compile(
+    r"^\s*[:=\-—–]?\s*(?:"
+    r"none|absent|negative|nil|not\s+(?:seen|detected|present|found|observed)|"
+    r"не\s+(?:виявлено|обнаружен\w*|выявлено|найден\w*)|"
+    r"отсутств\w*|відсутн\w*|нет|немає|нема"
+    r")(?![a-zа-яёіїєґ])",
+    re.IGNORECASE,
+)
+_BANDS_ZERO_LEFT_RE = re.compile(
+    r"(?<![\d.,])0(?:[.,]0+)?\s*%?\s*(?:[:=\-—–]\s*)?$",
+    re.IGNORECASE,
+)
+_BANDS_ZERO_RIGHT_RE = re.compile(
+    r"^\s*(?:[:=\-—–]\s*)?0(?:[.,]0+)?(?![\d.,])\s*%?",
+    re.IGNORECASE,
+)
+
+
+def _has_affirmative_bands_mention(patient_note: str) -> bool:
+    """Return True if patient_note mentions band neutrophils affirmatively (not negated/0%)."""
+    for m in _BANDS_MENTION_RE.finditer(patient_note):
+        left_sent = left_sentence_window(patient_note, m.start(), max_chars=80)
+        right_sent = right_sentence_window(patient_note, m.end(), max_chars=50)
+        left_clause = re.split(r"[,;]", left_sent)[-1]
+        right_clause = re.split(r"[,;]", right_sent)[0]
+
+        if _BANDS_LEFT_NEG_RE.search(left_clause) is not None:
+            continue
+        if has_negation_without_override(
+            left_clause.casefold(),
+            norm_quote=m.group(0).casefold(),
+            right_window=right_clause.casefold(),
+        ):
+            continue
+        if _BANDS_RIGHT_NEG_RE.match(right_clause) is not None:
+            continue
+        if has_post_negation(right_clause.casefold()):
+            continue
+        if _BANDS_ZERO_LEFT_RE.search(left_clause) is not None:
+            continue
+        if _BANDS_ZERO_RIGHT_RE.match(right_clause) is not None:
+            continue
+        return True
+    return False
 
 
 def run_physiology_guard(
@@ -531,7 +590,7 @@ def run_physiology_guard(
             and seg_val is not None
             and bands_val is None
             and patient_note
-            and _BANDS_MENTION_RE.search(patient_note) is not None
+            and _has_affirmative_bands_mention(patient_note)
         ):
             clinical_flags.append(
                 ClinicalFlag(

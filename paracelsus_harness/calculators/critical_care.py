@@ -464,7 +464,6 @@ DOMAIN_ANALYTE_ANCHORS: dict[str, tuple[re.Pattern[str], ...]] = {
         re.compile(r"\bpaco2\b"),
         re.compile(r"\bpa\s*co2\b"),
         re.compile(r"\bpco2\b"),
-        re.compile(r"\bpco2\b"),
     ),
     "wbc": (
         re.compile(r"\bwbc\b"),
