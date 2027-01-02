@@ -131,7 +131,7 @@ class _RawCandidateLine:
     start_offset: int
     end_offset: int
     delimiter: TabularDelimiter
-    cells: list[tuple[str, int, int]]
+    cells: list[tuple[int, str, int, int]]
     is_md_separator: bool = False
 
 
@@ -139,8 +139,8 @@ def _split_delimited_cells(
     line: str,
     line_start: int,
     delimiter: TabularDelimiter,
-) -> list[tuple[str, int, int]]:
-    """Split a line into ``(trimmed_text, orig_start, orig_end)`` cells."""
+) -> list[tuple[int, str, int, int]]:
+    """Split a line into ``(raw_col_idx, trimmed_text, orig_start, orig_end)`` cells."""
     raw_spans: list[tuple[int, int]] = []
     if delimiter == "pipe":
         inner_start = 0
@@ -175,26 +175,26 @@ def _split_delimited_cells(
             pos = m.end()
         raw_spans.append((pos, len(line)))
 
-    cells: list[tuple[str, int, int]] = []
-    for st, en in raw_spans:
+    cells: list[tuple[int, str, int, int]] = []
+    for raw_col_idx, (st, en) in enumerate(raw_spans):
         seg = line[st:en]
         ltrim = len(seg) - len(seg.lstrip(" \t"))
         rtrim = len(seg) - len(seg.rstrip(" \t"))
         c_st = st + ltrim
         c_en = en - rtrim
         if c_en > c_st:
-            cells.append((line[c_st:c_en], line_start + c_st, line_start + c_en))
+            cells.append((raw_col_idx, line[c_st:c_en], line_start + c_st, line_start + c_en))
     return cells
 
 
-def _is_header_row(cells: list[tuple[str, int, int]]) -> bool:
+def _is_header_row(cells: list[tuple[int, str, int, int]]) -> bool:
     """Return True if a row looks like a lab-table column header."""
     if len(cells) < 2:
         return False
     header_hits = 0
     date_hits = 0
     has_ref_header = False
-    for text, _, _ in cells:
+    for _, text, _, _ in cells:
         if _REF_HEADER_RE.search(text) is not None:
             header_hits += 1
             has_ref_header = True
@@ -253,7 +253,7 @@ def _classify_raw_line(line: str, line_index: int, line_start: int) -> _RawCandi
     if "  " in line.strip():
         cells = _split_delimited_cells(line, line_start, "spaces")
         # Require >= 3 compact cells; multi-space blocks still require >= 2 consecutive rows below.
-        if len(cells) >= 3 and max(len(c[0]) for c in cells) <= 48:
+        if len(cells) >= 3 and max(len(c[1]) for c in cells) <= 48:
             return _RawCandidateLine(
                 line_index=line_index,
                 start_offset=line_start,
@@ -315,24 +315,28 @@ def parse_tabular_lab_sheet(text: str) -> TabularLabInfo:
             if not has_hdr and (max(col_counts) - min(col_counts) > 1 or min(col_counts) < 3):
                 continue
 
-        # Identify explicit reference-range column indices strictly from table header row
+        # Identify explicit reference-range column indices strictly from table header row.
+        # Column 0 is always the parameter name and MUST NEVER be marked as a reference column
+        # (e.g. "Интервал QT | Значение | Ед.").
         ref_col_indices: set[int] = set()
         first_is_header = _is_header_row(data_or_hdr[0].cells)
         if first_is_header:
-            for col_idx, (c_text, _, _) in enumerate(data_or_hdr[0].cells):
-                if _REF_HEADER_RE.search(c_text) is not None:
+            for col_idx, c_text, _, _ in data_or_hdr[0].cells:
+                if col_idx > 0 and _REF_HEADER_RE.search(c_text) is not None:
                     ref_col_indices.add(col_idx)
 
         for idx_in_block, raw_row in enumerate(data_or_hdr):
             is_hdr = idx_in_block == 0 and first_is_header
             built_cells: list[TabularCell] = []
-            for col_idx, (c_text, c_st, c_en) in enumerate(raw_row.cells):
+            for col_idx, c_text, c_st, c_en in raw_row.cells:
                 is_ref = False
                 if not is_hdr:
-                    # Condition (a): explicit reference column header in this table
-                    # Condition (b): explicit range/inequality syntax inside the cell
+                    # Condition (a): explicit reference column header in this table (col_idx > 0)
+                    # Condition (b): explicit range/inequality syntax inside the cell (col_idx > 0)
                     # Bare single numbers without a reference header are NEVER masked!
-                    if col_idx in ref_col_indices or _REF_CELL_VALUE_RE.match(c_text) is not None:
+                    if col_idx > 0 and (
+                        col_idx in ref_col_indices or _REF_CELL_VALUE_RE.match(c_text) is not None
+                    ):
                         is_ref = True
                         ref_spans.append((c_st, c_en))
                 built_cells.append(
