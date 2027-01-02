@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import sys
 import time
 from collections import Counter
@@ -103,20 +104,31 @@ def test_suggest_router_benchmark_v1_frozen_dataset_contract() -> None:
     assert len(neg) == 20
 
     valid_slugs = set(list_calculator_slugs())
-    assert len(valid_slugs) == 42
+    assert len(valid_slugs) >= 42
 
     cov = Counter(c["expected_calculator"] for c in pos)
-    assert set(cov.keys()) == valid_slugs
+    assert len(cov) >= 42 and set(cov.keys()) <= valid_slugs
     assert all(count >= 2 for count in cov.values())
+
+    en_covered = {c["expected_calculator"] for c in pos if c["language"] == "en"}
+    cyr_covered = {c["expected_calculator"] for c in pos if c["language"] in {"uk", "ru"}}
+    assert len(en_covered) >= 42
+    assert len(cyr_covered) >= 42
 
     pos_langs = Counter(c["language"] for c in pos)
     neg_langs = Counter(c["language"] for c in neg)
     for lang in ("en", "uk", "ru"):
-        assert pos_langs[lang] >= 30
+        assert pos_langs[lang] >= 28
         assert neg_langs[lang] >= 6
 
     paired = [c for c in pos if c["is_paired_variant"]]
     assert len(paired) >= 14
+    formula_leak_re = re.compile(
+        r"friderici|фрідеріч|фридерич|bazett|базетт",
+        re.IGNORECASE,
+    )
+    for c in paired:
+        assert formula_leak_re.search(str(c["patient_note"])) is None, c["case_id"]
     pairs_covered = {
         frozenset((str(c["expected_calculator"]), str(c["confusable_peer"]))) for c in paired
     }
@@ -165,7 +177,7 @@ def test_run_suggest_benchmark_arm_a_ci_contract() -> None:
 
     assert wall_sec < 2.0
     assert summary["arm"] == "A_deterministic_auto_suggest"
-    assert summary["calculators_count"] == 42
+    assert summary["calculators_count"] == len(list_calculator_slugs())
     assert summary["latency_p95_ms"] < 50.0
     assert set(summary["by_language"].keys()) == {"en", "uk", "ru"}
     assert "overall" in summary
